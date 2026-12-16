@@ -34,6 +34,9 @@ struct AnalysisSheet: View {
 
     private var valid: Bool {
         if app.demo && (transcribe || provider != .extracts) { return false }
+        if !transcribe && !choice.useModelTitle && choice.title != choice.originalTitle {
+            guard !choice.title.trimmed.isEmpty, choice.title.trimmed.count <= 320 else { return false }
+        }
         guard !cloud || confirmed, !needsReplacement || replace, !note.localOnly || !cloud else { return false }
         if speech { return speechReady }
         if provider == .apple && !ModelClient.appleAvailable { return false }
@@ -55,6 +58,7 @@ struct AnalysisSheet: View {
     var body: some View {
         EditorSheet(title: transcribe ? String(localized: "Transcribe audio") : String(localized: "Summarize meeting"), icon: transcribe ? "waveform" : "sparkles",
                     action: transcribe ? String(localized: "Transcribe") : String(localized: "Summarize"), enabled: valid, width: 510, commit: submit) {
+            if !transcribe { titleRow }
             if transcribe {
                 Picker(String(localized: "Engine"), selection: $speech) {
                     Text(String(localized: "On-device speech")).tag(true)
@@ -133,6 +137,28 @@ struct AnalysisSheet: View {
         .onChange(of: choice.includeNotes) { _, _ in confirmed = false }
         .onChange(of: choice.attachAudio) { _, _ in confirmed = false }
         .onChange(of: speech) { _, _ in confirmed = false }
+    }
+
+    private var titleRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                Text(String(localized: "Meeting title")).font(.headline)
+                Spacer()
+                if provider != .extracts {
+                    Toggle(String(localized: "Let the model title it"), isOn: $choice.automaticTitle)
+                        .toggleStyle(.checkbox).fixedSize()
+                }
+            }
+            TextField(String(localized: "Meeting title"), text: choice.useModelTitle ? .constant("") : $choice.title,
+                      prompt: Text(choice.useModelTitle ? String(localized: "Based on meeting content") : String(localized: "Meeting title")))
+                .textFieldStyle(.roundedBorder)
+                .help(choice.useModelTitle ? String(localized: "Based on meeting content") : choice.title)
+                .disabled(choice.useModelTitle)
+            if !choice.useModelTitle && choice.title != choice.originalTitle &&
+                (choice.title.trimmed.isEmpty || choice.title.trimmed.count > 320) {
+                Text(String(localized: "Enter a title of 1 to 320 characters.")).font(.callout).foregroundStyle(.orange)
+            }
+        }
     }
 
     private func submit() {

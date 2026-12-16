@@ -115,6 +115,11 @@ public struct Recap: Codable, Equatable, Sendable {
     public var items: [RecapItem]
     public var generatedBy: String
     public var automaticTemplate: String?
+    /// Transient suggestion. The caller decides whether to apply it when the recap is saved.
+    public var proposedTitle: String?
+    private enum CodingKeys: String, CodingKey {
+        case overview, items, generatedBy, automaticTemplate, createdAt, includesNotes
+    }
     public var createdAt: Date
     /// Keep a notes-derived overview out of subsequent requests that exclude notes.
     public var includesNotes: Bool?
@@ -151,12 +156,32 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
     let recap: Recap
     let previousRecap: Recap?
     let complete: Bool?
+    fileprivate var previousRecapTitle: Meeting.SavedTitle?
     var speakerBreakdown: SpeakerMergeBreakdown?
 }
 
 public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
-    public var title: String
+    public var title: String {
+        didSet {
+            if title != oldValue {
+                defaultTitle = nil
+                titleIncludesNotes = nil
+                previousRecapTitle = nil
+                previousTranscript?.previousRecapTitle = nil
+            }
+        }
+    }
+    /// Only a known file name or app-supplied placeholder is eligible for unattended renaming.
+    /// Older meetings have no provenance and keep their title.
+    public var defaultTitle: Bool?
+    public private(set) var titleIncludesNotes: Bool?
+    fileprivate struct SavedTitle: Codable, Equatable, Sendable {
+        let value: String
+        let wasDefault: Bool?
+        let includesNotes: Bool?
+    }
+    private var previousRecapTitle: SavedTitle?
     public var startedAt: Date
     public var origin: MeetingOrigin
     public var appName: String
@@ -297,9 +322,26 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         return text.replacing(/\[\[(p[0-9]+)\]\]/) { label(String($0.output.1)) }
     }
 
-    public mutating func replaceRecap(_ newValue: Recap) {
-        if !recap.isEmpty { previousRecap = recap }
+    mutating func removeHistoryForExport() {
+        previousRecap = nil
+        previousTranscript = nil
+        previousRecapTitle = nil
+        defaultTitle = nil
+        titleIncludesNotes = nil
+    }
+
+    public mutating func replaceRecap(_ newValue: Recap, renamingTo replacement: String? = nil) {
+        let hasPrevious = !recap.isEmpty
+        if hasPrevious { previousRecap = recap }
+        previousRecapTitle = nil
+        if let replacement = replacement?.nonEmpty, replacement != title {
+            let prior = SavedTitle(value: title, wasDefault: defaultTitle, includesNotes: titleIncludesNotes)
+            title = String(replacement.prefix(320))
+            if replacement == newValue.proposedTitle && newValue.includesNotes == true { titleIncludesNotes = true }
+            if hasPrevious { previousRecapTitle = prior }
+        }
         recap = newValue
+        recap.proposedTitle = nil
     }
 
     public mutating func restoreRecap() {
@@ -311,12 +353,20 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         }) else { return }
         previousRecap = recap
         recap = old
+        if let prior = previousRecapTitle {
+            let current = SavedTitle(value: title, wasDefault: defaultTitle, includesNotes: titleIncludesNotes)
+            title = prior.value
+            defaultTitle = prior.wasDefault
+            titleIncludesNotes = prior.includesNotes
+            previousRecapTitle = current
+        }
     }
 
     public mutating func prepareForNewTranscript() {
         saveTranscriptRevision()
         recap = Recap()
         previousRecap = nil
+        previousRecapTitle = nil
         transcriptComplete = false
     }
 
@@ -332,12 +382,13 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         utterances = old.utterances
         recap = old.recap
         previousRecap = old.previousRecap
+        previousRecapTitle = old.previousRecapTitle
         transcriptComplete = old.complete
     }
 
     private var revision: TranscriptRevision {
         TranscriptRevision(speakers: speakers, utterances: utterances, recap: recap,
-                           previousRecap: previousRecap, complete: transcriptComplete)
+                           previousRecap: previousRecap, complete: transcriptComplete, previousRecapTitle: previousRecapTitle)
     }
 
     public mutating func warn(_ warning: String) {

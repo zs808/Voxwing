@@ -45,10 +45,24 @@ struct AnalysisChoice {
     var attachAudio = false
     var includeNotes = false
     var template: NoteTemplate
+    let originalTitle: String?
+    var title: String
+    var automaticTitle: Bool
+
+    var useModelTitle: Bool { writer != .extracts && automaticTitle }
 
     init(_ preferences: Preferences, for note: Meeting? = nil) {
         writer = note?.localOnly == true && !preferences.writer.isLocal ? .extracts : preferences.writer
         template = preferences.template
+        originalTitle = note?.title
+        title = note?.title ?? ""
+        automaticTitle = preferences.autoTitle && note?.defaultTitle == true && note?.calendarTitle == nil
+    }
+
+    func apply(_ recap: Recap, to meeting: inout Meeting) {
+        // A rename made in Meeting Details while the model was running wins.
+        let replacement = useModelTitle ? recap.proposedTitle : (title == originalTitle ? nil : title.nonEmpty)
+        meeting.replaceRecap(recap, renamingTo: meeting.title == originalTitle ? replacement : nil)
     }
 
     var mode: Disclosure {
@@ -144,11 +158,12 @@ extension Workspace {
                 do {
                     let stat = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                     guard stat.isRegularFile == true, (stat.fileSize ?? 0) <= 16_000_000 else { throw TextImport.Failure.tooLarge }
-                    try importText(String(contentsOf: source, encoding: .utf8), title: title, type: ext)
+                    try importText(String(contentsOf: source, encoding: .utf8), title: title, type: ext, fromFile: true)
                 } catch { report(error) }
                 continue
             }
             var note = Meeting(title: title, origin: .imported, appName: ext.uppercased())
+            note.defaultTitle = true
             note.state = .interrupted
             guard insert(note) else { continue }
             let id = note.id
@@ -259,14 +274,15 @@ extension Workspace {
         guard flow.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
+        let choice = AnalysisChoice(options, for: saved)
         let summary = RecapOptions(mode: .transcript, template: options.template, custom: options.instructions,
-                                   language: options.language)
+                                   language: options.language, generateTitle: choice.useModelTitle)
         let recap = try await recapEngine.summarize(saved, options: summary, progress: progress(id))
         try Task.checkCancellation()
         guard !screenLocked, let final = meeting(id), !final.localOnly, final.recap == saved.recap,
               final.utterances == saved.utterances, final.speakers == saved.speakers else { throw WorkflowError.edited }
         guard !recap.isEmpty else { throw IntelligenceFailure.noContent }
-        change(id) { $0.replaceRecap(recap) }
+        change(id) { choice.apply(recap, to: &$0) }
     }
 
     func prepareTracks(_ id: UUID, settings: Preferences) async throws {
@@ -315,8 +331,9 @@ extension Workspace {
         }
     }
 
-    func importText(_ content: String, title: String, type: String = "txt") throws {
+    func importText(_ content: String, title: String, type: String = "txt", fromFile: Bool = false) throws {
         var note = try TextImport.parse(content, title: title.nonEmpty ?? String(localized: "Pasted transcript"), extension: type)
+        note.defaultTitle = fromFile || title.nonEmpty == nil
         let summarizeOnImport = preferences.workflow.imported.summarize
         if summarizeOnImport { note.recap = LocalExtract.recap(for: note) }
         guard insert(note) else { return }
@@ -506,7 +523,7 @@ extension Workspace {
         if let model = try config.configuration() {
             let options = RecapOptions(mode: choice.mode, template: choice.template, custom: config.instructions,
                                        language: config.language, includeNotes: choice.includeNotes,
-                                       clipSize: Double(config.audioClipSeconds))
+                                       clipSize: Double(config.audioClipSeconds), generateTitle: choice.useModelTitle)
             let files = choice.mode == .audio ? note.tracks.map { vault.audio($0, for: id) } : []
             summary = try await NotebookIntelligence(config: model, uploadKbps: config.uploadKbps).summarize(
                 note, options: options, audio: files, progress: progress(id))
@@ -518,7 +535,7 @@ extension Workspace {
               current.utterances == note.utterances, !choice.includeNotes || current.notes == note.notes
         else { throw WorkflowError.edited }
         guard !summary.isEmpty else { throw IntelligenceFailure.noContent }
-        change(id) { $0.replaceRecap(summary) }
+        change(id) { choice.apply(summary, to: &$0) }
     }
 
     func ask(_ prompt: String, id: UUID, about records: [Meeting], with writer: Writer, notes: Bool) {

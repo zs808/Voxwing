@@ -336,7 +336,8 @@ final class Workspace {
     }
 
     func newNote() {
-        let note = Meeting(title: String(localized: "Untitled meeting"), origin: .note)
+        var note = Meeting(title: String(localized: "Untitled meeting"), origin: .note)
+        note.defaultTitle = true
         if insert(note) { show(note.id, tab: .notes) }
     }
 

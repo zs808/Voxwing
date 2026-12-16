@@ -126,6 +126,11 @@ struct Preferences: Codable, Equatable {
     var lifetime = AudioLifetime.keep
     var writer: Writer = .extracts
     var template = NoteTemplate.automatic
+    private var generateDefaultTitles: Bool?
+    var autoTitle: Bool {
+        get { generateDefaultTitles ?? false }
+        set { generateDefaultTitles = newValue }
+    }
     var instructions = ""
     var language = ""
     var endpoints: [String: Endpoint] = [:]

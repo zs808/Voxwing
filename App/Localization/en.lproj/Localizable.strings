@@ -958,3 +958,8 @@
 "Compression is off for imports. Imported recordings use 5-minute clips." = "Compression is off for imports. Imported recordings use 5-minute clips.";
 "Compression is off after recording. Recorded meetings use 5-minute clips." = "Compression is off after recording. Recorded meetings use 5-minute clips.";
 "Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence." = "Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence.";
+"Based on meeting content" = "Based on meeting content";
+"Let the model title it" = "Let the model title it";
+"Enter a title of 1 to 320 characters." = "Enter a title of 1 to 320 characters.";
+"Automatically title new meetings" = "Automatically title new meetings";
+"When summarizing, replace file names and default titles only. Keep custom and calendar titles." = "When summarizing, replace file names and default titles only. Keep custom and calendar titles.";

@@ -160,12 +160,15 @@ extension Workspace {
         guard !current.utterances.isEmpty else { throw IntelligenceFailure.noContent }
         if current.recap.isEmpty { change(id) { $0.recap = LocalExtract.recap(for: current) } }
         guard let prepared = meeting(id) else { return }
-        let recap = try await plan.engine.summarize(prepared, options: plan.summary, progress: progress(id))
+        let choice = AnalysisChoice(plan.options, for: prepared)
+        var options = plan.summary
+        options.generateTitle = choice.useModelTitle
+        let recap = try await plan.engine.summarize(prepared, options: options, progress: progress(id))
         try Task.checkCancellation()
         guard !recap.isEmpty else { throw IntelligenceFailure.noContent }
         guard let result = meeting(id), result.recap == prepared.recap, result.speakers == prepared.speakers,
               result.utterances == prepared.utterances else { throw WorkflowError.edited }
-        change(id) { $0.replaceRecap(recap) }
+        change(id) { choice.apply(recap, to: &$0) }
         try cleanupAfterSuccess(id)
     }
 

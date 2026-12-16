@@ -2,7 +2,7 @@ import Foundation
 
 enum RecapDecoder {
     static func decode(_ text: String, meeting: Meeting, permittedLines: Set<Int>, model: String,
-                       automatic: Bool = false) throws -> Recap {
+                       automatic: Bool = false, title: Bool = false) throws -> Recap {
         guard let first = text.firstIndex(of: "{"), let last = text.lastIndex(of: "}"), last > first,
               let value = try? JSONSerialization.jsonObject(with: Data(text[first...last].utf8)) as? [String: Any]
         else { throw IntelligenceFailure.invalidSummary }
@@ -23,6 +23,13 @@ enum RecapDecoder {
         guard !overview.isEmpty || !items.isEmpty else { throw IntelligenceFailure.invalidSummary }
         var recap = Recap(overview: overview, items: items, generatedBy: model)
         if automatic { recap.automaticTemplate = NoteTemplate.reported(value["template"] as? String)?.rawValue }
+        if title, let proposed = (value["title"] as? String)?.nonEmpty,
+           proposed.count <= 80, proposed.utf8.count <= 320,
+           proposed.rangeOfCharacter(from: .newlines.union(.controlCharacters)) == nil,
+           !proposed.contains("[["), !proposed.contains("<meeting topic>"),
+           proposed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) {
+            recap.proposedTitle = proposed
+        }
         return recap
     }
 }

@@ -958,3 +958,8 @@
 "Compression is off for imports. Imported recordings use 5-minute clips." = "导入工作流已关闭压缩，导入的录音按 5 分钟分段。";
 "Compression is off after recording. Recorded meetings use 5-minute clips." = "录音结束后的工作流已关闭压缩，录制的会议按 5 分钟分段。";
 "Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence." = "长片段压缩失败。请检查 LAME，或在“智能服务”中改用 5 分钟分段。";
+"Based on meeting content" = "根据会议内容生成";
+"Let the model title it" = "由模型拟标题";
+"Enter a title of 1 to 320 characters." = "请输入 1 至 320 个字符的会议标题。";
+"Automatically title new meetings" = "自动为新会议拟标题";
+"When summarizing, replace file names and default titles only. Keep custom and calendar titles." = "生成纪要时只替换文件名和系统默认标题，保留手动填写的标题和日历标题。";

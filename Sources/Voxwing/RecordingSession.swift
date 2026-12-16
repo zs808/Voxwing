@@ -87,6 +87,7 @@ extension Workspace {
         var record = Meeting(title: title.nonEmpty ?? event?.title ?? fallback, origin: room ? .room : .call,
                              appName: application?.name ?? (room ? String(localized: "In person") : String(localized: "Mac audio")), startedAt: now)
         record.calendarTitle = event?.title
+        record.defaultTitle = title.nonEmpty == nil && event?.title == nil
         record.invitees = event?.names ?? []
         record.state = .recording
         record.localOnly = localOnly
