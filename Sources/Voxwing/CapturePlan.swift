@@ -133,9 +133,10 @@ extension Workspace {
             let names = plan.refinementEngine == nil ? plan.references.map(\.name) : []
             let preview = engine.supportsTranscriptPreview
                 ? startPreview(note, names: names, labels: flow.separate) : nil
-            let draft = try await engine.transcribe(note, vault: vault, clipSize: Double(plan.options.audioClipSeconds),
+            let draft = try await engine.transcribe(note, vault: vault, clipSize: Double(plan.options.transcriptionSeconds),
                                                          enhanced: plan.options.workflow.transcriptionEnhanced,
                                                          labelSpeakers: flow.separate,
+                                                         continuePairs: plan.options.continuePairs,
                                                          preview: preview, progress: progress(id))
             try Task.checkCancellation()
             guard live.delivering, !screenLocked, meeting(id)?.utterances == note.utterances,

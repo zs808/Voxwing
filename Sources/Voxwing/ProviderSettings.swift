@@ -39,23 +39,48 @@ struct ProviderSettings: View {
         .onChange(of: app.preferences.endpoint.api) { _, _ in clearModels() }
         .onChange(of: app.preferences.endpoint.codexPath) { _, _ in clearModels() }
         .onDisappear { loading?.cancel(); key = "" }
-        Section(String(localized: "Summaries")) {
-            if provider != .extracts {
+        if provider != .extracts {
+            Section(String(localized: "Summaries")) {
                 Picker(String(localized: "Default template"), selection: $app.preferences.template) {
                     ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                 }
-                if app.preferences.template == .custom {
+                if app.preferences.template == .automatic {
+                    Hint(String(localized: "The model chooses one of eight built-in templates while writing the summary."))
+                } else if app.preferences.template == .custom {
                     EditorBox(text: $app.preferences.instructions, hint: String(localized: "What should your recaps focus on?"))
                 }
                 TextField(String(localized: "Output language"), text: $app.preferences.language, prompt: Text(String(localized: "Same as meeting")))
             }
-            if provider.supportsAudio && provider != .ollama {
-                Picker(String(localized: "Audio per request"), selection: $app.preferences.audioClipSeconds) {
-                    ForEach([30, 60, 120, 180, 300], id: \.self) { value in
-                        Text(String(format: String(localized: "%@ seconds"), "\(value)")).tag(value)
+        }
+        if provider.supportsAudio && provider != .ollama {
+            Section(String(localized: "Recording transcription")) {
+                Picker(String(localized: "Audio per request"), selection: $app.preferences.transcriptionSeconds) {
+                    Text(String(format: String(localized: "%@ seconds"), "30")).tag(30)
+                    Text(String(localized: "1 minute")).tag(60)
+                    ForEach(provider == .codex ? [2, 3, 5, 15] : [2, 3, 5], id: \.self) { minutes in
+                        Text(String(format: String(localized: "%@ minutes"), "\(minutes)")).tag(minutes * 60)
                     }
                 }
-                Hint(String(localized: "Use shorter clips if the model has a smaller context or audio limit. Transcription may label voices separately in each clip."))
+                if provider == .codex {
+                    if app.preferences.transcriptionSeconds == 900 {
+                        let workflow = app.preferences.workflow
+                        let imported = app.preferences.longClipsAvailable(for: workflow.imported)
+                        let after = app.preferences.longClipsAvailable(for: workflow.after)
+                        if !imported && !after {
+                            Hint(String(localized: "15-minute clips require audio compression and LAME. Using 5 minutes for now."))
+                        } else if !imported {
+                            Hint(String(localized: "Compression is off for imports. Imported recordings use 5-minute clips."))
+                        } else if !after {
+                            Hint(String(localized: "Compression is off after recording. Recorded meetings use 5-minute clips."))
+                        }
+                    }
+                    Toggle(String(localized: "Continue in pairs"), isOn: $app.preferences.continuePairs)
+                    Hint(app.preferences.continuePairs
+                         ? String(localized: "Two consecutive clips share context and speaker labels. Up to five pairs run at once. This can use more tokens.")
+                         : String(localized: "Clips run independently. Speaker labels may change between clips."))
+                } else {
+                    Hint(String(localized: "Use shorter clips if the model has a smaller context or audio limit. Transcription may label voices separately in each clip."))
+                }
             }
         }
     }

@@ -18,15 +18,31 @@ struct CodexProvider {
     func generate(instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
                   onPhase: ModelClient.PhaseHandler? = nil,
                   onDelta: ModelClient.AnswerDelta? = nil) async throws -> String {
-        let requested = configuration.model
-        let catalog = try await withSession { try $0.models(includeHidden: !requested.isEmpty) }
-        let selected = requested.isEmpty ? catalog.first : catalog.first { $0.id == requested }
-        guard let selected else { throw ModelError.codexModel }
-        if audio != nil, selected.supportsAudio != true { throw ModelError.audioUnsupported }
+        let selected = try await selectModel(audio: audio != nil)
         return try await withSession(model: selected) { session in
             try session.generate(model: selected.id, instructions: instructions, input: input, audio: audio,
                                  references: references, onDelta: onDelta, onPhase: onPhase)
         }
+    }
+
+    func consecutive(instructions: String, initial: String, continuation: String,
+                     first: AudioClip, second: AudioClip, references: [AudioClip],
+                     delta: @escaping ModelClient.PairDelta, finish: @escaping ModelClient.PairAnswer) async throws {
+        let selected = try await selectModel(audio: true)
+        try await withSession(model: selected) { session in
+            try session.consecutive(model: selected.id, instructions: instructions, initial: initial,
+                                    continuation: continuation, first: first, second: second, references: references,
+                                    delta: delta, finish: finish)
+        }
+    }
+
+    private func selectModel(audio: Bool) async throws -> ModelDescriptor {
+        let requested = configuration.model
+        let catalog = try await withSession { try $0.models(includeHidden: !requested.isEmpty) }
+        let selected = requested.isEmpty ? catalog.first : catalog.first { $0.id == requested }
+        guard let selected else { throw ModelError.codexModel }
+        if audio, selected.supportsAudio != true { throw ModelError.audioUnsupported }
+        return selected
     }
 
     func models() async throws -> [ModelDescriptor] {

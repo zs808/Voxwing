@@ -63,6 +63,8 @@ import Testing
         #expect((0..<4_000).contains { abs(values[$0]) > 0.2 })
         let chunks = AudioFiles.ranges(duration: 1_209.25, maximum: 600)
         #expect(chunks == [0..<600, 600..<1200, 1200..<1209.25])
+        let long = AudioFiles.ranges(duration: 1_809.25, maximum: 1_800, extended: true)
+        #expect(long == [0..<900, 900..<1800, 1800..<1809.25])
         #expect(AudioFiles.ranges(duration: 0).isEmpty)
     }
 }

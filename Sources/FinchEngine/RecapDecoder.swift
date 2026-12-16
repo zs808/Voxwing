@@ -1,7 +1,8 @@
 import Foundation
 
 enum RecapDecoder {
-    static func decode(_ text: String, meeting: Meeting, permittedLines: Set<Int>, model: String) throws -> Recap {
+    static func decode(_ text: String, meeting: Meeting, permittedLines: Set<Int>, model: String,
+                       automatic: Bool = false) throws -> Recap {
         guard let first = text.firstIndex(of: "{"), let last = text.lastIndex(of: "}"), last > first,
               let value = try? JSONSerialization.jsonObject(with: Data(text[first...last].utf8)) as? [String: Any]
         else { throw IntelligenceFailure.invalidSummary }
@@ -20,6 +21,8 @@ enum RecapDecoder {
             items.append(RecapItem(kind: kind, body: String(body.prefix(2_000)), owner: owner, citation: citation, due: due))
         }
         guard !overview.isEmpty || !items.isEmpty else { throw IntelligenceFailure.invalidSummary }
-        return Recap(overview: overview, items: items, generatedBy: model)
+        var recap = Recap(overview: overview, items: items, generatedBy: model)
+        if automatic { recap.automaticTemplate = NoteTemplate.reported(value["template"] as? String)?.rawValue }
+        return recap
     }
 }

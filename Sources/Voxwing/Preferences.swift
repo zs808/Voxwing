@@ -125,7 +125,7 @@ struct Preferences: Codable, Equatable {
     var removeEcho = false
     var lifetime = AudioLifetime.keep
     var writer: Writer = .extracts
-    var template = NoteTemplate.general
+    var template = NoteTemplate.automatic
     var instructions = ""
     var language = ""
     var endpoints: [String: Endpoint] = [:]
@@ -151,6 +151,25 @@ struct Preferences: Codable, Equatable {
         return compressAudio && (writer == .codex || apiAudio) ? compressionKbps : nil
     }
     var audioClipSeconds: Int = 300
+    private var codexClipSeconds: Int?
+    private var codexContinuation: Bool?
+
+    var transcriptionSeconds: Int {
+        get { writer == .codex ? codexClipSeconds ?? audioClipSeconds : audioClipSeconds }
+        set {
+            if writer == .codex { codexClipSeconds = newValue }
+            else { audioClipSeconds = min(300, newValue) }
+        }
+    }
+
+    var continuePairs: Bool {
+        get { writer == .codex && codexContinuation == true }
+        set { codexContinuation = newValue }
+    }
+
+    func longClipsAvailable(for flow: FileWorkflow) -> Bool {
+        flow.compress != .off && AudioCompression.lame != nil
+    }
     var theme = DisplayTheme.system
     var floatingControls = true
 
@@ -177,7 +196,7 @@ struct Preferences: Codable, Equatable {
         let config = endpoint
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
                                   baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,
-                                  timeout: config.acceptsAudio ? 480 : 240,
+                                  timeout: writer == .codex && transcriptionSeconds == 900 ? 1200 : config.acceptsAudio ? 480 : 240,
                                   speech: provider.hasSpeechAPI ? config.speech : nil, supportsAudio: config.supportsAudio)
     }
 

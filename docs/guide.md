@@ -77,6 +77,10 @@ A question addressed to a unique invitee just before a reply can suggest a name.
 
 Use **Summarize** to select a template, provider and optional notes. The default local excerpts use simple phrase matching and can miss commitments, especially across languages. Use a configured model for a written recap. Double-check names, dates, decisions and action owners.
 
+Choose **Let the model choose** under **Settings → Intelligence → Default template** or in the summary sheet. The model selects one of eight built-in formats while writing the summary. A recognized selection appears beside the model name. Long meetings use the final synthesis to choose. If section summaries exceed the available context, excerpts inform the overview and the original action items and citations are kept. Custom instructions only apply when you select **Custom**. Existing saved template choices stay in place.
+
+For a longer recording, select **Codex** under **Intelligence** and set **Audio per request** under **Recording transcription**. The default is 5 minutes. With compression enabled, try 15 minutes to reduce the number of independent speaker lists. Turn on **Continue in pairs** to carry context across adjacent clips. Up to five pairs can run at once. Review speaker labels across pairs before merging.
+
 **Ask** searches one record. **Ask Voxwing** searches a selected group. Local excerpts return matching passages. A model can write an answer. Click a linked timestamp to inspect its exact line. Missing or ambiguous timestamps remain plain text. Answers stay in memory for the session.
 
 The meeting menu offers **Restore Previous Summary** and **Restore Previous Transcript and Summary** when a prior version exists. Export before running several replacement passes. Click **Share** to copy or save content. JSON excludes voice profiles, earlier versions, invitee lists and unconfirmed name hints. Exported files and the clipboard are unencrypted.

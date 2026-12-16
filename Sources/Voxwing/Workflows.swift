@@ -210,8 +210,9 @@ extension Workspace {
         guard flow.transcribe != .off else { return }
         let raw: TranscriptDraft
         if let engine {
-            raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
+            raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.transcriptionSeconds),
                 enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: flow.separate,
+                continuePairs: options.continuePairs,
                 preview: engine.supportsTranscriptPreview ? startPreview(note, names: names, labels: flow.separate) : nil,
                 progress: progress(id))
         } else {
@@ -377,8 +378,8 @@ extension Workspace {
                 options.writer = writer
                 guard let configuration = try options.configuration() else { return }
                 let engine = NotebookIntelligence(config: configuration, uploadKbps: options.uploadKbps)
-                let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
-                    enhanced: options.workflow.transcriptionEnhanced,
+                let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.transcriptionSeconds),
+                    enhanced: options.workflow.transcriptionEnhanced, continuePairs: options.continuePairs,
                     preview: engine.supportsTranscriptPreview ? startPreview(note) : nil, progress: progress(id))
                 draft = try await refineModelDraft(note, draft: raw, settings: options, cues: [])
             } else {

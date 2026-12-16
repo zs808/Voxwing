@@ -65,6 +65,7 @@ public struct ModelDescriptor: Sendable, Identifiable, Hashable {
 
 /// Safe to display. Never forward provider payloads, subprocess output, local paths or keys.
 public enum ModelError: Error, LocalizedError, Equatable {
+    case audioDuration, clipCompression
     case appleUnavailable, appleFailed, codexUnavailable, codexSignature, codexIsolation, codexLogin, codexFailed, codexModel
     case missingModel, invalidKey, invalidEndpoint, audioUnsupported, invalidAudio, audioTooLarge, apiBalance
     case invalidLocalEndpoint, localModelUnavailable, localServerUnavailable, ollamaAudio
@@ -79,6 +80,8 @@ public enum ModelError: Error, LocalizedError, Equatable {
         case .codexIsolation: String(localized: "Codex could not start an isolated session. Update the CLI or choose another provider.")
         case .codexLogin: String(localized: "Sign in to the Codex CLI with ChatGPT, then try again.")
         case .codexModel: String(localized: "The signed-in Codex CLI did not list this model. Refresh the model list and choose a model.")
+        case .audioDuration: String(localized: "This model rejected the audio duration. Choose a shorter clip in Intelligence.")
+        case .clipCompression: String(localized: "Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence.")
         case .codexFailed: String(localized: "Codex could not complete this request. Check the CLI version, model ID and usage limits.")
         case .missingModel: String(localized: "Select a model or enter a model ID.")
         case .invalidKey: String(localized: "Enter a valid API key for this provider.")
@@ -133,6 +136,31 @@ public struct ModelClient: Sendable {
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
     public static var codexPath: String? { CodexProvider.executablePath }
 
+    public typealias PairDelta = @Sendable (Int, String) -> Void
+    public typealias PairAnswer = @Sendable (Int, String) throws -> Void
+
+    private static func referenceClips(_ references: [Data]) throws -> [AudioClip] {
+        try references.map { data in
+            guard (1000...32_000).contains(data.count),
+                  data.starts(with: "ID3".utf8) || (data[0] == 0xff && data[1] & 0xe0 == 0xe0)
+            else { throw ModelError.invalidAudio }
+            return AudioClip(format: "mp3", data: data)
+        }
+    }
+
+    public func consecutive(instructions: String, initial: String, continuation: String,
+                            first: URL, second: URL, references: [Data],
+                            delta: @escaping PairDelta, finish: @escaping PairAnswer) async throws {
+        guard configuration.provider == .codex, configuration.speech == nil, configuration.supportsAudio != false,
+              references.count <= 6 else { throw ModelError.audioUnsupported }
+        try await requesting(turns: 2) {
+            guard let a = try AudioClip.load(first), let b = try AudioClip.load(second) else { throw ModelError.invalidAudio }
+            try await CodexProvider(configuration: configuration).consecutive(
+                instructions: instructions, initial: initial, continuation: continuation, first: a, second: b,
+                references: try Self.referenceClips(references), delta: delta, finish: finish)
+        }
+    }
+
     public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = [],
                          onDelta: AnswerDelta? = nil, onPhase: PhaseHandler? = nil) async throws -> String {
         try await requesting {
@@ -171,12 +199,7 @@ public struct ModelClient: Sendable {
             case .codex:
                 result = try await CodexProvider(configuration: configuration).generate(
                     instructions: instructions, input: input, audio: try AudioClip.load(audioURL),
-                    references: try references.map { data in
-                        guard (1000...32_000).contains(data.count),
-                              data.starts(with: "ID3".utf8) || (data[0] == 0xff && data[1] & 0xe0 == 0xe0)
-                        else { throw ModelError.invalidAudio }
-                        return AudioClip(format: "mp3", data: data)
-                    }, onPhase: onPhase, onDelta: onDelta
+                    references: try Self.referenceClips(references), onPhase: onPhase, onDelta: onDelta
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)
@@ -202,16 +225,16 @@ public struct ModelClient: Sendable {
         }
     }
 
-    func requesting<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    func requesting<T: Sendable>(turns: Int = 1, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         if configuration.provider == .codex || configuration.provider == .openAI {
-            return try await CodexSessionPool.shared.withSlot { try await self.timedRequest(operation) }
+            return try await CodexSessionPool.shared.withSlot { try await self.timedRequest(operation, turns: turns) }
         }
         return try await timedRequest(operation)
     }
 
-    private func timedRequest<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    private func timedRequest<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T, turns: Int = 1) async throws -> T {
         try Task.checkCancellation()
-        let timeout = configuration.timeout
+        let timeout = configuration.timeout * Double(turns)
         guard timeout.isFinite, timeout > 0, timeout < Double(UInt64.max / 1_000_000_000) else {
             throw ModelError.timedOut
         }

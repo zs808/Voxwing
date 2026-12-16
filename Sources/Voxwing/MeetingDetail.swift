@@ -179,7 +179,9 @@ struct SummaryView: View {
                         Heading(text: String(localized: "Overview"), icon: "text.alignleft", color: .blue)
                         Spacer()
                         if !note.recap.generatedBy.isEmpty {
-                            Text(note.recap.generatedBy).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            let name = note.recap.automaticTemplate.map { NSLocalizedString($0, comment: "") + " · " } ?? ""
+                            Text(name + note.recap.generatedBy).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle).help(name + note.recap.generatedBy)
                         }
                         SmallAction(title: String(localized: "Edit overview"), symbol: "pencil") { app.sheet = .editRecap(note.id) }.disabled(!editable)
                         SmallAction(title: String(localized: "Copy summary"), symbol: "doc.on.doc") { app.copy(note.summaryText) }.disabled(note.recap.isEmpty)

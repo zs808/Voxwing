@@ -22,6 +22,7 @@ struct OverviewSheet: View {
             var value = note.recap
             value.overview = text.trimmed
             value.generatedBy = String(localized: "Edited")
+            value.automaticTemplate = nil
             note.replaceRecap(value)
         }
         app.sheet = nil
@@ -118,6 +119,7 @@ struct ItemSheet: View {
             if let i = value.items.firstIndex(where: { $0.id == item.id }) { value.items[i] = item }
             else { value.items.append(item) }
             value.generatedBy = String(localized: "Edited")
+            value.automaticTemplate = nil
             note.replaceRecap(value)
         }
         app.sheet = nil

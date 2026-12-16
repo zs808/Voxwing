@@ -25,6 +25,7 @@ import SwiftUI
     private let labels: Bool
     @ObservationIgnored private var parts: [Key: [Row]] = [:]
     @ObservationIgnored private var finished: Set<Key> = []
+    @ObservationIgnored private var pairSpeakers: [Key: [Int: Int]] = [:]
     private(set) var rows: [Row] = []
 
     init(call: Bool, names: [String], labels: Bool = true) {
@@ -37,7 +38,8 @@ import SwiftUI
         let key = Key(track: clip.track, index: clip.index)
         guard !finished.contains(key), clip.isFinal || clip.lines.count > (parts[key]?.count ?? 0) else { return }
         if clip.isFinal { finished.insert(key) }
-        var speakers: [Int: Int] = [:]
+        let pair = clip.pairStart.map { Key(track: clip.track, index: $0) }
+        var speakers: [Int: Int] = pair.flatMap { pairSpeakers[$0] } ?? [:]
         parts[key] = clip.lines.enumerated().map { position, line in
             let speaker = line.speakerID ?? 0
             let label: String
@@ -54,11 +56,13 @@ import SwiftUI
             } else {
                 if speakers[speaker] == nil { speakers[speaker] = speakers.count }
                 let localIndex = speakers[speaker] ?? 0
-                color = names.count + localIndex + clip.index
-                label = String(format: String(localized: "Clip %@ · Speaker %@"), "\(clip.index + 1)", "\(localIndex + 1)")
+                color = names.count + localIndex + (pair?.index ?? clip.index)
+                let number = pair.map { "\($0.index + 1)–\($0.index + 2)" } ?? "\(clip.index + 1)"
+                label = String(format: String(localized: "Clip %@ · Speaker %@"), number, "\(localIndex + 1)")
             }
             return Row(id: Row.ID(key: key, position: position), line: line, label: label, color: color)
         }
+        if let pair, clip.isFinal { pairSpeakers[pair] = speakers }
         rows = parts.values.flatMap { $0 }.sorted {
             if $0.line.start != $1.line.start { return $0.line.start < $1.line.start }
             if $0.id.key.track != $1.id.key.track { return $0.id.key.track.rawValue < $1.id.key.track.rawValue }

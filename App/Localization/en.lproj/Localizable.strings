@@ -945,3 +945,16 @@
 "Audio is sent for transcription. No recap will be requested." = "Audio is sent for transcription. No recap will be requested.";
 "Model merging is skipped without live speaker labels or a full transcription." = "Model merging is skipped without live speaker labels or a full transcription.";
 "Summarize imported text" = "Summarize imported text";
+"Let the model choose" = "Let the model choose";
+"The model chooses one of eight built-in templates while writing the summary." = "The model chooses one of eight built-in templates while writing the summary.";
+"Recording transcription" = "Recording transcription";
+"1 minute" = "1 minute";
+"%@ minutes" = "%@ minutes";
+"15-minute clips require audio compression and LAME. Using 5 minutes for now." = "15-minute clips require audio compression and LAME. Using 5 minutes for now.";
+"Continue in pairs" = "Continue in pairs";
+"Two consecutive clips share context and speaker labels. Up to five pairs run at once. This can use more tokens." = "Two consecutive clips share context and speaker labels. Up to five pairs run at once. This can use more tokens.";
+"Clips run independently. Speaker labels may change between clips." = "Clips run independently. Speaker labels may change between clips.";
+"This model rejected the audio duration. Choose a shorter clip in Intelligence." = "This model rejected the audio duration. Choose a shorter clip in Intelligence.";
+"Compression is off for imports. Imported recordings use 5-minute clips." = "Compression is off for imports. Imported recordings use 5-minute clips.";
+"Compression is off after recording. Recorded meetings use 5-minute clips." = "Compression is off after recording. Recorded meetings use 5-minute clips.";
+"Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence." = "Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence.";

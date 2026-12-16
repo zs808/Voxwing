@@ -114,6 +114,7 @@ public struct Recap: Codable, Equatable, Sendable {
     public var overview: String
     public var items: [RecapItem]
     public var generatedBy: String
+    public var automaticTemplate: String?
     public var createdAt: Date
     /// Keep a notes-derived overview out of subsequent requests that exclude notes.
     public var includesNotes: Bool?

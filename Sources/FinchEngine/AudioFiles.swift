@@ -88,9 +88,9 @@ public enum AudioFiles {
         }
     }
 
-    public static func ranges(duration: Double, maximum: Double = 600) -> [Range<Double>] {
+    public static func ranges(duration: Double, maximum: Double = 600, extended: Bool = false) -> [Range<Double>] {
         guard duration.isFinite, duration > 0, duration <= 86_400 * 365, maximum.isFinite, maximum >= 1 else { return [] }
-        let size = min(maximum, 600)
+        let size = min(maximum, extended ? 900 : 600)
         return stride(from: 0.0, to: duration, by: size).map { $0..<min(duration, $0 + size) }
     }
 

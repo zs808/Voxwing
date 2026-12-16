@@ -75,6 +75,25 @@ struct CapturePlanTests {
 }
 
 extension CapturePlanTests {
+    @Test func codexClipChoicesPersistWithoutAffectingOtherProviders() throws {
+        var options = Preferences()
+        options.writer = .codex
+        options.audioClipSeconds = 120
+        #expect(options.transcriptionSeconds == 120 && !options.continuePairs)
+        options.transcriptionSeconds = 900
+        options.continuePairs = true
+        options.writer = .openAI
+        #expect(options.transcriptionSeconds == 120 && !options.continuePairs)
+        var restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(options))
+        restored.writer = .codex
+        #expect(restored.transcriptionSeconds == 900 && restored.continuePairs)
+        #expect(try restored.configuration()?.timeout == 1200)
+        restored.workflow.imported.compress = .off
+        #expect(!restored.longClipsAvailable(for: restored.workflow.imported))
+        #expect(restored.longClipsAvailable(for: restored.workflow.after) == (AudioCompression.lame != nil))
+        #expect(restored.forWorkflow(restored.workflow.imported).uploadKbps == nil)
+    }
+
     @Test func compressionDefaultsAndRouting() throws {
         var legacy = Preferences()
         legacy.writer = .codex

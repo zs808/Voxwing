@@ -51,6 +51,25 @@ final class CodexSession {
     func generate(model: String, instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
                   onDelta: ModelClient.AnswerDelta? = nil,
                   onPhase: ModelClient.PhaseHandler? = nil) throws -> String {
+        let thread = try beginThread(model: model, instructions: instructions)
+        return try turn(threadID: thread, model: model, input: input, audio: audio, references: references,
+                        onDelta: onDelta, onPhase: onPhase)
+    }
+
+    /// Only the two consecutive turns of this pair share a thread.
+    func consecutive(model: String, instructions: String, initial: String, continuation: String,
+                     first: AudioClip, second: AudioClip, references: [AudioClip],
+                     delta: @escaping ModelClient.PairDelta, finish: ModelClient.PairAnswer) throws {
+        let thread = try beginThread(model: model, instructions: instructions)
+        let a = try turn(threadID: thread, model: model, input: initial, audio: first, references: references,
+                         onDelta: { delta(0, $0) }, onPhase: nil)
+        try finish(0, a)
+        let b = try turn(threadID: thread, model: model, input: continuation, audio: second, references: [],
+                         onDelta: { delta(1, $0) }, onPhase: nil)
+        try finish(1, b)
+    }
+
+    private func beginThread(model: String, instructions: String) throws -> String {
         var start: Object = [
             "model": model, "modelProvider": "openai", "ephemeral": true,
             "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
@@ -72,6 +91,11 @@ final class CodexSession {
               let sandbox = settings["sandbox"] as? Object, sandbox["type"] as? String == "readOnly",
               sandbox["networkAccess"] as? Bool == false else { throw ModelError.codexIsolation }
 
+        return threadID
+    }
+
+    private func turn(threadID: String, model: String, input: String, audio: AudioClip?, references: [AudioClip],
+                      onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler?) throws -> String {
         var parts: [Object] = [["type": "text", "text": input, "text_elements": []]]
         for reference in references { parts.append(["type": "audio", "url": reference.dataURL]) }
         if let audio { parts.append(["type": "audio", "url": audio.dataURL]) }
@@ -143,9 +167,9 @@ final class CodexSession {
         while true {
             let message = try receive()
             guard let id = message["id"] as? Int else { continue }
-            guard id == nextID, message["error"] == nil, let result = message["result"] as? Object else {
-                throw ModelError.codexFailed
-            }
+            guard id == nextID else { throw ModelError.codexFailed }
+            if let error = message["error"] { throw failure(error) }
+            guard let result = message["result"] as? Object else { throw ModelError.codexFailed }
             return result
         }
     }
@@ -165,6 +189,8 @@ final class CodexSession {
 
     private func failure(_ value: Any?) -> ModelError {
         let code = (value as? Object)?["codexErrorInfo"]
+        if let message = (value as? Object)?["message"] as? String,
+           message.localizedCaseInsensitiveContains("audio input is too long") { return .audioDuration }
         if let details = code as? Object, !Set(details.keys).isDisjoint(with: [
             "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected",
             "responseTooManyFailedAttempts",

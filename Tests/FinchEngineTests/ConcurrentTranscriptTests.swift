@@ -128,6 +128,63 @@ struct ConcurrentTranscriptTests {
         #expect(state.files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     }
 
+    @Test func pairedClipsKeepTheirClockAndOnlyShareLabelsInsideOneConversation() async throws {
+        let (vault, note) = try fixture(clips: 5)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        let calls = Mutex(Calls())
+        let a = #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"a"},{"speaker":"B","start":2,"end":3,"text":"b"}]}"#
+        let b = #"{"segments":[{"speaker":"B","start":0,"end":1,"text":"b!"},{"speaker":"C","start":2,"end":3,"text":"c"}]}"#
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "audio-model"),
+            pairRequest: { _, first, second, _, delta, finish in
+                let i = try Self.index(first)
+                #expect(i == 0 || i == 2)
+                #expect(try Self.index(second) == i + 1)
+                calls.withLock { $0.files += [first, second] }
+                try finish(0, a)
+                delta(1, b)
+                try finish(1, b)
+            }) { _, _, file in
+                let url = try #require(file)
+                #expect(try Self.index(url) == 4)
+                return a
+            }
+        let draft = try await engine.transcribe(note, vault: vault, clipSize: 30, continuePairs: true, preview: { event in
+            calls.withLock { $0.updates.append(event) }
+        }, progress: { message in calls.withLock { $0.progress.append(message) } })
+        let state = calls.withLock { $0 }
+        #expect(state.progress.count == 6)
+        #expect(state.progress.enumerated().allSatisfy { $0.element.contains("\($0.offset) of 5") })
+        #expect(state.files.count == 4 && state.files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        let clips = state.updates.filter(\.isFinal).sorted { $0.index < $1.index }
+        #expect(clips.map(\.pairStart) == [0, 0, 2, 2, nil])
+        #expect(clips.map { $0.lines.first?.start } == [0, 30, 60, 90, 120])
+        #expect(clips[0].lines.last?.speakerID == clips[1].lines.first?.speakerID)
+        #expect(clips[0].lines.last?.speakerID != clips[2].lines.last?.speakerID)
+        #expect(state.updates.filter { !$0.isFinal }.count == 2)
+        #expect(draft.speakers.count == 8)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["FINCHAUDIO_TEST_LONG"] == "1"))
+    func fifteenMinuteClipFitsAfterCompressionAndPreservesTheTail() async throws {
+        let (vault, note) = try fixture(clips: 31)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "audio-model"),
+            pairRequest: { _, first, second, _, _, finish in
+                #expect(try AudioFiles.duration(first) == 900)
+                #expect(try AudioFiles.duration(second) == 30)
+                if AudioCompression.lame != nil {
+                    let mp3 = try AudioCompression.mp3(first, kbps: 32)
+                    defer { try? FileManager.default.removeItem(at: mp3) }
+                    #expect(try Data(contentsOf: mp3).count < 4_000_000)
+                }
+                try finish(0, #"{"segments":[{"speaker":"A","start":895,"end":900,"text":"end"}]}"#)
+                try finish(1, #"{"segments":[{"speaker":"B","start":26,"end":30,"text":"tail"}]}"#)
+            }) { _, _, _ in throw ModelError.codexFailed }
+        let draft = try await engine.transcribe(note, vault: vault, clipSize: 900, continuePairs: true)
+        #expect(draft.utterances.map(\.start) == [895, 926])
+        #expect(draft.utterances.last?.end == 930)
+    }
+
     @Test func streamRespectsEscapesReferencesAndTimeBounds() throws {
         var stream = TranscriptStream()
         #expect(stream.append(#"{"segments":[{"speaker":"R1","start":1,"end":2,"text":"中 } \"#,

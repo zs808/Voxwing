@@ -41,7 +41,11 @@ Only `127.0.0.1`, `localhost` and `[::1]` are accepted. Voxwing uses numeric loo
 3. Click **Load models**. The waveform marks models with **Audio input**. Use the audio filter or enter a model ID if the catalog omits capability information. A known text-only model can generate recaps but cannot compare voice samples.
 4. Start a new recording and choose a model workflow. For an existing recording, open **Transcript → Transcribe → Audio model**. Select **Codex** and confirm the disclosure.
 
-Voxwing uses the selected model for import and speaker comparison. The default `gpt-6.3-astra` requests **xhigh** reasoning, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and choose **Codex**. This path and the Codex recording workflows can include up to six approved reference clips. Voxwing sends them in order before each applicable audio clip, excluding the personal microphone track in a call.
+Voxwing uses the selected model for import and speaker comparison. The default `gpt-6.3-astra` requests **xhigh** reasoning, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and choose **Codex**. This path and the Codex recording workflows can include up to six approved reference clips. Voxwing sends them in order before the first clip of each independent conversation, excluding the personal microphone track in a call.
+
+In **Settings → Intelligence → Recording transcription**, Codex offers clips of up to 15 minutes with LAME and compression enabled in the applicable workflow. If either is unavailable, a 15-minute selection uses 5-minute clips. If the encoder fails or the provider rejects the length, choose shorter clips and retry. Voxwing does not replay completed requests automatically.
+
+**Continue in pairs** is off by default. Each pair sends consecutive clips in order in one temporary conversation. With 15-minute clips this gives 30 minutes of context across two requests. Each clip keeps its own clock. The second turn can reuse the first turn’s letter labels, or introduce new labels for uncertain voices. A new pair or track starts a fresh conversation. An odd final clip runs alone. Continuity can cost extra tokens and can still cause incorrect assignments. Confirm matches before using speaker names. Live captions and recap requests use their own processing paths.
 
 Saved recordings and post-call transcription with compatible audio models through Codex or OpenAI Responses can process up to five clips concurrently. Codex and OpenAI API requests share five slots across the app, including recaps and live requests. Quota and rate limits still apply. Cancelling stops queued work and discards the temporary preview. Requests already sent may still count toward usage.
 
@@ -80,7 +84,7 @@ Leave the separate speech setting off to transcribe with the main audio model. V
 
 **Text** gives a plain result the start time of its clip, with clips up to 30 seconds. **Timestamps** requests `verbose_json`. **Speaker labels** asks for `diarized_json` with automatic chunking on compatible servers, or `verbose_json` with `diarize` on OpenRouter. Select only formats supported by the model. A provider returning only text cannot supply precise times or speaker boundaries.
 
-Other saved audio requests use the configured clip length from 30 to 300 seconds. Reduce it for smaller context windows or upload limits. Voxwing normalizes recordings to 16 kHz mono PCM per track. Anonymous speaker labels are scoped to a single request. You can merge them manually or use local speaker separation across the track.
+Other saved audio requests use clips from 30 to 300 seconds. Reduce the length for smaller context windows or upload limits. Voxwing normalizes recordings to 16 kHz mono PCM per track. Anonymous speaker labels are scoped to a single conversation. You can merge them manually or use local speaker separation across the track.
 
 ## When a request fails
 

@@ -945,3 +945,16 @@
 "Audio is sent for transcription. No recap will be requested." = "发送音频进行转写，不生成纪要。";
 "Model merging is skipped without live speaker labels or a full transcription." = "未开启实时说话人分离时，需选择完整转写才能用音频模型合并说话人。";
 "Summarize imported text" = "为导入的文本生成总结";
+"Let the model choose" = "由模型自动选择";
+"The model chooses one of eight built-in templates while writing the summary." = "生成纪要时，模型根据会议内容从 8 种内置模板中选择一种。";
+"Recording transcription" = "录音转写";
+"1 minute" = "1 分钟";
+"%@ minutes" = "%@ 分钟";
+"15-minute clips require audio compression and LAME. Using 5 minutes for now." = "15 分钟分段需要开启音频压缩并安装 LAME。当前按 5 分钟转写。";
+"Continue in pairs" = "相邻两段连续转写";
+"Two consecutive clips share context and speaker labels. Up to five pairs run at once. This can use more tokens." = "每两段共用上下文和说话人编号，最多同时处理 5 组。连续转写可能会增加 Token 用量。";
+"Clips run independently. Speaker labels may change between clips." = "各段独立转写，同一个人在不同段的说话人编号可能不同。";
+"This model rejected the audio duration. Choose a shorter clip in Intelligence." = "模型拒绝了这段音频的时长，请在“智能服务”中缩短每次请求的音频时长。";
+"Compression is off for imports. Imported recordings use 5-minute clips." = "导入工作流已关闭压缩，导入的录音按 5 分钟分段。";
+"Compression is off after recording. Recorded meetings use 5-minute clips." = "录音结束后的工作流已关闭压缩，录制的会议按 5 分钟分段。";
+"Could not compress a long clip. Check LAME or choose 5 minutes in Intelligence." = "长片段压缩失败。请检查 LAME，或在“智能服务”中改用 5 分钟分段。";

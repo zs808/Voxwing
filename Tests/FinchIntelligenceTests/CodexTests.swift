@@ -117,6 +117,18 @@ struct CodexTests {
         }
     }
 
+    @Test func durationRejectionIsRecognizedBothAtStartAndDuringTheTurn() throws {
+        let failure = ["message": "The audio input is too long. Private details.", "codexErrorInfo": "badRequest"]
+        let event: [String: Any] = ["method": "error", "params": ["error": failure]]
+        let direct = ScriptedCodex([privateThread], events: [["id": 2, "error": failure]])
+        let deferred = ScriptedCodex([privateThread, ["turn": ["id": "T"]]], events: [event])
+        for rpc in [direct, deferred] {
+            #expect(throws: ModelError.audioDuration) {
+                try rpc.session.generate(model: "gpt-6.3-astra", instructions: "Transcribe", input: "One", audio: nil)
+            }
+        }
+    }
+
     @Test func npmLauncherResolvesToNativeAppleSiliconBinary() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -217,8 +229,40 @@ struct CodexTests {
         ]
     }
 
-    private func completedTurn(_ items: [[String: Any]]) -> [String: Any] {
-        let turn: [String: Any] = ["id": "T", "status": "completed", "items": items]
+    @Test func continuationUsesOnePrivateThreadAndSendsEachSampleOnlyOnce() throws {
+        let rpc = ScriptedCodex([privateThread, ["turn": ["id": "T"]], ["turn": ["id": "U"]]], events: [
+            completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "one"]]),
+            completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "two"]], id: "U")
+        ])
+        let answers = Mutex<[String]>([])
+        try rpc.session.consecutive(model: "gpt-6.3-astra", instructions: "rules", initial: "first", continuation: "second",
+            first: AudioClip(format: "mp3", data: Data([1])), second: AudioClip(format: "mp3", data: Data([2])),
+            references: [AudioClip(format: "mp3", data: Data([3]))], delta: { _, _ in },
+            finish: { index, answer in answers.withLock { $0.append("\(index):\(answer)") } })
+        #expect(answers.withLock { $0 } == ["0:one", "1:two"])
+        #expect(rpc.methods == ["thread/start", "turn/start", "turn/start"])
+        #expect(rpc.sent.dropFirst().compactMap { $0["threadId"] as? String } == ["A", "A"])
+        let parts = try rpc.sent.dropFirst().map { try #require($0["input"] as? [[String: Any]]) }
+        #expect(parts[0].count == 3)
+        #expect(parts[1].count == 2)
+        #expect(parts[1].first?["text"] as? String == "second")
+        #expect(parts[1].last?["url"] as? String == "data:audio/mpeg;base64,Ag==")
+    }
+
+    @Test func invalidFirstResponsePreventsSecondUpload() throws {
+        let rpc = ScriptedCodex([privateThread, ["turn": ["id": "T"]]], events: [
+            completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "invalid"]])
+        ])
+        let clip = AudioClip(format: "mp3", data: Data([1]))
+        #expect(throws: ModelError.invalidResponse) {
+            try rpc.session.consecutive(model: "gpt-6.3-astra", instructions: "rules", initial: "first", continuation: "second",
+                first: clip, second: clip, references: [], delta: { _, _ in }, finish: { _, _ in throw ModelError.invalidResponse })
+        }
+        #expect(rpc.methods == ["thread/start", "turn/start"])
+    }
+
+    private func completedTurn(_ items: [[String: Any]], id: String = "T") -> [String: Any] {
+        let turn: [String: Any] = ["id": id, "status": "completed", "items": items]
         return ["method": "turn/completed", "params": ["threadId": "A", "turn": turn] as [String: Any]]
     }
 }
@@ -241,6 +285,10 @@ private final class ScriptedCodex {
             self.sent.append(try #require(message["params"] as? [String: Any]))
             if message["id"] == nil { return }
             let id = try #require(message["id"] as? Int)
+            if self.results.isEmpty, let reply = self.events.first, reply["error"] != nil {
+                self.pending = ["id": id, "error": self.events.removeFirst()["error"] as Any]
+                return
+            }
             guard !self.results.isEmpty else { throw ModelError.codexFailed }
             self.pending = ["id": id, "result": self.results.removeFirst()]
         }, read: {
