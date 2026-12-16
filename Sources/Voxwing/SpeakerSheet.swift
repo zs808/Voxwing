@@ -7,6 +7,16 @@ struct SpeakerSheet: View {
     let speaker: Speaker
     @State private var name: String
     @State private var remember = false
+    @State private var contact: UUID?
+    @State private var department = ""
+    @State private var saveReference = false
+    private var canSaveReference: Bool {
+        guard !note.localOnly, let sample, sample.end - sample.start >= 3, note.tracks.contains(sample.track),
+              AudioCompression.lame != nil else { return false }
+        let end = min(sample.end, sample.start + 6)
+        return !note.utterances.contains { $0.track == sample.track && $0.speaker != speaker.id &&
+            $0.start < end && $0.end > sample.start }
+    }
     @State private var merge: String?
     @State private var playing = false
     @State private var confirming = false
@@ -53,7 +63,7 @@ struct SpeakerSheet: View {
                     .background(Wing.color(speaker).opacity(0.09), in: .rect(cornerRadius: 12))
             }
             if merge == nil {
-                if let guess = speaker.suggestedName {
+                if contact == nil, let guess = speaker.suggestedName {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(String(format: String(localized: "Could this be %@?"), "\(guess)")).font(.headline)
@@ -67,8 +77,9 @@ struct SpeakerSheet: View {
                 }
                 TextField(speaker.isMe ? String(localized: "You") : String(localized: "Speaker name"), text: $name).textFieldStyle(.roundedBorder)
                     .controlSize(.large).accessibilityLabel(String(localized: "Speaker name"))
+                    .disabled(contact != nil)
                 let choices = app.nameOptions(for: note)
-                if !choices.isEmpty {
+                if !choices.isEmpty && contact == nil {
                     Menu(String(localized: "Choose a name")) {
                         ForEach(choices, id: \.self) { person in
                             Button(person) { name = person }
@@ -76,10 +87,30 @@ struct SpeakerSheet: View {
                     }.fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    if let vector, let saved = app.knownVoices.first(where: { $0.vector == vector }) {
+                    if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
                         Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
                     } else if vector != nil && !app.voiceStorageError {
                         Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
+                            .onChange(of: remember) { _, enabled in if !enabled { contact = nil; saveReference = false } }
+                        if remember {
+                            Picker(String(localized: "Save sample to"), selection: $contact) {
+                                Text(String(localized: "New contact")).tag(UUID?.none)
+                                ForEach(app.knownVoices) { person in
+                                    Text(person.displayName).tag(Optional(person.id))
+                                }
+                            }
+                            .onChange(of: contact) { _, id in
+                                if let person = app.knownVoices.first(where: { $0.id == id }) { name = person.name }
+                            }
+                            if contact == nil {
+                                TextField(String(localized: "Department (optional)"), text: $department)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            if canSaveReference {
+                                Toggle(String(localized: "With consent, save or replace the first 6 seconds of this excerpt for optional Astra matching"), isOn: $saveReference)
+                                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                         Text(String(localized: "With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings."))
                     } else if preparing {
                         HStack {
@@ -157,7 +188,17 @@ struct SpeakerSheet: View {
     private func save() {
         if remember {
             guard let vector, !app.screenLocked else { return }
-            do { try app.enroll(name: String(name.prefix(120)), vector: vector) }
+            do {
+                var audio: Data?
+                if saveReference {
+                    guard canSaveReference, let sample, let vault = app.vault, let current = app.meeting(note.id),
+                          !current.localOnly, current.utterances == note.utterances else { throw Workspace.WorkflowError.edited }
+                    audio = try AudioCompression.reference(from: vault.audio(sample.track, for: note.id),
+                                                           start: sample.start, duration: sample.end - sample.start)
+                }
+                try app.enroll(name: String(name.prefix(120)), vector: vector, contact: contact,
+                               department: department, reference: audio)
+            }
             catch { app.report(error); return }
         }
         app.change(note.id) { $0.rename(speaker.id, to: name) }

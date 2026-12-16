@@ -1,5 +1,26 @@
 import Foundation
 
+extension Collection where Element == KnownVoice {
+    public var voiceProfiles: [VoiceProfile] {
+        flatMap { person in person.samples.map { VoiceProfile(id: person.id, embedding: $0) } }
+    }
+}
+
+extension Speaker {
+    public mutating func suggestVoice(_ contact: KnownVoice, similarity: Float?) {
+        guard needsName else { return }
+        suggestedName = contact.name
+        voiceSuggestion = true
+        var detail = similarity == nil ? String(localized: "Astra reference voice match · unconfirmed")
+            : String(localized: "Similar to a voice you saved")
+        if let department = contact.department?.nonEmpty { detail += " · " + department }
+        if let similarity {
+            detail += " · " + String(format: String(localized: "Cosine similarity %.2f"), Double(similarity))
+        }
+        suggestionReason = detail
+    }
+}
+
 public struct SpeakerCue: Sendable {
     public let time: Double
     public let name: String
@@ -50,8 +71,7 @@ enum TranscriptAssembly {
                 if let identity = identities[track]?.first(where: { $0.id == line.speakerID }) {
                     if let embedding = identity.embedding { vectors[id] = embedding }
                     if let match = profiles.first(where: { $0.id == identity.profileID }) {
-                        result.speakers[result.speakers.endIndex - 1].suggestedName = match.name
-                        result.speakers[result.speakers.endIndex - 1].suggestionReason = String(localized: "Similar to a voice you saved")
+                        result.speakers[result.speakers.endIndex - 1].suggestVoice(match, similarity: identity.similarity)
                     }
                 }
             }
@@ -106,7 +126,7 @@ public enum SpeechEngine: String, Sendable, CaseIterable, Identifiable {
 }
 
 public struct FileTranscriber: Sendable {
-    private let voices: VoiceEngine
+    let voices: VoiceEngine
 
     public init(voices: VoiceEngine) { self.voices = voices }
 
@@ -167,14 +187,22 @@ public struct FileTranscriber: Sendable {
             if separateSpeakers && !(track == .microphone && note.origin == .call) && !text.isEmpty {
                 await progress(String(format: String(localized: "Identifying voices in %@"), "\(label)"))
                 do {
-                    analysis = try await voices.diarize(file, profiles: profiles.map { VoiceProfile(id: $0.id, embedding: $0.vector) })
+                    analysis = try await voices.diarize(file, profiles: profiles.voiceProfiles)
                 } catch {
                     try Task.checkCancellation()
                     warnings.append(String(format: String(localized: "Speaker separation for %@ was unavailable. %@"), "\(label)", "\(error.localizedDescription)"))
                 }
             }
             identities[track] = analysis.speakers
-            let lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
+            var lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
+            if engine == nil && !analysis.turns.isEmpty {
+                // An ambiguous interval should not merge all unassigned phrases into one speaker.
+                for i in lines.indices where lines[i].speakerID == nil {
+                    let l = lines[i]
+                    lines[i] = VoiceLine(start: l.start, end: l.end, text: l.text,
+                                         speakerID: original[i].speakerID.map { -$0 }, overlap: l.overlap)
+                }
+            }
             if engine != nil && text.isEmpty {
                 warnings.append(String(localized: "No transcript for this track. Audio retained for review: ") + label)
             }
@@ -184,6 +212,7 @@ public struct FileTranscriber: Sendable {
             all[.microphone] = VoiceLine.removingEcho(microphone: mic, remote: system)
         }
         var result = TranscriptAssembly.assemble(note, lines: all, identities: identities, profiles: profiles, cues: cues)
+        if engine == nil { result.reconcileSuggestions(from: note) }
         try Task.checkCancellation()
         guard !result.utterances.isEmpty else { throw IntelligenceFailure.noContent }
         result.warnings = warnings

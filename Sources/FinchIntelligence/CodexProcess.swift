@@ -111,7 +111,7 @@ final class CodexProcess: Sendable {
         if let model {
             // Model-owned defaults can expose tools despite feature flags. Use the supported
             // startup catalog setting with this one discovered model and no tool capabilities.
-            let entry: [String: Any] = [
+            var entry: [String: Any] = [
                 "slug": model.id, "display_name": model.id, "supported_reasoning_levels": [],
                 "shell_type": "disabled", "visibility": "list", "supported_in_api": true, "priority": 1,
                 "support_verbosity": false, "tool_mode": "direct", "experimental_supported_tools": [],
@@ -119,6 +119,10 @@ final class CodexProcess: Sendable {
                 "truncation_policy": ["mode": "bytes", "limit": 10_000] as [String: Any],
                 "base_instructions": "Use no tools and produce text only.",
             ]
+            if model.id == "gpt-6.3-astra" {
+                entry["supported_reasoning_levels"] = [["effort": "xhigh", "description": "Extra high"]]
+                entry["default_reasoning_level"] = "xhigh"
+            }
             let data = try JSONSerialization.data(withJSONObject: ["models": [entry]])
             try data.write(to: work.appendingPathComponent("models.json"))
             settings.append("model_catalog_json=\"models.json\"")

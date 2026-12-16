@@ -15,8 +15,10 @@ struct CaptureChoice {
     var writer: Writer = .codex
     var confirmed = false
     var refine = false
+    var referenceIDs: Set<UUID> = []
+    var resolveUnknown = true
 
-    func plan(in settings: Preferences, localOnly: Bool) throws -> CapturePlan? {
+    func plan(in settings: Preferences, localOnly: Bool, contacts: [KnownVoice] = []) throws -> CapturePlan? {
         guard mode != .device else { return nil }
         guard writer.isLocal || (!localOnly && confirmed) else { throw IntelligenceFailure.privacy }
         guard writer.supportsAudio else { throw ModelError.audioUnsupported }
@@ -29,8 +31,16 @@ struct CaptureChoice {
         }
         guard let config = try options.configuration() else { throw ModelError.missingModel }
         if (writer == .openAI || writer == .openRouter) && !config.hasKey { throw ModelError.invalidKey }
-        return CapturePlan(mode: mode, options: options, engine: NotebookIntelligence(config: config, uploadKbps: options.uploadKbps),
-                           fullPass: mode == .after || mode == .live && refine)
+        let selected = contacts.filter { referenceIDs.contains($0.id) && $0.referenceMP3 != nil }
+        guard referenceIDs.isEmpty || (selected.count == referenceIDs.count && selected.count <= 6 &&
+            writer == .codex && config.model == "gpt-6.3-astra" && mode != .recap && options.matchVoices)
+        else { throw IntelligenceFailure.privacy }
+        let engine = NotebookIntelligence(config: config, uploadKbps: options.uploadKbps, references: selected)
+        var plan = CapturePlan(mode: mode, options: options, engine: engine,
+                               fullPass: mode == .after || mode == .live && refine)
+        plan.references = selected
+        plan.resolveUnknown = resolveUnknown && writer == .codex && config.model == "gpt-6.3-astra"
+        return plan
     }
 }
 
@@ -39,6 +49,8 @@ struct CapturePlan {
     let options: Preferences
     let engine: NotebookIntelligence
     let fullPass: Bool
+    var references: [KnownVoice] = []
+    var resolveUnknown = false
 
     var summary: RecapOptions {
         RecapOptions(mode: options.writer.isLocal ? .device : .transcript, template: options.template,
@@ -55,10 +67,10 @@ extension Workspace {
                     try Task.checkCancellation()
                     guard let self, let live, let meeting = self.meeting(live.id),
                           live.delivering, !self.screenLocked else { throw CancellationError() }
-                    let lines = try await plan.engine.caption(clip, for: meeting)
+                    let lines = try await plan.engine.captionTurns(clip, for: meeting)
                     try Task.checkCancellation()
                     guard live.delivering, !self.screenLocked else { throw CancellationError() }
-                    for line in lines { self.receive(.transcript(line), in: live) }
+                    self.acceptTurns(lines, source: clip.source, in: live, references: plan.references)
                 }
             } catch {
                 guard let self, let live, live.delivering, !Task.isCancelled else { return }
@@ -96,7 +108,9 @@ extension Workspace {
         if plan.fullPass {
             let draft = try await plan.engine.transcribe(note, vault: vault, clipSize: Double(plan.options.audioClipSeconds),
                                                          progress: progress(id))
-            let refined = try await refineModelDraft(note, draft: draft, settings: plan.options, cues: live.cues)
+            let unresolved = draft.speakers.contains { $0.needsName && $0.voiceSuggestion != true }
+            let refined = try await refineModelDraft(note, draft: draft, settings: plan.options, cues: live.cues,
+                separate: unresolved && plan.resolveUnknown ? true : nil)
             try Task.checkCancellation()
             guard meeting(id)?.utterances == note.utterances, meeting(id)?.speakers == note.speakers else {
                 throw WorkflowError.edited
@@ -105,7 +119,11 @@ extension Workspace {
         } else if plan.mode == .recap {
             try await completeLocalTranscript(id, cues: live.cues, options: plan.options)
         } else if !note.utterances.isEmpty {
-            let refined = try await refineModelDraft(note, settings: plan.options, cues: live.cues)
+            // Reuse the timed text. Resolve cross-clip identity locally only when needed.
+            let needsAnalysis = live.unresolved && plan.resolveUnknown
+            let skipAnalysis = !live.unresolved && !plan.references.isEmpty
+            let refined = try await refineModelDraft(note, settings: plan.options, cues: live.cues,
+                separate: needsAnalysis ? true : (skipAnalysis ? false : nil))
             try Task.checkCancellation()
             guard meeting(id)?.utterances == note.utterances, meeting(id)?.speakers == note.speakers else {
                 throw WorkflowError.edited
@@ -128,10 +146,11 @@ extension Workspace {
         try cleanupAfterSuccess(id)
     }
 
-    func refineModelDraft(_ note: Meeting, draft: TranscriptDraft? = nil, settings: Preferences, cues: [SpeakerCue]) async throws -> TranscriptDraft {
+    func refineModelDraft(_ note: Meeting, draft: TranscriptDraft? = nil, settings: Preferences, cues: [SpeakerCue],
+                          separate: Bool? = nil) async throws -> TranscriptDraft {
         guard let vault else { throw WorkflowError.unavailable }
         var result = try await FileTranscriber(voices: voices).refine(
-            draft?.applying(to: note) ?? note, vault: vault, separateSpeakers: settings.speakerSeparation && preferences.speakerSeparation,
+            draft?.applying(to: note) ?? note, vault: vault, separateSpeakers: separate ?? (settings.speakerSeparation && preferences.speakerSeparation),
             profiles: settings.matchVoices && preferences.matchVoices ? knownVoices : [], cues: cues,
             removeEcho: settings.removeEcho, wordTracks: draft?.wordTracks ?? [], progress: progress(note.id))
         result.warnings += draft?.warnings ?? []

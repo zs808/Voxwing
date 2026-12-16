@@ -15,14 +15,14 @@ struct CodexProvider {
         return candidates.lazy.compactMap(resolve).first(where: isOfficialBinary)
     }
 
-    func generate(instructions: String, input: String, audio: AudioClip?) async throws -> String {
+    func generate(instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = []) async throws -> String {
         let requested = configuration.model
         let catalog = try await withSession { try $0.models(includeHidden: !requested.isEmpty) }
         let selected = requested.isEmpty ? catalog.first : catalog.first { $0.id == requested }
         guard let selected else { throw ModelError.codexModel }
         if audio != nil, selected.supportsAudio != true { throw ModelError.audioUnsupported }
         return try await withSession(model: selected) { session in
-            try session.generate(model: selected.id, instructions: instructions, input: input, audio: audio)
+            try session.generate(model: selected.id, instructions: instructions, input: input, audio: audio, references: references)
         }
     }
 

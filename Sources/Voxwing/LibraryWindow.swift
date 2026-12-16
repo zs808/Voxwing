@@ -83,6 +83,8 @@ struct LibraryWindow: View {
             Menu(String(localized: "New"), systemImage: "square.and.pencil") {
                 Button(String(localized: "New Note"), systemImage: "note.text", action: app.newNote)
                 Button(String(localized: "Import Files…"), systemImage: "square.and.arrow.down", action: app.importPanel)
+                Button(String(localized: "Import and analyze with Astra…"), systemImage: "waveform.and.magnifyingglass",
+                       action: app.importWithAstra).disabled(app.demo)
                 Button(String(localized: "Paste Transcript…"), systemImage: "doc.on.clipboard") { app.sheet = .paste }
             }.help(String(localized: "New note or import"))
         }
@@ -236,6 +238,12 @@ struct MeetingMenu: View {
             Button(String(localized: "Summarize…"), systemImage: "sparkles") { app.sheet = .recap(note.id) }
             if !note.tracks.isEmpty {
                 Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
+                if !note.utterances.isEmpty {
+                    Button(String(localized: "Match saved voices again"), systemImage: "person.wave.2") {
+                        app.rematchVoices(note.id)
+                    }.disabled(!app.preferences.matchVoices || !app.installed.contains(.speakers) ||
+                               app.knownVoices.isEmpty || app.demo)
+                }
             }
             if note.previousRecap != nil {
                 Button(String(localized: "Restore Previous Summary"), systemImage: "arrow.uturn.backward") {

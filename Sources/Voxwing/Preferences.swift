@@ -152,7 +152,8 @@ struct Preferences: Codable, Equatable {
         let key = writer.supportsKey ? try SecureStore.readString(keyAccount) : ""
         let config = endpoint
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
-                                  baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath, timeout: 240,
+                                  baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,
+                                  timeout: config.model == "gpt-6.3-astra" ? 480 : 240,
                                   speech: provider.hasSpeechAPI ? config.speech : nil)
     }
 

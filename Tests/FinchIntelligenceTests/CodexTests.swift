@@ -88,20 +88,26 @@ struct CodexTests {
         ])
         let text = try rpc.session.generate(
             model: "gpt-6.3-astra", instructions: "Transcribe", input: "One",
-            audio: AudioClip(format: "wav", data: try #require(Data(base64Encoded: fixtureWAV)))
+            audio: AudioClip(format: "wav", data: try #require(Data(base64Encoded: fixtureWAV))),
+            references: [AudioClip(format: "mp3", data: Data([1])), AudioClip(format: "mp3", data: Data([2]))]
         )
         #expect(text == "finished")
         #expect(rpc.sent.count == 2)
         let start = try #require(rpc.sent.first)
         #expect(start["ephemeral"] as? Bool == true)
         #expect(start["modelProvider"] as? String == "openai")
+        #expect((start["config"] as? [String: String])?["model_reasoning_effort"] == "xhigh")
         #expect(start["approvalPolicy"] as? String == "never")
         #expect(start["environments"] as? [String] == [])
         #expect(start["sandbox"] as? String == "read-only")
         let turn = try #require(rpc.sent.last)
+        #expect(turn["effort"] as? String == "xhigh")
         #expect(turn["environments"] as? [String] == [])
         let parts = try #require(turn["input"] as? [[String: Any]])
         #expect(parts.first?["text"] as? String == "One")
+        #expect(parts.compactMap { $0["url"] as? String } == [
+            "data:audio/mpeg;base64,AQ==", "data:audio/mpeg;base64,Ag==", "data:audio/wav;base64," + fixtureWAV
+        ])
         #expect(parts.last?["type"] as? String == "audio")
         #expect(parts.last?["url"] as? String == "data:audio/wav;base64," + fixtureWAV)
     }

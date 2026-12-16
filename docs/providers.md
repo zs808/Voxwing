@@ -41,6 +41,10 @@ Only `127.0.0.1`, `localhost` and `[::1]` are accepted. Voxwing uses numeric loo
 3. Click **Load models**. Choose `gpt-6.3-astra` if your account lists it with audio support.
 4. Start a new recording and choose a model workflow. For an existing recording, open **Transcript → Transcribe → Audio model**. Select **Codex** and confirm the disclosure.
 
+Voxwing requests **xhigh** reasoning for GPT-6.3 Astra, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import and analyze with Astra…**. This path and the Codex Astra recording workflows can include up to six approved reference clips. Voxwing sends them in order before each applicable audio clip, excluding the personal microphone track in a call.
+
+During live Astra captioning, Voxwing defers local speaker analysis until recording stops. If every remote or in-room turn matches a selected reference, it reuses the live text and labels for the recap. An unresolved turn triggers a local pass over the saved audio with the speaker model. If that model is unavailable, check the warning and the original clip labels. Only the explicit full-pass option sends the tracks to the provider again. Late or failed captions can leave gaps, so review the transcript before deleting audio.
+
 The CLI manages its own sign-in. Voxwing uses its stdio app-server with an ephemeral, read-only session, no execution environments and no approved tools. It checks the binary signature and session properties and stops if isolation cannot be verified. Codex calls use your ChatGPT allowance. This integration depends on experimental app-server fields and macOS `sandbox-exec`. CLI changes can require a Voxwing update. The tested CLI version is `0.177.4`.
 
 ### OpenAI API
@@ -70,7 +74,7 @@ Leave the separate speech setting off to transcribe with the main audio model. V
 
 **Text** gives a plain result the start time of its clip, with clips up to 30 seconds. **Timestamps** requests `verbose_json`. **Speaker labels** asks for `diarized_json` with automatic chunking on compatible servers, or `verbose_json` with `diarize` on OpenRouter. Select only formats supported by the model. A provider returning only text cannot supply precise times or speaker boundaries.
 
-Other saved audio requests use the configured clip length from 30 to 300 seconds. Reduce it for smaller context windows or upload limits. Voxwing normalizes recordings to 16 kHz mono PCM per track. Live captions distinguish the microphone from call audio. A full pass can distinguish people within a clip. Labels from independent requests are kept separate until you merge them or use optional local speaker separation.
+Other saved audio requests use the configured clip length from 30 to 300 seconds. Reduce it for smaller context windows or upload limits. Voxwing normalizes recordings to 16 kHz mono PCM per track. Anonymous speaker labels are scoped to a single request. You can merge them manually or use local speaker separation across the track.
 
 ## When a request fails
 

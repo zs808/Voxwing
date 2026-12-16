@@ -38,10 +38,18 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 - **Settings → Speech** shows which Apple Speech languages are ready. **Enable** can download an Apple language asset after confirmation. Enter names or uncommon terms one per line to help Apple Speech.
 - **Speaker separation** and **Parakeet multilingual** are optional local models for completed recordings. Downloading and enabling are separate actions. Parakeet works on saved audio. Apple Speech or the live provider workflow supplies captions during recording.
-- Live text separates the microphone and the other audio source. Different remote speakers can share one live label. To distinguish them after recording, use speaker separation, a transcription model that labels speakers or manual corrections.
+- Local captions distinguish microphone and call audio. Model captions can also label speakers within a clip. A numbered Astra reference can link a speaker across clips. Anonymous labels start over with each clip.
 - Click a colored speaker in the summary, transcript or task list. Play a sample when audio is available. Type a name, choose a previous spelling or review a suggested name and its evidence. **Same person as** merges two labels throughout this meeting.
 - If one line belongs to someone else, use its pencil and choose a different or new speaker. This updates task ownership linked to that line. Review the summary wording afterward.
 - With permission, choose **Remember this voice on this Mac** to save a profile for later suggestions. After reopening a meeting, **Prepare voice from saved audio** can recompute it locally when speaker separation is on. A usable profile needs at least three seconds of solo speech from a consistent speaker. Forget it in **Settings → Voices**.
+- Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
+- To let Astra compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
+
+### Analyze an existing recording with Astra
+
+Use **Import and analyze with Astra…** on the home screen and choose one recording. Review the destination, optional reference clips and local analysis setting. Choose **Send and analyze** to transcribe and label speakers via Codex. With the speaker model installed, full-track local analysis is selected by default to connect turns across clips. The recap uses transcript text. Regular imports and drag-and-drop retain their local workflow.
+
+The speaker sheet shows whether a name came from an Astra reference or a local match. Local cosine similarity measures closeness between voice vectors. It does not express a probability of correct identification. When the two sources suggest conflicting names, Voxwing leaves the speaker for review.
 
 A name alone does not enroll anyone. Voice suggestions can be wrong, especially with crosstalk or poor audio. Check the original words. A clock beside a summary item links to the transcript line the model cited. It does not certify that the interpretation is correct.
 

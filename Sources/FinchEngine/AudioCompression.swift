@@ -2,6 +2,17 @@ import AVFoundation
 import Foundation
 
 public enum AudioCompression {
+    public static func reference(from track: URL, start: Double, duration: Double) throws -> Data {
+        guard start.isFinite, start >= 0, duration.isFinite, duration >= 3 else { throw AudioFiles.Failure.invalidLength }
+        let scratch = URL.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
+        try NotebookVault.makePrivate(scratch)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let wav = scratch.appending(path: "reference.wav")
+        try AudioFiles.mix([track], start: start, duration: min(duration, 6), to: wav)
+        guard try AudioFiles.duration(wav) >= 3 else { throw AudioFiles.Failure.invalidLength }
+        return try Data(contentsOf: mp3(wav, kbps: 32))
+    }
+
     public static let rates = [24, 32, 48]
     public static let lame = ["/opt/homebrew/bin/lame", "/usr/local/bin/lame"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }

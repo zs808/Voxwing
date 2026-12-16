@@ -229,20 +229,7 @@ private struct VoiceSettings: View {
             Hint(String(localized: "After speaker separation, click a speaker and choose to remember their voice. Store a profile only with permission. Similar voices and noisy calls can lead to incorrect suggestions."))
             if !app.preferences.speakerSeparation { Hint(String(localized: "Turn on speaker separation under Speech to match future recordings.")) }
         }
-        Section(String(localized: "Voice profiles")) {
-            if app.knownVoices.isEmpty { Hint(String(localized: "There are no saved voices on this Mac.")) }
-            ForEach(app.knownVoices) { voice in
-                HStack {
-                    Image(systemName: "person.wave.2").foregroundStyle(.tint)
-                    VStack(alignment: .leading) {
-                        Text(voice.name).fontWeight(.medium)
-                        Text(voice.enrolled, style: .date).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(String(localized: "Forget…"), role: .destructive) { app.confirmation = .voice(voice.id) }
-                }
-            }
-        }
+        VoiceDirectory(app: app)
     }
 }
 

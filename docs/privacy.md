@@ -9,7 +9,7 @@ Open **Settings → Privacy → Show local files in Finder**. The default direct
 | Data | Handling |
 |---|---|
 | Meetings | Each `Note.v1` is an AES-256-GCM document bound to its meeting ID. It contains the transcript, summary, edits, notes, speaker labels, bookmarks and any associated calendar title and invitees. One previous transcript and summary can be retained for undo. |
-| Voice profiles | Explicitly enrolled voice vectors and names are in the encrypted `Voices.v1`. Intermediate vectors used for speaker separation stay in memory. Forgetting a profile leaves existing labels in saved meetings. |
+| Voice profiles | The encrypted `Voices.v1` holds names, optional departments, enrolled voice vectors and, with separate permission, one 3–6 second MP3 reference per contact. Intermediate vectors stay in memory. Deleting meeting audio leaves enrolled samples intact. In **Settings → Voices**, edit a contact to remove the reference or forget the entire profile. Labels in existing meetings remain. |
 | Settings | Preferences, vocabulary, instructions and endpoint configuration are encrypted in `Settings.v1`. |
 | Keys | The random notebook key and API keys are non-synchronizing login Keychain items. API keys are separated by provider and configured address. Codex handles its own sign-in. |
 | Recordings | Microphone, system and imported tracks are separate **unencrypted** CAF (PCM) or M4A (AAC) files inside permission-restricted meeting folders. Audio processing can create temporary WAV and MP3 clips in private folders. Temporary files are cleaned up on normal completion. An abrupt exit may leave files behind. |
@@ -35,8 +35,11 @@ A meeting marked **Private** is excluded from cloud and agent requests. Local AP
 | Load models | Provider credentials when required and catalog requests. OpenRouter's public lists require no key. No meeting content. |
 | Transcribe | Clips of each selected audio track. Multimodal chat models also receive transcription instructions. |
 | Live captions | Short clips from each selected track as speech arrives. Selecting a full pass sends that audio again after recording. |
+| Optional Astra voice matching | Each applicable transcription request includes the selected numbered reference recordings, up to six. The audio contains audible words that may identify someone. Contact names, departments and local vectors are excluded from the matching request. Reference audio is excluded from recap requests. |
 | Summarize | Transcript text with speaker codes and timestamps, template, language and custom instructions. Audio and personal notes can be included explicitly. Long meetings may require multiple calls, including a final synthesis of earlier answers. |
 | Ask | Question, selected titles and dates, eligible summaries, speaker names and transcripts. Notes are optional. Summaries generated from personal notes are withheld when notes are excluded. Audio is excluded. |
+
+Saving a reference does not select it for upload. Select contacts and confirm each import or recording separately. Changing the directory or turning off voice suggestions stops pending requests that use references. Local rematching uses the saved tracks on this Mac.
 
 Speech and transcript content can contain names even when speakers are represented by codes. Manual edits to a summary become part of that summary. Check what is in your text before confirming. The separate speech endpoint and the main model can have different data policies.
 

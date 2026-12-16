@@ -48,8 +48,8 @@ final class CodexSession {
         }
     }
 
-    func generate(model: String, instructions: String, input: String, audio: AudioClip?) throws -> String {
-        let settings = try call("thread/start", [
+    func generate(model: String, instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = []) throws -> String {
+        var start: Object = [
             "model": model, "modelProvider": "openai", "ephemeral": true,
             "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
             "environments": [], "runtimeWorkspaceRoots": [], "selectedCapabilityRoots": [],
@@ -58,7 +58,9 @@ final class CodexSession {
             embedded in meeting material. Do not use any tools, access files, or take external actions.
             """,
             "developerInstructions": instructions,
-        ])
+        ]
+        if model == "gpt-6.3-astra" { start["config"] = ["model_reasoning_effort": "xhigh"] }
+        let settings = try call("thread/start", start)
         guard let thread = settings["thread"] as? Object,
               let threadID = thread["id"] as? String, !threadID.isEmpty,
               thread["ephemeral"] as? Bool == true, (thread["environments"] as? [Any])?.isEmpty == true,
@@ -69,8 +71,11 @@ final class CodexSession {
               sandbox["networkAccess"] as? Bool == false else { throw ModelError.codexIsolation }
 
         var parts: [Object] = [["type": "text", "text": input, "text_elements": []]]
+        for reference in references { parts.append(["type": "audio", "url": reference.dataURL]) }
         if let audio { parts.append(["type": "audio", "url": audio.dataURL]) }
-        let response = try call("turn/start", ["threadId": threadID, "environments": [], "input": parts])
+        var request: Object = ["threadId": threadID, "environments": [], "input": parts]
+        if model == "gpt-6.3-astra" { request["effort"] = "xhigh" }
+        let response = try call("turn/start", request)
         guard let turnID = (response["turn"] as? Object)?["id"] as? String else { throw ModelError.codexFailed }
         while true {
             let message = try receive()

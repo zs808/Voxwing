@@ -1,7 +1,8 @@
 import Foundation
 
 extension NotebookIntelligence {
-    private func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false) async throws -> (lines: [VoiceLine], words: Bool) {
+    private func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false,
+                           useReferences: Bool) async throws -> (lines: [VoiceLine], words: Bool) {
         try Task.checkCancellation()
         if config.speech != nil {
             let result = try await ModelClient(configuration: config).transcribe(url)
@@ -9,14 +10,19 @@ extension NotebookIntelligence {
             let lines = try AudioTranscript.decode(result, range: range, clip: clip, preserveWords: preserveWords)
             return (lines, result.words || (preserveWords && !result.wordTimings.isEmpty))
         }
-        let response = try await generate(AudioTranscript.instructions, "Transcribe this clip. Do not translate it.", url)
+        let response = try await requestTranscript(url, useReferences: useReferences)
         try Task.checkCancellation()
-        return (try AudioTranscript.decode(response, range: range, clip: clip), false)
+        return (try AudioTranscript.decode(response, range: range, clip: clip, referenceCount: useReferences ? references.count : 0), false)
     }
 
-    /// Clip-local speaker labels cannot be assumed to carry over to another
-    /// request. Use the actual track for live text and refine it after capture.
     public func caption(_ clip: RecordedClip, for meeting: Meeting) async throws -> [SpeechSegment] {
+        try await captionTurns(clip, for: meeting).map {
+            SpeechSegment(source: clip.source, start: $0.start, end: $0.end, text: $0.text, isFinal: true)
+        }
+    }
+
+    /// Positive labels only exist inside one clip. Negative labels index the authorized references.
+    public func captionTurns(_ clip: RecordedClip, for meeting: Meeting) async throws -> [VoiceLine] {
         try authorize([meeting], mode: .audio)
         try Task.checkCancellation()
         guard clip.duration > 0, clip.start >= 0 else { throw IntelligenceFailure.noAudio }
@@ -26,8 +32,8 @@ extension NotebookIntelligence {
         let url = scratch.appending(path: "clip.wav")
         try clip.wav.write(to: url, options: .withoutOverwriting)
         try Task.checkCancellation()
-        let batch = try await recognize(url, range: clip.start..<(clip.start + clip.duration), clip: 0)
-        return batch.lines.map { SpeechSegment(source: clip.source, start: $0.start, end: $0.end, text: $0.text, isFinal: true) }
+        return try await recognize(url, range: clip.start..<(clip.start + clip.duration), clip: 0,
+                                   useReferences: !(clip.source == .microphone && meeting.origin == .call)).lines
     }
 
     /// Explicit, user-initiated transcription. A track and its sibling share an
@@ -54,7 +60,8 @@ extension NotebookIntelligence {
                 let clip = scratch.appending(path: UUID().uuidString + ".wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 try AudioFiles.mix([url], start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
-                let batch = try await recognize(clip, range: range, clip: i, preserveWords: true)
+                let batch = try await recognize(clip, range: range, clip: i, preserveWords: true,
+                                                useReferences: !(track == .microphone && note.origin == .call))
                 if batch.words { wordTracks.insert(track) }
                 var lines = batch.lines
                 if lines.isEmpty {
@@ -66,7 +73,9 @@ extension NotebookIntelligence {
                 tracks[track, default: []].append(contentsOf: lines)
             }
         }
-        var draft = TranscriptAssembly.assemble(note, lines: tracks, identities: [:], profiles: [])
+        let matches = references.enumerated().map { VoiceSpeaker(id: -($0.offset + 1), profileID: $0.element.id) }
+        var draft = TranscriptAssembly.assemble(note, lines: tracks,
+            identities: Dictionary(uniqueKeysWithValues: tracks.keys.map { ($0, matches) }), profiles: references)
         guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
         draft.wordTracks = wordTracks
         if !gaps.isEmpty {
@@ -90,11 +99,11 @@ enum AudioTranscript {
         let segments: [SpeechResponse.Segment]
     }
 
-    static func decode(_ text: String, range: Range<Double>, clip: Int) throws -> [VoiceLine] {
+    static func decode(_ text: String, range: Range<Double>, clip: Int, referenceCount: Int = 0) throws -> [VoiceLine] {
         guard let first = text.firstIndex(of: "{"), let last = text.lastIndex(of: "}"), last > first,
               let result = try? JSONDecoder().decode(Response.self, from: Data(text[first...last].utf8)),
               result.segments.count <= 5_000 else { throw IntelligenceFailure.invalidSummary }
-        return try lines(result.segments, range: range, clip: clip)
+        return try lines(result.segments, range: range, clip: clip, referenceCount: referenceCount)
     }
 
     static func decode(_ result: SpeechResponse, range: Range<Double>, clip: Int, preserveWords: Bool = false) throws -> [VoiceLine] {
@@ -107,14 +116,18 @@ enum AudioTranscript {
         return result.words && !preserveWords ? VoiceLine.grouped(parts) : parts
     }
 
-    private static func lines(_ segments: [SpeechResponse.Segment], range: Range<Double>, clip: Int) throws -> [VoiceLine] {
+    private static func lines(_ segments: [SpeechResponse.Segment], range: Range<Double>, clip: Int,
+                              referenceCount: Int = 0) throws -> [VoiceLine] {
         var voices: [String: Int] = [:]
+        for index in 0..<referenceCount { voices["R\(index + 1)"] = -(index + 1) }
         let length = range.upperBound - range.lowerBound
         return try segments.compactMap { part in
             guard let phrase = part.text.nonEmpty else { return nil }
             guard part.start >= 0, part.start < length, part.end > part.start else { throw IntelligenceFailure.invalidSummary }
             let who = part.speaker?.trimmed ?? ""
-            if !who.isEmpty && voices[who] == nil { voices[who] = clip * 5_001 + voices.count + 1 }
+            // Unlabelled speech and unknown labels are local to this clip, even
+            // when a response happens to use a reference code we never offered.
+            if voices[who] == nil { voices[who] = clip * 5_001 + voices.count - referenceCount + 1 }
             return VoiceLine(start: range.lowerBound + part.start, end: min(range.upperBound, range.lowerBound + part.end),
                              text: phrase, speakerID: voices[who])
         }

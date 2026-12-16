@@ -17,6 +17,12 @@ struct HTTPProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let audio = try AudioClip.load(audioURL)
         var body: [String: Any] = ["model": configuration.model]
+        if configuration.model == "gpt-6.3-astra", configuration.provider == .openAI {
+            if responses { body["reasoning"] = ["effort": "xhigh"] }
+            else { body["reasoning_effort"] = "xhigh" }
+        } else if configuration.model == "openai/gpt-6.3-astra", configuration.provider == .openRouter {
+            body["reasoning"] = ["effort": "xhigh"]
+        }
         if responses {
             var parts = [["type": "input_text", "text": input]]
             if let audio { parts.append(["type": "input_audio", "audio_url": audio.dataURL]) }

@@ -38,6 +38,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
+    case astraImport(URL)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), paste, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }
@@ -98,7 +99,17 @@ final class Workspace {
     var banner: String?
     var launchFailure: String?
     var meetings: [Meeting] = []
-    var knownVoices: [KnownVoice] = []
+    var knownVoices: [KnownVoice] = [] {
+        didSet { if knownVoices != oldValue { revokeVoiceRequests() } }
+    }
+    @ObservationIgnored var referenceJobs: Set<UUID> = []
+    @ObservationIgnored var pendingVoiceSessions: [UUID: LiveSession] = [:]
+
+    func revokeVoiceRequests() {
+        if let live = session, live.plan?.references.isEmpty == false { stopDelivery(live) }
+        for live in pendingVoiceSessions.values { stopDelivery(live) }
+        for id in referenceJobs { cancel(id) }
+    }
     var voiceStorageError = false
     var busy: [UUID: String] = [:]
     var jobIDs: [UUID: UUID] = [:]
@@ -356,10 +367,22 @@ final class Workspace {
         return choices.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    func enroll(name: String, vector: [Float]) throws {
+    func enroll(name: String, vector: [Float], contact: UUID? = nil, department: String = "", reference: Data? = nil) throws {
         guard let vault, !voiceStorageError, !vector.isEmpty, let name = name.nonEmpty else { return }
-        guard !knownVoices.contains(where: { $0.vector == vector }) else { return }
-        let updated = knownVoices + [KnownVoice(name: name, vector: vector)]
+        guard !knownVoices.contains(where: { $0.samples.contains(vector) }) else { return }
+        var updated = knownVoices
+        if let contact {
+            guard let index = updated.firstIndex(where: { $0.id == contact && $0.name == name }) else {
+                throw WorkflowError.edited
+            }
+            updated[index].appendSample(vector)
+            if let reference { updated[index].referenceMP3 = reference }
+        } else {
+            var person = KnownVoice(name: name, vector: vector)
+            person.department = String(department.trimmed.prefix(80)).nonEmpty
+            person.referenceMP3 = reference
+            updated.append(person)
+        }
         try vault.saveVoices(updated)
         knownVoices = updated
         preferences.matchVoices = true
@@ -472,6 +495,7 @@ final class Workspace {
 
     func shutdown() {
         session?.revoke()
+        for live in pendingVoiceSessions.values { live.revoke() }
         installJob?.cancel()
         for job in jobs.values { job.cancel() }
         for id in dirty.union(autosaves.keys) { persist(id) }

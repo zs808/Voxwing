@@ -122,8 +122,10 @@ public struct ModelClient: Sendable {
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
     public static var codexPath: String? { CodexProvider.executablePath }
 
-    public func generate(instructions: String, input: String, audioURL: URL? = nil) async throws -> String {
+    public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = []) async throws -> String {
         try await requesting {
+            guard references.isEmpty || (configuration.provider == .codex && configuration.model == "gpt-6.3-astra"
+                && audioURL != nil && references.count <= 6) else { throw ModelError.audioUnsupported }
             let result: String
             switch configuration.provider {
             case .apple:
@@ -154,7 +156,13 @@ public struct ModelClient: Sendable {
                 }
             case .codex:
                 result = try await CodexProvider(configuration: configuration).generate(
-                    instructions: instructions, input: input, audio: try AudioClip.load(audioURL)
+                    instructions: instructions, input: input, audio: try AudioClip.load(audioURL),
+                    references: try references.map { data in
+                        guard (1000...32_000).contains(data.count),
+                              data.starts(with: "ID3".utf8) || (data[0] == 0xff && data[1] & 0xe0 == 0xe0)
+                        else { throw ModelError.invalidAudio }
+                        return AudioClip(format: "mp3", data: data)
+                    }
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)

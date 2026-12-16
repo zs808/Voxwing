@@ -112,7 +112,8 @@ struct SpeakerButton: View {
                 HStack(spacing: 5) {
                     Image(systemName: speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")
                         .foregroundStyle(color)
-                    Text(speaker.label).lineLimit(1)
+                    Text(speaker.needsName ? speaker.suggestedName.map { String($0.prefix(14)) + " ?" } ?? speaker.label : speaker.label)
+                        .lineLimit(1)
                     if !compact { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary) }
                 }
                 .font(.system(size: compact ? 11 : 12, weight: .semibold))
@@ -122,7 +123,7 @@ struct SpeakerButton: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help(String(format: String(localized: "Name or merge %@"), "\(speaker.label)"))
+            .help(speaker.suggestionReason ?? String(format: String(localized: "Name or merge %@"), "\(speaker.label)"))
             .disabled(note.state == .recording || app.busy[note.id] != nil)
         }
     }

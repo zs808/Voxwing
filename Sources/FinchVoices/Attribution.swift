@@ -11,8 +11,12 @@ extension VoiceAnalysis {
     /// Recompute an enrollment after reopening a meeting, without persisting
     /// embeddings for speakers who have never agreed to be remembered.
     public func enrollmentVector(for phrases: [VoiceText]) -> [Float]? {
+        speakerForEnrollment(in: phrases)?.embedding
+    }
+
+    public func speakerForEnrollment(in phrases: [VoiceText]) -> VoiceSpeaker? {
         guard let id = VoiceTimeline(turns).enrollmentSpeaker(in: phrases) else { return nil }
-        return speakers.first { $0.id == id }?.embedding
+        return speakers.first { $0.id == id }
     }
 }
 

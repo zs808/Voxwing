@@ -11,6 +11,7 @@ extension Workspace {
     }
 
     func preferencesChanged(_ before: Preferences) {
+        if before.matchVoices && !preferences.matchVoices { revokeVoiceRequests() }
         guard hasBooted else { return }
         if before.shortcuts != preferences.shortcuts { configureShortcuts() }
         if before.agentAccess != preferences.agentAccess { configureAgents() }

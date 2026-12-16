@@ -109,7 +109,19 @@ extension Workspace {
         }
     }
 
-    func importURLs(_ urls: [URL]) {
+    func importWithAstra() {
+        guard !demo, !screenLocked, hasBooted else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie] + ["opus", "webm"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.begin { [weak self] result in
+            guard result == .OK, let self, let source = panel.url, !self.screenLocked else { return }
+            self.present(.astraImport(source))
+        }
+    }
+
+    func importURLs(_ urls: [URL], astra: Preferences? = nil, references: [KnownVoice] = []) {
         guard hasBooted, !urls.isEmpty, let vault else { return }
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
@@ -128,6 +140,8 @@ extension Workspace {
             let id = note.id
             show(id)
             run(id, String(localized: "Importing audio")) { [self] in
+                if !references.isEmpty { referenceJobs.insert(id) }
+                defer { referenceJobs.remove(id) }
                 let url = vault.audio(.imported, for: id)
                 do {
                     let length = try await AudioFiles.normalize(source, to: url)
@@ -147,10 +161,60 @@ extension Workspace {
                     throw error
                 }
                 try Task.checkCancellation()
-                try await compressTracks(id, settings: preferences)
-                try await finishLocally(id, cues: [])
+                if let astra {
+                    guard !demo, !screenLocked, let config = try astra.configuration() else { throw WorkflowError.unavailable }
+                    guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.contains))
+                    else { throw IntelligenceFailure.privacy }
+                    let engine = NotebookIntelligence(config: config, uploadKbps: astra.uploadKbps, references: references)
+                    do {
+                        try await analyzeImport(id, options: astra, engine: engine)
+                    } catch {
+                        if !Task.isCancelled { try await compressTracks(id, settings: astra) }
+                        throw error
+                    }
+                    try await compressTracks(id, settings: astra)
+                    try cleanupAfterSuccess(id)
+                } else {
+                    try await compressTracks(id, settings: preferences)
+                    try await finishLocally(id, cues: [])
+                }
             }
         }
+    }
+
+    func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence) async throws {
+        try Task.checkCancellation()
+        guard !demo, !screenLocked, let vault, let note = meeting(id), !note.localOnly, note.origin == .imported,
+              note.utterances.isEmpty, note.recap.isEmpty else { throw WorkflowError.unavailable }
+        let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds), progress: progress(id))
+        try Task.checkCancellation()
+        guard !screenLocked, let current = meeting(id), !current.localOnly, current.utterances.isEmpty,
+              current.speakers == note.speakers, current.recap == note.recap else { throw WorkflowError.edited }
+        // Keep a usable transcript even if local inference or summarization is interrupted.
+        updateTranscript(id, raw, complete: false)
+        let contacts = knownVoices
+        let match = options.matchVoices && preferences.matchVoices
+        var draft = raw
+        if options.speakerSeparation {
+            draft = try await FileTranscriber(voices: voices).refine(raw.applying(to: note), vault: vault,
+                separateSpeakers: true, profiles: match ? contacts : [], progress: progress(id))
+            draft.warnings += raw.warnings
+        }
+        try Task.checkCancellation()
+        guard !screenLocked, let latest = meeting(id), !latest.localOnly, latest.utterances == raw.utterances,
+              latest.speakers == raw.speakers, latest.recap == note.recap,
+              !match || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+        updateTranscript(id, draft)
+        guard let prepared = meeting(id) else { return }
+        change(id) { $0.recap = LocalExtract.recap(for: prepared) }
+        guard let saved = meeting(id) else { return }
+        let recap = try await engine.summarize(saved, options: RecapOptions(mode: .transcript, language: options.language),
+                                               progress: progress(id))
+        try Task.checkCancellation()
+        guard !screenLocked, let final = meeting(id), !final.localOnly, final.recap == saved.recap,
+              final.utterances == saved.utterances, final.speakers == saved.speakers else { throw WorkflowError.edited }
+        guard !recap.isEmpty else { throw IntelligenceFailure.noContent }
+        change(id) { $0.replaceRecap(recap) }
     }
 
     func compressTracks(_ id: UUID, settings: Preferences) async throws {
@@ -202,6 +266,7 @@ extension Workspace {
     }
 
     func cancel(_ id: UUID) {
+        pendingVoiceSessions[id]?.revoke()
         guard let job = jobs[id] else { return }
         busy[id] = String(localized: "Cancelling…")
         job.cancel()

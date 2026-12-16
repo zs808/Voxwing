@@ -18,6 +18,7 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var suggestedName: String?
     public var suggestionReason: String?
+    public var voiceSuggestion: Bool?
     public var color: Int
     public var isMe: Bool
 
@@ -190,6 +191,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         speakers[i].name = String(name.trimmed.prefix(120))
         speakers[i].suggestedName = nil
         speakers[i].suggestionReason = nil
+        speakers[i].voiceSuggestion = nil
     }
 
     public mutating func mergeSpeaker(_ source: String, into destination: String) {
@@ -277,6 +279,15 @@ public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public var name: String
     public var vector: [Float]
+    public var department: String?
+    public var additionalSamples: [[Float]]?
+    /// Optional audio for one deliberately approved reference, separate from local embeddings.
+    public var referenceMP3: Data?
+    public var samples: [[Float]] { [vector] + (additionalSamples ?? []) }
+    public var displayName: String {
+        guard let department = department?.nonEmpty else { return name }
+        return name + " · " + department
+    }
     public let enrolled: Date
 
     public init(id: UUID = UUID(), name: String, vector: [Float]) {
@@ -284,6 +295,11 @@ public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.vector = vector
         enrolled = Date()
+    }
+
+    public mutating func appendSample(_ sample: [Float]) {
+        guard !samples.contains(sample) else { return }
+        additionalSamples = (additionalSamples ?? []) + [sample]
     }
 }
 

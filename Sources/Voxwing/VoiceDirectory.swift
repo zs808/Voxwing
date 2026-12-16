@@ -1,0 +1,120 @@
+import FinchEngine
+import SwiftUI
+
+struct VoiceDirectory: View {
+    @Bindable var app: Workspace
+    @State private var filter = ""
+    @State private var editing: KnownVoice?
+
+    private var people: [KnownVoice] {
+        app.knownVoices.filter { filter.trimmed.isEmpty || $0.displayName.localizedStandardContains(filter.trimmed) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    var body: some View {
+        Section(String(localized: "Voice contacts")) {
+            if app.knownVoices.isEmpty {
+                Hint(String(localized: "There are no saved voices on this Mac."))
+            } else {
+                TextField(String(localized: "Search by name or department"), text: $filter)
+                ForEach(people) { person in
+                    HStack {
+                        Image(systemName: "person.wave.2").foregroundStyle(.tint)
+                        VStack(alignment: .leading) {
+                            Text(person.displayName).fontWeight(.medium).lineLimit(2)
+                            HStack {
+                                Text(String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
+                                Text(person.enrolled, style: .date)
+                                if person.referenceMP3 != nil { Text(String(localized: "Astra sample")) }
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(String(localized: "Edit…")) { editing = person }
+                        Button(String(localized: "Forget…"), role: .destructive) { app.confirmation = .voice(person.id) }
+                    }
+                }
+            }
+            Hint(String(localized: "For a saved meeting, choose More → Match saved voices again. This uses local audio without transcribing again."))
+        }
+        .sheet(item: $editing) { person in
+            VoiceContactEditor(app: app, original: person)
+        }
+    }
+}
+
+struct VoiceContactEditor: View {
+    let app: Workspace
+    let original: KnownVoice
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var department: String
+    @State private var removeReference = false
+    @State private var error = ""
+
+    init(app: Workspace, original: KnownVoice) {
+        self.app = app
+        self.original = original
+        _name = State(initialValue: original.name)
+        _department = State(initialValue: original.department ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(String(localized: "Edit voice contact")).font(.title2.bold())
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text(String(localized: "Speaker name"))
+                    TextField(String(localized: "Speaker name"), text: $name).labelsHidden()
+                }
+                GridRow {
+                    Text(String(localized: "Department (optional)"))
+                    TextField(String(localized: "Department (optional)"), text: $department).labelsHidden()
+                }
+            }
+            if original.referenceMP3 != nil {
+                Toggle(String(localized: "Delete the Astra audio sample and keep local voiceprints"), isOn: $removeReference)
+                    .toggleStyle(.checkbox)
+            }
+            Hint(String(localized: "Changes apply to future matches. Confirmed names in past meetings stay unchanged."))
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button(String(localized: "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "Save")) {
+                    do {
+                        try app.editVoice(original, name: name, department: department, removeReference: removeReference)
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }.disabled(name.trimmed.isEmpty).keyboardShortcut(.defaultAction)
+            }
+        }.textFieldStyle(.roundedBorder).padding(22).frame(width: 410)
+    }
+}
+
+extension Workspace {
+    func editVoice(_ original: KnownVoice, name: String, department: String, removeReference: Bool = false) throws {
+        guard !screenLocked, let vault, !voiceStorageError, let name = name.nonEmpty,
+              let index = knownVoices.firstIndex(of: original) else { throw WorkflowError.edited }
+        var updated = knownVoices
+        updated[index].name = String(name.prefix(120))
+        updated[index].department = String(department.trimmed.prefix(80)).nonEmpty
+        if removeReference { updated[index].referenceMP3 = nil }
+        try vault.saveVoices(updated)
+        knownVoices = updated
+    }
+
+    func rematchVoices(_ id: UUID) {
+        guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
+              installed.contains(.speakers), preferences.matchVoices, !knownVoices.isEmpty else { return }
+        let contacts = knownVoices
+        run(id, String(localized: "Matching saved voices locally")) { [self] in
+            let result = try await FileTranscriber(voices: voices).rematch(note, vault: vault, contacts: contacts)
+            try Task.checkCancellation()
+            guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
+                  contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,
+                  current.utterances == note.utterances, current.tracks == note.tracks else { throw WorkflowError.edited }
+            change(id) { $0.speakers = result.speakers }
+            notify(String(format: String(localized: "%@ voice matches. Review suggestions in the transcript."), "\(result.count)"))
+        }
+    }
+}

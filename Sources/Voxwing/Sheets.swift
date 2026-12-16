@@ -7,6 +7,7 @@ struct SheetView: View {
 
     @ViewBuilder var body: some View {
         switch item {
+        case .astraImport(let url): AstraImport(app: app, source: url)
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .paste: PasteSheet(app: app)
         case .capture: CaptureSheet(app: app)
@@ -202,8 +203,10 @@ private struct CaptureSheet: View {
             if flag && !choice.writer.isLocal { choice.writer = .localCompatible; choice.mode = .device }
             choice.confirmed = false
         }
-        .onChange(of: choice.mode) { _, _ in choice.confirmed = false; choice.refine = false }
-        .onChange(of: choice.writer) { _, _ in choice.confirmed = false }
+        .onChange(of: choice.mode) { _, _ in choice.confirmed = false; choice.refine = false; choice.referenceIDs = [] }
+        .onChange(of: choice.writer) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
+        .onChange(of: choice.referenceIDs) { _, _ in choice.confirmed = false }
+        .onChange(of: app.knownVoices) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: choice.refine) { _, _ in choice.confirmed = false }
         .onChange(of: source) { _, _ in consent = false; choice.confirmed = false }
         .onChange(of: mic) { _, _ in choice.confirmed = false }
@@ -221,6 +224,16 @@ private struct CaptureSheet: View {
         if choice.mode != .recap, let speech = endpoint.speech {
             Text(String(localized: "Speech model · ") + (speech.model.nonEmpty ?? String(localized: "Choose a model in Settings")))
                 .font(.caption).lineLimit(1).truncationMode(.middle)
+        }
+        if choice.writer == .codex && endpoint.model == "gpt-6.3-astra" && choice.mode != .recap {
+            if app.preferences.matchVoices {
+                ReferencePicker(contacts: app.knownVoices, selection: $choice.referenceIDs)
+            }
+            if choice.mode == .live && !choice.refine {
+                Hint(String(localized: "Astra uses xhigh. After recording, unresolved speakers trigger local full-track analysis. The recap reuses the live text."))
+            } else {
+                Hint(String(localized: "Astra uses xhigh. Unresolved speakers trigger local full-track analysis after recording."))
+            }
         }
         if choice.mode == .live {
             Toggle(String(localized: "Send the tracks again after recording to refine speech and speakers"), isOn: $choice.refine)

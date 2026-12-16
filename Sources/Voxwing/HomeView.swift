@@ -25,6 +25,11 @@ struct HomeView: View {
                     startAction(String(localized: "Paste text"), "doc.on.clipboard", .teal) { app.sheet = .paste }
                     startAction(String(localized: "New note"), "square.and.pencil", .orange) { app.newNote() }
                 }
+                if !app.demo {
+                    Button(String(localized: "Import and analyze with Astra…"), systemImage: "waveform.and.magnifyingglass") {
+                        app.importWithAstra()
+                    }.buttonStyle(.link)
+                }
                 if let event = app.events.first {
                     Heading(text: String(localized: "Up next"), icon: "calendar", color: .red)
                     EventRow(app: app, event: event)

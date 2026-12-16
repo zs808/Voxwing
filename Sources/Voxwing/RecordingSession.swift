@@ -23,6 +23,8 @@ final class LiveSession {
     var callLevel: Float = 0
     var interim: [AudioSource: String] = [:]
     var speakerIDs: [AudioSource: String] = [:]
+    var referenceSpeakers: [UUID: String] = [:]
+    var unresolved = false
     var cues: [SpeakerCue] = []
     var followsCall = false
     @ObservationIgnored var listener: Task<Void, Never>?
@@ -71,7 +73,7 @@ extension Workspace {
                         localOnly: Bool, followCall: Bool, choice: CaptureChoice = CaptureChoice()) {
         guard let vault, !demo, session == nil, !screenLocked else { return }
         let plan: CapturePlan?
-        do { plan = try choice.plan(in: preferences, localOnly: localOnly) }
+        do { plan = try choice.plan(in: preferences, localOnly: localOnly, contacts: knownVoices) }
         catch { report(error); return }
         guard !screenLocked else { return }
         var application: AudioApplication?
@@ -126,6 +128,38 @@ extension Workspace {
                 }
                 report(error)
                 activate()
+            }
+        }
+    }
+
+    func acceptTurns(_ lines: [VoiceLine], source: AudioSource, in live: LiveSession, references: [KnownVoice]) {
+        guard !lines.isEmpty else { live.unresolved = true; return }
+        var clipIDs: [Int: String] = [:]
+        let mine = source == .microphone && !live.room
+        change(live.id, delayed: true) { note in
+            for line in lines {
+                let label = line.speakerID ?? 0
+                let speaker: String
+                if mine {
+                    speaker = live.speakerIDs[source] ?? note.addSpeaker(isMe: true)
+                    live.speakerIDs[source] = speaker
+                } else if label < 0 && label >= -references.count {
+                    let person = references[-label - 1]
+                    speaker = live.referenceSpeakers[person.id] ?? note.addSpeaker()
+                    live.referenceSpeakers[person.id] = speaker
+                    if let i = note.speakers.firstIndex(where: { $0.id == speaker }) {
+                        note.speakers[i].suggestVoice(person, similarity: nil)
+                    }
+                } else {
+                    live.unresolved = true
+                    speaker = clipIDs[label] ?? note.addSpeaker()
+                    clipIDs[label] = speaker
+                }
+                let item = Utterance(speaker: speaker, start: line.start, end: line.end, text: line.text,
+                                     track: source == .microphone ? .microphone : .system, overlap: line.overlap)
+                let index = note.utterances.lastIndex { $0.start <= item.start }.map { $0 + 1 } ?? 0
+                note.utterances.insert(item, at: index)
+                note.duration = max(note.duration, live.elapsed, line.end)
             }
         }
     }
@@ -215,8 +249,16 @@ extension Workspace {
             session = nil
             if selectedID == id { tab = .summary }
             if analyze {
+                if live.plan?.references.isEmpty == false {
+                    referenceJobs.insert(id)
+                    pendingVoiceSessions[id] = live
+                }
                 run(id, String(localized: "Finalizing the recording")) { [self] in
-                    defer { live.revoke() }
+                    defer {
+                        referenceJobs.remove(id)
+                        pendingVoiceSessions[id] = nil
+                        live.revoke()
+                    }
                     try await compressTracks(id, settings: live.settings)
                     try await finishCapture(live)
                 }
