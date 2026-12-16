@@ -75,6 +75,7 @@ You can use one audio-capable model for both tasks or pair a speech endpoint wit
 - **Review** with adjustable-speed playback, per-track mute, bookmarks, speaker merging, transcript corrections and a previous version you can restore. Use meeting templates or your own instructions for model summaries.
 - **Organize** with full-text search, tags, pins, archives and open or completed tasks. Ask a question about a single meeting or a selected group.
 - **Import** a recording, the audio from a movie, UTF-8 text, Markdown, SRT or WebVTT. **Export** Markdown, plain text, SRT, WebVTT or JSON. Copy a follow-up to your clipboard and review it before sharing.
+- **Import transcript** (Command-Shift-V) creates a meeting without a recording. Paste the text or choose a file, check the speaker labels and time range, then save it with an optional local summary.
 
 See the [user guide](docs/guide.md) for recording, keyboard shortcuts and troubleshooting.
 

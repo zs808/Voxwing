@@ -16,7 +16,7 @@ extension Meeting {
         if state == .recording { return "record.circle.fill" }
         if state == .interrupted { return "exclamationmark.triangle.fill" }
         if origin == .note { return "note.text" }
-        if origin == .imported { return "doc.waveform" }
+        if origin == .imported { return tracks.isEmpty && !utterances.isEmpty ? "text.page" : "doc.waveform" }
         if origin == .room || appName == String(localized: "In person") { return "person.2.fill" }
         let lower = appName.lowercased()
         if lower.contains("slack") { return "headphones" }

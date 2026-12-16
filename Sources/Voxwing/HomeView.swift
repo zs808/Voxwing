@@ -22,7 +22,7 @@ struct HomeView: View {
                 HStack(spacing: 12) {
                     startAction(String(localized: "Record"), "record.circle", .red) { app.setupRecording() }
                     startAction(String(localized: "Import files"), "square.and.arrow.down", .blue) { app.importPanel() }
-                    startAction(String(localized: "Paste text"), "doc.on.clipboard", .teal) { app.sheet = .paste }
+                    startAction(String(localized: "Import transcript"), "text.page", .teal) { app.sheet = .importTranscript }
                     startAction(String(localized: "New note"), "square.and.pencil", .orange) { app.newNote() }
                 }
                 if let event = app.events.first {

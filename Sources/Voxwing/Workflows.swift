@@ -29,7 +29,7 @@ struct Answer: Identifiable {
         if !requested.isEmpty {
             for (index, record) in records.enumerated() {
                 for phrase in record.utterances {
-                    let label = "[M\(index + 1) \(ClockText.time(phrase.start))]"
+                    let label = "[M\(index + 1) \(record.transcriptTime(phrase.start))]"
                     guard requested.contains(label) else { continue }
                     if matches[label] != nil { ambiguous.insert(label) }
                     matches[label] = Source(meeting: record.id, line: phrase.id)
@@ -123,14 +123,12 @@ extension Workspace {
         }
     }
 
-    private static let textExtensions: Set<String> = ["vtt", "srt", "txt", "md", "text"]
-
     /// File picker, drops and Finder opens share the same per-recording choice.
     func importURLs(_ urls: [URL]) {
         guard hasBooted, vault != nil, !screenLocked else { return }
         let files = urls.filter(\.isFileURL)
         if !demo, sheet == nil, files.count == 1, let source = files.first,
-           !Self.textExtensions.contains(source.pathExtension.lowercased()) {
+           !TranscriptInput.extensions.contains(source.pathExtension.lowercased()) {
             sheet = .importRecording(source)
         } else {
             // A single confirmation never covers a batch or another pending import.
@@ -154,11 +152,10 @@ extension Workspace {
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
             let title = source.deletingPathExtension().lastPathComponent
-            if Self.textExtensions.contains(ext) {
+            if TranscriptInput.extensions.contains(ext) {
                 do {
-                    let stat = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-                    guard stat.isRegularFile == true, (stat.fileSize ?? 0) <= 16_000_000 else { throw TextImport.Failure.tooLarge }
-                    try importText(String(contentsOf: source, encoding: .utf8), title: title, type: ext, fromFile: true)
+                    let parsed = try TranscriptInput.file(source).parse()
+                    saveTranscript(parsed, title: "", date: .now, summarizeOnImport: snapshot.workflow.imported.summarize)
                 } catch { report(error) }
                 continue
             }
@@ -334,15 +331,30 @@ extension Workspace {
     }
 
     func importText(_ content: String, title: String, type: String = "txt", fromFile: Bool = false) throws {
-        var note = try TextImport.parse(content, title: title.nonEmpty ?? String(localized: "Pasted transcript"), extension: type)
-        note.defaultTitle = fromFile || title.nonEmpty == nil
-        let summarizeOnImport = preferences.workflow.imported.summarize
+        let note = try TextImport.parse(content, title: title.nonEmpty ?? String(localized: "Pasted transcript"), extension: type)
+        saveTranscript(note, title: fromFile ? "" : title, date: .now, summarizeOnImport: preferences.workflow.imported.summarize)
+    }
+
+    @discardableResult
+    func saveTranscript(_ parsed: Meeting, title: String, date: Date, summarizeOnImport: Bool) -> Bool {
+        guard !screenLocked, vault != nil, parsed.origin == .imported,
+              parsed.tracks.isEmpty, !parsed.utterances.isEmpty else { return false }
+        var note = parsed
+        note.title = title.nonEmpty ?? parsed.title
+        note.defaultTitle = title.nonEmpty == nil
+        if let start = note.transcriptClockStart {
+            note.startedAt = Calendar.current.date(bySettingHour: start / 3600, minute: start / 60 % 60,
+                                                   second: start % 60, of: date) ?? date
+        } else {
+            note.startedAt = date
+        }
         if summarizeOnImport { note.recap = LocalExtract.recap(for: note) }
-        guard insert(note) else { return }
-        show(note.id)
-        if summarizeOnImport, preferences.writer.isLocal, preferences.writer != .extracts {
+        guard insert(note) else { return false }
+        show(note.id, tab: summarizeOnImport ? .summary : .transcript)
+        if summarizeOnImport, !demo, preferences.writer.isLocal, preferences.writer != .extracts {
             summarize(note.id, choice: AnalysisChoice(preferences, for: note))
         }
+        return true
     }
 
     func run(_ id: UUID, _ label: String, operation: @escaping @MainActor () async throws -> Void) {
@@ -559,7 +571,7 @@ extension Workspace {
                 let matches = LocalExtract.relatedLines(question: question, in: records)
                 response = matches.compactMap { meetingID, line -> String? in
                     guard let n = records.firstIndex(where: { $0.id == meetingID }) else { return nil }
-                    return "[M\(n + 1) \(ClockText.time(line.start))] \(records[n].label(line.speaker)): \(line.text)"
+                    return "[M\(n + 1) \(records[n].transcriptTime(line.start))] \(records[n].label(line.speaker)): \(line.text)"
                 }.joined(separator: "\n\n").nonEmpty ?? String(localized: "No matching transcript passages. Try a name or a phrase from the call.")
             }
             try Task.checkCancellation()

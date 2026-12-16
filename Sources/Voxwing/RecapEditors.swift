@@ -66,7 +66,7 @@ struct ItemSheet: View {
             }
             HStack {
                 if !note.utterances.isEmpty {
-                    Button(note.citation(item).map { String(localized: "Source · ") + ClockText.time($0.start) } ?? String(localized: "Link transcript…"),
+                    Button(note.citation(item).map { String(localized: "Source · ") + note.transcriptTime($0.start) } ?? String(localized: "Link transcript…"),
                            systemImage: "link") { sourcePicker = true }
                         .popover(isPresented: $sourcePicker) { sources }
                 }
@@ -100,7 +100,7 @@ struct ItemSheet: View {
                             sourcePicker = false
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(ClockText.time(line.start) + " · " + note.label(line.speaker)).font(.caption).foregroundStyle(.secondary)
+                                Text(note.transcriptTime(line.start) + " · " + note.label(line.speaker)).font(.caption).foregroundStyle(.secondary)
                                 Text(line.text).lineLimit(3).multilineTextAlignment(.leading)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)

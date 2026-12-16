@@ -25,7 +25,7 @@ struct VoxwingApp: App {
                 Button(String(localized: "New Recording…")) { app.setupRecording() }.keyboardShortcut("r", modifiers: [.command, .shift])
                 Button(String(localized: "New Note")) { app.activate(); app.newNote() }.keyboardShortcut("n")
                 Button(String(localized: "Import…")) { app.importPanel() }.keyboardShortcut("o")
-                Button(String(localized: "Paste Transcript…")) { app.present(.paste) }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(String(localized: "Import Transcript…")) { app.present(.importTranscript) }.keyboardShortcut("v", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .appSettings) {
                 Button(String(localized: "Settings…")) { app.present(.settings(.general)) }.keyboardShortcut(",")

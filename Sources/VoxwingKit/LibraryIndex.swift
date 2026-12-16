@@ -30,8 +30,8 @@ public final class LibraryIndex {
         do {
             try delete(meeting.id)
             try execute("INSERT INTO notes VALUES(?, ?, ?, ?)", [
-                meeting.id.uuidString, meeting.title, metadata.joined(separator: "\n"),
-                meeting.utterances.map(\.text).joined(separator: "\n"),
+                meeting.id.uuidString, tokens(meeting.title), tokens(metadata.joined(separator: "\n")),
+                tokens(meeting.utterances.map(\.text).joined(separator: "\n")),
             ])
             try execute("COMMIT")
         } catch {
@@ -47,10 +47,28 @@ public final class LibraryIndex {
     public func search(_ query: String) throws -> [UUID] {
         let words = query.prefix(512).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
         guard !words.isEmpty else { return [] }
-        let expression = words.prefix(32).map { "\"\($0)\"*" }.joined(separator: " AND ")
+        let expression = words.prefix(32).map { "\"\(tokens(String($0)))\"*" }.joined(separator: " AND ")
         var result: [UUID] = []
         try execute("SELECT id FROM notes WHERE notes MATCH ? ORDER BY bm25(notes,0,10,5,1)", [expression]) { stmt in
             if let col = sqlite3_column_text(stmt, 0), let id = UUID(uuidString: String(cString: col)) { result.append(id) }
+        }
+        return result
+    }
+
+    // SQLite's default tokenizer treats a continuous Chinese sentence as one
+    // word. Index ideographs separately and query them as an ordered phrase.
+    private func tokens(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return text }
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isIdeographic {
+                result.append(" ")
+                result.unicodeScalars.append(scalar)
+                result.append(" ")
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
         }
         return result
     }

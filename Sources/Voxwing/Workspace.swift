@@ -41,7 +41,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 enum Presentation: Identifiable {
     case importRecording(URL), mergeSpeakers(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
-    case recap(UUID), editItem(UUID, UUID?), organize(UUID), paste, transcribe(UUID), editRecap(UUID)
+    case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }
 }
 
@@ -368,9 +368,10 @@ final class Workspace {
     }
 
     func addBookmark(_ id: UUID, at time: Double, text: String = "") {
-        let marker = Bookmark(time: time, text: text.nonEmpty ?? String(format: String(localized: "Moment at %@"), "\(ClockText.time(time))"))
+        guard let timestamp = meeting(id)?.transcriptTime(time) else { return }
+        let marker = Bookmark(time: time, text: text.nonEmpty ?? String(format: String(localized: "Moment at %@"), timestamp))
         change(id) { $0.bookmarks.append(marker) }
-        notify(String(format: String(localized: "Saved a bookmark at %@"), "\(ClockText.time(time))"))
+        notify(String(format: String(localized: "Saved a bookmark at %@"), timestamp))
     }
 
     /// Reuse a spelling by hand. Prior labels alone never identify a voice.

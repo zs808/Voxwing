@@ -382,7 +382,7 @@ public struct NotebookIntelligence: Sendable {
             let header = "Meeting \(n + 1)\(title) (\(meeting.startedAt.formatted()))"
             let summary = includeNotes || meeting.recap.includesNotes != true ? meeting.summaryText : ""
             return [header, summary, includeNotes ? meeting.notes : ""].filter { !$0.isEmpty }
-                + meeting.utterances.map { "[M\(n + 1) \(ClockText.time($0.start))] \(meeting.label($0.speaker)): \($0.text)" }
+                + meeting.utterances.map { "[M\(n + 1) \(meeting.transcriptTime($0.start))] \(meeting.label($0.speaker)): \($0.text)" }
         }
         var chunks = Self.split(lines, maxCharacters: limit - question.count)
         guard !chunks.isEmpty else { throw IntelligenceFailure.noContent }

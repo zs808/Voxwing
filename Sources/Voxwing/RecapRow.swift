@@ -86,7 +86,7 @@ struct RecapRow: View {
                     .help(due)
             }
             if let citation {
-                Button(ClockText.time(citation.start)) { app.goToLine(citation, in: note) }
+                Button(note.transcriptTime(citation.start)) { app.goToLine(citation, in: note) }
                     .buttonStyle(.plain).font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary).fixedSize()
                     .help(String(citation.text.prefix(220)))
@@ -158,7 +158,7 @@ struct BookmarksView: View {
             Heading(text: String(localized: "Bookmarks"), icon: "bookmark", color: .orange)
             ForEach(note.bookmarks.sorted { $0.time < $1.time }) { marker in
                 HStack(spacing: 10) {
-                    Button(ClockText.time(marker.time)) {
+                    Button(note.transcriptTime(marker.time)) {
                         if !note.tracks.isEmpty { app.play(note, from: marker.time) }
                         if let line = note.utterances.min(by: { abs($0.start - marker.time) < abs($1.start - marker.time) }) {
                             app.show(note.id, tab: .transcript)

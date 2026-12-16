@@ -11,7 +11,7 @@ struct SheetView: View {
         case .mergeSpeakers(let id):
             if let note = app.meeting(id) { SpeakerMergeSheet(app: app, note: note) } else { missing }
         case .settings(let page): SettingsPanel(app: app, page: page)
-        case .paste: PasteSheet(app: app)
+        case .importTranscript: TranscriptImportSheet(app: app)
         case .capture: CaptureSheet(app: app)
         case .speaker(let id, let who):
             if let note = app.meeting(id), let speaker = note.speaker(who) {
@@ -91,34 +91,6 @@ struct EditorBox: View {
         .padding(9).frame(height: height)
         .background(.background, in: .rect(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(.quaternary))
-    }
-}
-
-private struct PasteSheet: View {
-    let app: Workspace
-    @State private var title = ""
-    @State private var text = ""
-    @State private var format = "txt"
-
-    var body: some View {
-        EditorSheet(title: String(localized: "Paste a transcript"), icon: "doc.on.clipboard", action: String(localized: "Import"),
-                    enabled: !text.trimmed.isEmpty, width: 540, commit: save) {
-            TextField(String(localized: "Meeting title"), text: $title).textFieldStyle(.roundedBorder)
-            Picker(String(localized: "Format"), selection: $format) {
-                Text(String(localized: "Plain text")).tag("txt")
-                Text("WebVTT").tag("vtt")
-                Text("SubRip").tag("srt")
-            }.pickerStyle(.segmented).labelsHidden()
-            EditorBox(text: $text, hint: String(localized: "Maya: I’ll send the build tomorrow.\nJules: Great, I’ll test it."), height: 224)
-            Text(String(localized: "Use one line per speaker. Plain text also accepts timestamps like [02:15].")).foregroundStyle(.secondary)
-        }
-    }
-
-    private func save() {
-        do {
-            try app.importText(text, title: title, type: format)
-            app.sheet = nil
-        } catch { app.report(error) }
     }
 }
 

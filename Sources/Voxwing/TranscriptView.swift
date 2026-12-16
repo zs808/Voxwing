@@ -170,9 +170,15 @@ private struct TranscriptLine: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 9) {
                 SpeakerButton(note: note, id: line.speaker, app: app, compact: true)
-                Button(ClockText.time(line.start)) { app.play(note, from: line.start) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(.caption, design: .monospaced))
-                    .disabled(note.tracks.isEmpty).help(String(localized: "Play from here"))
+                if note.tracks.isEmpty {
+                    if note.duration > 0 || note.transcriptClockStart != nil {
+                        Text(note.transcriptTime(line.start)).foregroundStyle(.secondary).font(.caption.monospacedDigit())
+                    }
+                } else {
+                    Button(ClockText.time(line.start)) { app.play(note, from: line.start) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(.caption, design: .monospaced))
+                        .help(String(localized: "Play from here"))
+                }
                 if line.overlap { Text(String(localized: "Overlap")).foregroundStyle(.orange).font(.caption) }
                 if line.edited { Text(String(localized: "Edited")).foregroundStyle(.tertiary).font(.caption) }
                 Spacer()
@@ -194,7 +200,7 @@ private struct TranscriptLine: View {
             Button(String(localized: "Add to my notes")) {
                 app.change(note.id) { note in
                     if !note.notes.isEmpty { note.notes += "\n" }
-                    note.notes += "[\(ClockText.time(line.start))] \(note.label(line.speaker)): \(line.text)"
+                    note.notes += "[\(note.transcriptTime(line.start))] \(note.label(line.speaker)): \(line.text)"
                 }
             }
         }

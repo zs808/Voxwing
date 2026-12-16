@@ -223,7 +223,7 @@ struct LineSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: String(localized: "Edit transcript · ") + ClockText.time(phrase.start), icon: "quote.bubble",
+        EditorSheet(title: String(localized: "Edit transcript · ") + note.transcriptTime(phrase.start), icon: "quote.bubble",
                     enabled: !text.trimmed.isEmpty, commit: save) {
             Picker(String(localized: "Speaker"), selection: $speaker) {
                 ForEach(note.speakers) { Text($0.label).tag($0.id) }

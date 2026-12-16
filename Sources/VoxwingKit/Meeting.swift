@@ -188,6 +188,16 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public var calendarTitle: String?
     public var invitees: [String] = []
     public var duration: Double = 0
+    /// Wall-clock time of the first turn in a transcript without a recording.
+    /// Utterance offsets, bookmarks and subtitles remain relative to the meeting.
+    public var transcriptClockStart: Int?
+
+    public func transcriptTime(_ offset: Double) -> String {
+        guard let start = transcriptClockStart, (0..<86_400).contains(start),
+              offset.isFinite, (0...1e9).contains(offset) else { return ClockText.time(offset) }
+        let clock = (start + Int(offset)) % 86_400
+        return String(format: "%02d:%02d:%02d", clock / 3600, clock / 60 % 60, clock % 60)
+    }
     public var state: MeetingState = .ready
     public var tracks: [AudioTrack] = []
     public var audioQuality: [String: TrackQuality]?

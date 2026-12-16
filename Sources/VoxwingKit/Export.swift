@@ -25,7 +25,7 @@ extension Meeting {
                 if let id = item.owner { line += "\(label(id)) - " }
                 line += render(item.body)
                 if !item.due.isEmpty { line += " (\(item.due))" }
-                if let source = citation(item) { line += " [\(ClockText.time(source.start))]" }
+                if let source = citation(item) { line += " [\(transcriptTime(source.start))]" }
                 return line
             }
             if !rows.isEmpty { sections.append("## \(kind.title)\n\n" + rows.joined(separator: "\n")) }
@@ -42,12 +42,15 @@ extension Meeting {
             if !notes.isEmpty { sections.append(String(localized: "## Notes\n\n") + notes) }
             if !bookmarks.isEmpty {
                 sections.append(String(localized: "## Bookmarks\n\n") + bookmarks.map {
-                    "- [\(ClockText.time($0.time))] \($0.text)"
+                    "- [\(transcriptTime($0.time))] \($0.text)"
                 }.joined(separator: "\n"))
             }
             if !utterances.isEmpty { sections.append(String(localized: "## Transcript\n\n") + export(.text)) }
             return sections.joined(separator: "\n\n") + "\n"
         case .text:
+            if transcriptClockStart != nil {
+                return utterances.map { "\(label($0.speaker))\n\(transcriptTime($0.start))\n\($0.text)" }.joined(separator: "\n")
+            }
             return utterances.map { "[\(ClockText.time($0.start))] \(label($0.speaker)): \($0.text)" }
                 .joined(separator: "\n")
         case .srt, .vtt:

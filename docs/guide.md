@@ -1,6 +1,6 @@
 # Using Voxwing
 
-Start with **Help → Show Example Meeting**. It contains a fictional review you can edit, search and delete. You can also paste this into **File → Paste Transcript** and select **Plain text**.
+Start with **Help → Show Example Meeting**. It contains a fictional review you can edit, search and delete. You can also paste this into **File → Import Transcript**.
 
 ```text
 [00:04] Jules: We agreed to invite the first 50 testers on Friday.
@@ -9,6 +9,23 @@ Start with **Help → Show Example Meeting**. It contains a fictional review you
 ```
 
 Open **Summary** and click **00:12** beside Maya's task. The transcript opens at her line. A text import has no recording to play.
+
+## Import a transcript without audio
+
+Choose **Import transcript** on the home page or press **Command-Shift-V**. Paste the text or choose a UTF-8 text, Markdown, SRT or WebVTT file. Check the title, meeting date, turn count and speaker labels. The date defaults to today. Turn off **Generate a summary on this Mac** to open the transcript directly. You can use **Summarize** later to choose a model.
+
+For transcripts copied from a conferencing app, keep the speaker, clock time and speech on consecutive lines.
+
+~~~text
+Maya
+09:20:00
+I’ll share the proposal.
+Jules
+09:20:18
+We can review it this afternoon.
+~~~
+
+The speaker and clock time can also share a line. A speaker label identifies the same person throughout the import. Several lines of speech can belong to one turn. The displayed times follow the original clock, including across midnight. The timeline starts at the first turn. Its span ends at the last known start time because this format does not specify when speech ends. Plain text export keeps the clock times. Subtitle export uses elapsed time.
 
 ## Detect a call
 
@@ -108,7 +125,7 @@ The meeting menu offers **Restore Previous Summary** and **Restore Previous Tran
 | Mute or unmute the recorded mic | Recording menu | Control-Option-M |
 | New note | Command-N | |
 | Import files | Command-O | |
-| Paste transcript | Command-Shift-V | |
+| Import transcript | Command-Shift-V | |
 | Settings | Command-comma | |
 
 ## Troubleshooting
