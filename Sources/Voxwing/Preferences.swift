@@ -79,6 +79,17 @@ struct Preferences: Codable, Equatable {
     var stopAfterCall = true
     var autoStart = false
     var autoDelay = 10
+    private var allowedRecordingIDs: Set<String>? = []
+
+    var automaticApps: Set<String> {
+        get { allowedRecordingIDs ?? [] }
+        set { allowedRecordingIDs = Set(newValue.map { $0.trimmed.lowercased() }.filter { !$0.isEmpty }) }
+    }
+
+    func allowsAutomaticRecording(_ id: String) -> Bool {
+        finishedSetup && detectMeetings && autoStart && automaticApps.contains(id.lowercased())
+            && !exclusions.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+    }
     var calendar = false
     var calendarReminder = false
     var participantHints = false
@@ -147,6 +158,9 @@ struct Preferences: Codable, Equatable {
 
     static func read(from storage: NotebookVault) throws -> Self {
         var stored = try storage.loadSettings(Self.self) ?? Self()
+        if stored.allowedRecordingIDs == nil {
+            stored.automaticApps = stored.autoStart ? AudioApplication.legacyCallApps : []
+        }
         stored.agentAccess = false
         return stored
     }

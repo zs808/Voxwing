@@ -112,6 +112,7 @@ private struct GeneralSettings: View {
 private struct RecordingSettings: View {
     @Bindable var app: Workspace
     @State private var confirmAuto = false
+    @State private var showAllowlist = false
     @State private var trusted = ParticipantHints.authorized
 
     var body: some View {
@@ -142,6 +143,11 @@ private struct RecordingSettings: View {
                 Toggle(String(localized: "Record recognized calls after a countdown"), isOn: Binding(get: { app.preferences.autoStart }, set: {
                     if $0 { confirmAuto = true } else { app.preferences.autoStart = false }
                 }))
+                Button(String(localized: "Automatic recording allowlist")) { showAllowlist = true }
+                    .sheet(isPresented: $showAllowlist) { RecordingAllowlist(app: app) }
+                if app.preferences.automaticApps.isEmpty {
+                    Hint(String(localized: "The allowlist is empty. Calls will only trigger a prompt."))
+                }
                 if app.preferences.autoStart {
                     Stepper(String(format: String(localized: "Countdown · %@ seconds"), "\(app.preferences.autoDelay)"), value: $app.preferences.autoDelay, in: 5...60, step: 5)
                     Hint(String(localized: "Requires an authorized microphone and captures the app’s entire audio output, including other browser tabs."))

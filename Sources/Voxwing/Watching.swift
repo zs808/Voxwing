@@ -24,10 +24,12 @@ extension Workspace {
             else { panels.hideControls() }
         }
         if before.detectMeetings != preferences.detectMeetings || before.includeUnknown != preferences.includeUnknown ||
+            before.automaticApps != preferences.automaticApps ||
             before.ignoreApps != preferences.ignoreApps || before.autoStart != preferences.autoStart ||
             before.autoDelay != preferences.autoDelay || before.calendarReminder != preferences.calendarReminder {
             panels.dismissPrompt()
             detector.includeUnknownApps = preferences.includeUnknown
+            detector.setAdditionalApps(preferences.automaticApps)
         }
     }
 
@@ -65,7 +67,7 @@ extension Workspace {
     }
 
     func configureWatcher() {
-        detector = CallDetector(includeUnknownApps: preferences.includeUnknown)
+        detector = CallDetector(additionalApps: preferences.automaticApps, includeUnknownApps: preferences.includeUnknown)
         detectionTask?.cancel()
         detectionTask = Task { [weak self] in
             var tick = 0

@@ -110,3 +110,32 @@ struct DetectionTests {
         #expect(editor.hasInput && editor.hasOutput)
     }
 }
+
+extension DetectionTests {
+    @Test(arguments: ["com.tencent.meeting", "com.electron.lark", "com.alibaba.DingTalkMac",
+                      "com.tencent.WeWorkMac", "com.tencent.xinWeChat"])
+    func domesticCallApps(id: String) throws {
+        let apps = AudioDiscovery.group([
+            AudioProcess(id: 1, pid: 1, bundleID: id, name: "App", hasInput: false, hasOutput: true),
+            AudioProcess(id: 2, pid: 2, bundleID: id + ".helper", name: "Helper", hasInput: true, hasOutput: false)
+        ], excludingPID: 3)
+        let app = try #require(apps.first)
+        #expect(apps.count == 1 && app.isCallApp)
+        var detector = CallDetector()
+        #expect(detector.update(apps, now: epoch).isEmpty)
+        #expect(detector.update(apps, now: epoch.addingTimeInterval(3)) == [.started(app)])
+        #expect(!AudioApplication.legacyCallApps.contains(id.lowercased()))
+    }
+
+    @Test func updatingCustomAppsKeepsTrackingAnOngoingCall() {
+        var detector = CallDetector(startDelay: 0, endDelay: 0)
+        let audio = AudioApplication(bundleID: "org.Test.Call", name: "Custom", hasInput: true, hasOutput: true)
+        #expect(detector.update([audio]).isEmpty)
+        detector.setAdditionalApps(["org.test.call"])
+        #expect(detector.update([audio]) == [.started(audio)])
+        detector.setAdditionalApps([])
+        #expect(detector.update([audio]).isEmpty)
+        #expect(detector.update([]) == [.ended(audio)])
+        #expect(detector.update([audio]).isEmpty)
+    }
+}

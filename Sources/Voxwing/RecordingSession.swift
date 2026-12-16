@@ -62,7 +62,7 @@ extension Workspace {
         if let session { show(session.id, tab: .transcript); activate(); return }
         if demo { notify(String(localized: "Recording is disabled in the demo library.")); return }
         pendingCalendar = event ?? events.first { $0.start <= .now && $0.end > .now }
-        pendingApp = app ?? applications.first { $0.hasInput && $0.hasOutput && $0.isCallApp }
+        pendingApp = app ?? applications.first { $0.hasInput && $0.hasOutput && ($0.isCallApp || preferences.automaticApps.contains($0.id.lowercased())) }
         panels.dismissPrompt()
         present(.capture)
     }

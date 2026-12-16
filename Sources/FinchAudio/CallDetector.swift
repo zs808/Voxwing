@@ -17,7 +17,11 @@ public struct CallDetector: Sendable {
 
     private let startDelay: TimeInterval
     private let endDelay: TimeInterval
-    private let additionalApps: Set<String>
+    private var additionalApps: Set<String>
+
+    public mutating func setAdditionalApps(_ ids: Set<String>) {
+        additionalApps = Set(ids.map { $0.lowercased() })
+    }
     public var includeUnknownApps: Bool
     private var observed: [String: Observation] = [:]
 

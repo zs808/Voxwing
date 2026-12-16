@@ -43,7 +43,7 @@ final class FloatingPanels {
         guard app != nil || !hasPrompt else { return }
         dismissPrompt()
         detectedID = app?.id
-        let canAutoStart = app?.isCallApp == true && owner.preferences.autoStart
+        let canAutoStart = app.map { owner.preferences.allowsAutomaticRecording($0.id) } == true
             && AudioPermissions.microphone == .authorized
         let delay = canAutoStart ? owner.preferences.autoDelay : 30
         let end = Date.now.addingTimeInterval(Double(delay))
@@ -57,7 +57,7 @@ final class FloatingPanels {
             guard !Task.isCancelled, self.detectedID == app.id else { return }
             self.dismissPrompt()
             guard owner.session == nil, !owner.screenLocked, AudioPermissions.microphone == .authorized,
-                  owner.preferences.finishedSetup, owner.preferences.detectMeetings, owner.preferences.autoStart,
+                  owner.preferences.allowsAutomaticRecording(app.id),
                   owner.sheet == nil, let snapshot, let active = CallDetector.activeCall(app, among: snapshot)
             else { return }
             owner.startRecording(target: .application(active), microphone: true, title: "", event: meeting,

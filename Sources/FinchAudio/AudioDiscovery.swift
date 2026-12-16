@@ -58,7 +58,13 @@ public struct AudioApplication: Identifiable, Hashable, Sendable {
         self.hasOutput = hasOutput
     }
 
-    fileprivate static let callApps: Set<String> = [
+    static let callApps = legacyCallApps.union([
+        "com.tencent.meeting", "com.electron.lark", "com.alibaba.dingtalkmac",
+        "com.tencent.weworkmac", "com.tencent.xinwechat"
+    ])
+
+    /// Freeze the former automatic recording scope for users who already opted in.
+    public static let legacyCallApps: Set<String> = [
         "us.zoom.xos", "com.microsoft.teams", "com.microsoft.teams2", "com.microsoft.skypeforbusiness",
         "com.apple.facetime", "com.cisco.webexmeetingsapp", "com.cisco.webex2", "com.cisco.spark",
         "com.tinyspeck.slackmacgap", "com.hnc.discord", "com.hnc.discordptb", "com.hnc.discordcanary",

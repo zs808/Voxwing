@@ -18,7 +18,9 @@ Voxwing reads Core Audio activity about once a second. It offers to record when 
 
 Under **Settings → Recording** you can include unfamiliar apps, ignore selected bundle IDs or disable detection entirely. A followed call normally stops recording after about 15 seconds without simultaneous input and output. Disable automatic stop if the app often suspends its microphone.
 
-**Record recognized calls after a countdown** is off by default. It requires separate confirmation and microphone authorization. It captures the recognized app and your microphone, uses the local workflow and shows a cancelable countdown. Use it only where you already have permission to record. A reminder for an unfamiliar app or calendar event never starts a recording on its own.
+**Record recognized calls after a countdown** is off by default. It requires separate confirmation and microphone authorization. It captures the recognized app and your microphone, uses the local workflow and shows a cancelable countdown. Use it only where you already have permission to record. A calendar reminder cannot start recording on its own.
+
+**Settings → Recording → Automatic recording allowlist** lets you select Tencent Meeting, Feishu (Lark), DingTalk, WeCom or WeChat, choose another Mac app or enter its bundle ID. The five presets can trigger prompts without automatic recording. Custom entries are detected even when unfamiliar apps are disabled. Ignored apps take priority. An empty list allows no automatic recordings. Upgrades preserve the previous built-in list only for users who already enabled automatic recording. Changes do not stop a recording in progress.
 
 ## Make a recording
 
