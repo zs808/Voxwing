@@ -29,7 +29,7 @@ struct CaptureChoice {
         }
         guard let config = try options.configuration() else { throw ModelError.missingModel }
         if (writer == .openAI || writer == .openRouter) && !config.hasKey { throw ModelError.invalidKey }
-        return CapturePlan(mode: mode, options: options, engine: NotebookIntelligence(config: config),
+        return CapturePlan(mode: mode, options: options, engine: NotebookIntelligence(config: config, uploadKbps: options.uploadKbps),
                            fullPass: mode == .after || mode == .live && refine)
     }
 }

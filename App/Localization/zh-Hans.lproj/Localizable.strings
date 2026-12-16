@@ -766,3 +766,13 @@
 "system" = "系统音频";
 "transcript with speaker codes" = "含说话人编号的转写稿";
 "© 2026 Robin Vivant. Released under the MIT License. Optional speech models have separate licenses." = "© 2026 Robin Vivant。采用 MIT 许可证。可选语音模型另有许可。";
+"Audio compression" = "音频压缩";
+"Automatically compress recordings and imports" = "自动压缩新录音和导入的音频";
+"Audio quality" = "音质";
+"Compact · 24 kbps" = "节省空间 · 24 kbps";
+"Standard · 32 kbps" = "标准 · 32 kbps";
+"High · 48 kbps" = "高音质 · 48 kbps";
+"Also keep uncompressed tracks" = "同时保留未压缩音轨";
+"New tracks use AAC. Imported source files are unchanged. Codex receives MP3 when available, otherwise WAV." = "新音轨保存为 AAC，不改动导入的源文件。发送给 Codex 时优先使用 MP3，无法编码时使用 WAV。";
+"Install LAME with Homebrew to enable MP3 for Codex." = "通过 Homebrew 安装 LAME 后，才能向 Codex 发送 MP3。";
+"Compression failed. The original audio was kept." = "压缩失败，已保留原音轨。";

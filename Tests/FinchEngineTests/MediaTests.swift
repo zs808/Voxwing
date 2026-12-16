@@ -66,3 +66,58 @@ import Testing
         #expect(AudioFiles.ranges(duration: 0).isEmpty)
     }
 }
+
+extension MediaTests {
+    @Test(arguments: AudioCompression.rates)
+    func compressionRoundTrip(kbps: Int) async throws {
+        let home = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let vault = try NotebookVault(directory: home, key: .init(size: .bits256))
+        defer { try? FileManager.default.removeItem(at: home) }
+        let note = Meeting(title: "Audio", origin: .imported)
+        try vault.save(note)
+        let source = vault.audio(.imported, for: note.id)
+        let file = try AudioFiles.writableFile(source)
+        let signal = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 160_013))
+        signal.frameLength = signal.frameCapacity
+        for i in 0..<Int(signal.frameLength) { signal.int16ChannelData?[0][i] = Int16(sin(Double(i) * 0.1) * 12000) }
+        try file.write(from: signal)
+        file.close()
+        let keep = kbps == 48
+        try await AudioCompression.archive(source, kbps: kbps, keepOriginal: keep)
+        let compressed = source.deletingPathExtension().appendingPathExtension("m4a")
+        #expect(vault.audio(.imported, for: note.id) == (keep ? source : compressed))
+        #expect(try vault.load().meetings.first?.tracks == [.imported])
+        #expect(try Data(contentsOf: compressed).count < 120_000)
+        let clip = home.appending(path: "clip.wav")
+        try AudioFiles.mix([compressed], start: 2, duration: AudioFiles.duration(compressed) - 2, to: clip)
+        #expect(abs(try AudioFiles.duration(clip) - 8) < 0.1)
+        if AudioCompression.lame != nil {
+            let mp3 = try AudioCompression.mp3(clip, kbps: kbps)
+            #expect(try Data(contentsOf: mp3).count < 90_000)
+        }
+        try vault.removeAudio(note.id)
+        #expect(!FileManager.default.fileExists(atPath: compressed.path))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+    }
+}
+
+extension MediaTests {
+    @Test func failedOrCancelledCompressionKeepsSource() async throws {
+        let home = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try NotebookVault.makePrivate(home)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appending(path: "microphone.caf")
+        let invalid = Data("invalid audio".utf8)
+        try invalid.write(to: source)
+        await #expect(throws: (any Error).self) {
+            try await AudioCompression.archive(source, kbps: 32, keepOriginal: false)
+        }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await AudioCompression.archive(source, kbps: 32, keepOriginal: false)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: source) == invalid)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.path) == ["microphone.caf"])
+    }
+}

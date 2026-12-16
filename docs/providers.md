@@ -7,7 +7,7 @@ Choose **Settings → Intelligence**. The first selection is **Local excerpts**,
 | Processing choice | During the call | After you stop |
 |---|---|---|
 | On this Mac | Save the selected tracks. Use Apple Speech for live captions if enabled and available. | Transcribe with available local speech assets. Automatic summaries use the configured local option or local excerpts. |
-| Live model captions + recap | Send short WAV clips from each selected track to the chosen provider as speech arrives. | Finish queued clips, optionally send the tracks again for a full pass, then summarize the transcript. |
+| Live model captions + recap | Send short audio clips (MP3 for Codex when enabled and available, otherwise WAV) from each selected track to the chosen provider as speech arrives. | Finish queued clips, optionally send the tracks again for a full pass, then summarize the transcript. |
 | Send audio after recording + recap | Save the tracks locally. Apple Speech can show captions if available. | Send each track in clips, then send the resulting transcript for a recap. |
 | Local transcript + model recap | Keep audio here. This choice requires an available local speech engine. | Send the transcript with speaker codes for the recap. |
 

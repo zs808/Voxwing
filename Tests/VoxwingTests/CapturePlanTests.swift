@@ -73,3 +73,24 @@ struct CapturePlanTests {
         #expect(!live.delivering)
     }
 }
+
+extension CapturePlanTests {
+    @Test func compressionDefaultsAndRouting() throws {
+        var legacy = Preferences()
+        legacy.writer = .codex
+        legacy.audioClipSeconds = 120
+        var settings = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(legacy))
+        #expect(settings.audioClipSeconds == 120)
+        #expect(settings.compressAudio && !settings.keepOriginal)
+        #expect(settings.uploadKbps == 32)
+        settings.compressionKbps = 48
+        settings.keepOriginal = true
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
+        #expect(saved.keepOriginal && saved.uploadKbps == 48)
+        settings.writer = .ollama
+        #expect(settings.uploadKbps == nil)
+        settings.writer = .codex
+        settings.compressAudio = false
+        #expect(settings.uploadKbps == nil)
+    }
+}

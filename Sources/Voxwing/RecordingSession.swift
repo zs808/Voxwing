@@ -217,6 +217,7 @@ extension Workspace {
             if analyze {
                 run(id, String(localized: "Finalizing the recording")) { [self] in
                     defer { live.revoke() }
+                    try await compressTracks(id, settings: live.settings)
                     try await finishCapture(live)
                 }
             }

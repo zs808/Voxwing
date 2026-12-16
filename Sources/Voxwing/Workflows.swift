@@ -147,7 +147,23 @@ extension Workspace {
                     throw error
                 }
                 try Task.checkCancellation()
+                try await compressTracks(id, settings: preferences)
                 try await finishLocally(id, cues: [])
+            }
+        }
+    }
+
+    func compressTracks(_ id: UUID, settings: Preferences) async throws {
+        guard settings.compressAudio, let note = meeting(id), let vault else { return }
+        for track in note.tracks {
+            try Task.checkCancellation()
+            let url = vault.audio(track, for: id)
+            guard url.pathExtension == "caf" else { continue }
+            do {
+                try await AudioCompression.archive(url, kbps: settings.compressionKbps, keepOriginal: settings.keepOriginal)
+            } catch {
+                try Task.checkCancellation()
+                change(id) { $0.warn(String(localized: "Compression failed. The original audio was kept.")) }
             }
         }
     }
@@ -210,7 +226,7 @@ extension Workspace {
                 var options = snapshot
                 options.writer = writer
                 guard let configuration = try options.configuration() else { return }
-                let raw = try await NotebookIntelligence(config: configuration).transcribe(
+                let raw = try await NotebookIntelligence(config: configuration, uploadKbps: options.uploadKbps).transcribe(
                     note, vault: vault, clipSize: Double(options.audioClipSeconds), progress: progress(id))
                 draft = try await refineModelDraft(note, draft: raw, settings: options, cues: [])
             } else {
@@ -321,7 +337,7 @@ extension Workspace {
                                        language: config.language, includeNotes: choice.includeNotes,
                                        clipSize: Double(config.audioClipSeconds))
             let files = choice.mode == .audio ? note.tracks.map { vault.audio($0, for: id) } : []
-            summary = try await NotebookIntelligence(config: model).summarize(
+            summary = try await NotebookIntelligence(config: model, uploadKbps: config.uploadKbps).summarize(
                 note, options: options, audio: files, progress: progress(id))
         } else {
             summary = LocalExtract.recap(for: note)

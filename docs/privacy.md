@@ -12,7 +12,7 @@ Open **Settings → Privacy → Show local files in Finder**. The default direct
 | Voice profiles | Explicitly enrolled voice vectors and names are in the encrypted `Voices.v1`. Intermediate vectors used for speaker separation stay in memory. Forgetting a profile leaves existing labels in saved meetings. |
 | Settings | Preferences, vocabulary, instructions and endpoint configuration are encrypted in `Settings.v1`. |
 | Keys | The random notebook key and API keys are non-synchronizing login Keychain items. API keys are separated by provider and configured address. Codex handles its own sign-in. |
-| Recordings | Microphone, system and imported tracks are separate **unencrypted** CAF files inside permission-restricted meeting folders. Audio processing can create temporary WAV clips in private folders. Temporary files are cleaned up on normal completion. An abrupt exit may leave files behind. |
+| Recordings | Microphone, system and imported tracks are separate **unencrypted** CAF (PCM) or M4A (AAC) files inside permission-restricted meeting folders. Audio processing can create temporary WAV and MP3 clips in private folders. Temporary files are cleaned up on normal completion. An abrupt exit may leave files behind. |
 | Search and questions | The full-text index and question history are held in memory. Answers are cleared on quit. |
 | Optional models | Locally installed Core ML assets live under `Models/` and use pinned revisions and checksums. macOS manages Apple language assets separately. |
 

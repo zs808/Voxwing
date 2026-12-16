@@ -98,6 +98,23 @@ struct Preferences: Codable, Equatable {
     var language = ""
     var endpoints: [String: Endpoint] = [:]
     var automaticallySummarize = true
+    // Optional backing fields preserve preferences saved before compression existed.
+    private var compressionEnabled: Bool?
+    private var compressionRate: Int?
+    private var retainPCM: Bool?
+    var compressAudio: Bool {
+        get { compressionEnabled ?? true }
+        set { compressionEnabled = newValue }
+    }
+    var compressionKbps: Int {
+        get { compressionRate.flatMap { AudioCompression.rates.contains($0) ? $0 : nil } ?? 32 }
+        set { compressionRate = newValue }
+    }
+    var keepOriginal: Bool {
+        get { retainPCM ?? false }
+        set { retainPCM = newValue }
+    }
+    var uploadKbps: Int? { compressAudio && writer == .codex ? compressionKbps : nil }
     var audioClipSeconds: Int = 300
     var theme = DisplayTheme.system
     var floatingControls = true

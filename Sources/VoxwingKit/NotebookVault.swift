@@ -31,7 +31,12 @@ public struct NotebookVault: Sendable {
 
     public func directory(for id: UUID) -> URL { records.appending(path: id.uuidString, directoryHint: .isDirectory) }
     public func document(_ id: UUID) -> URL { directory(for: id).appending(path: "Note.v1") }
-    public func audio(_ track: AudioTrack, for id: UUID) -> URL { directory(for: id).appending(path: track.filename) }
+    public func audio(_ track: AudioTrack, for id: UUID) -> URL {
+        let original = directory(for: id).appending(path: track.filename)
+        let compressed = original.deletingPathExtension().appendingPathExtension("m4a")
+        return FileManager.default.fileExists(atPath: original.path) || !FileManager.default.fileExists(atPath: compressed.path)
+            ? original : compressed
+    }
 
     public func save(_ meeting: Meeting) throws {
         try Self.makePrivate(directory(for: meeting.id))
@@ -65,8 +70,11 @@ public struct NotebookVault: Sendable {
 
     public func removeAudio(_ id: UUID) throws {
         for track in AudioTrack.allCases {
-            let url = audio(track, for: id)
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            let base = directory(for: id).appending(path: track.rawValue)
+            for ext in ["caf", "m4a", "partial.m4a"] {
+                let url = base.appendingPathExtension(ext)
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            }
         }
     }
 

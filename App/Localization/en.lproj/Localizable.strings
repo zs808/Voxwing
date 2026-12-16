@@ -766,3 +766,13 @@
 "system" = "system";
 "transcript with speaker codes" = "transcript with speaker codes";
 "© 2026 Robin Vivant. Released under the MIT License. Optional speech models have separate licenses." = "© 2026 Robin Vivant. Released under the MIT License. Optional speech models have separate licenses.";
+"Audio compression" = "Audio compression";
+"Automatically compress recordings and imports" = "Automatically compress recordings and imports";
+"Audio quality" = "Audio quality";
+"Compact · 24 kbps" = "Compact · 24 kbps";
+"Standard · 32 kbps" = "Standard · 32 kbps";
+"High · 48 kbps" = "High · 48 kbps";
+"Also keep uncompressed tracks" = "Also keep uncompressed tracks";
+"New tracks use AAC. Imported source files are unchanged. Codex receives MP3 when available, otherwise WAV." = "New tracks use AAC. Imported source files are unchanged. Codex receives MP3 when available, otherwise WAV.";
+"Install LAME with Homebrew to enable MP3 for Codex." = "Install LAME with Homebrew to enable MP3 for Codex.";
+"Compression failed. The original audio was kept." = "Compression failed. The original audio was kept.";

@@ -115,6 +115,21 @@ private struct RecordingSettings: View {
     @State private var trusted = ParticipantHints.authorized
 
     var body: some View {
+        Section(String(localized: "Audio compression")) {
+            Toggle(String(localized: "Automatically compress recordings and imports"), isOn: $app.preferences.compressAudio)
+            if app.preferences.compressAudio {
+                Picker(String(localized: "Audio quality"), selection: $app.preferences.compressionKbps) {
+                    Text(String(localized: "Compact · 24 kbps")).tag(24)
+                    Text(String(localized: "Standard · 32 kbps")).tag(32)
+                    Text(String(localized: "High · 48 kbps")).tag(48)
+                }
+                Toggle(String(localized: "Also keep uncompressed tracks"), isOn: $app.preferences.keepOriginal)
+                Hint(String(localized: "New tracks use AAC. Imported source files are unchanged. Codex receives MP3 when available, otherwise WAV."))
+                if AudioCompression.lame == nil {
+                    Hint(String(localized: "Install LAME with Homebrew to enable MP3 for Codex."))
+                }
+            }
+        }
         Section(String(localized: "Call detection")) {
             Toggle(String(localized: "Detect when a call starts"), isOn: $app.preferences.detectMeetings)
             Hint(String(localized: "Voxwing looks for an app using input and output together for three seconds. Music playback alone won’t trigger a prompt."))

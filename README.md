@@ -78,6 +78,12 @@ You can use one audio-capable model for both tasks or pair a speech endpoint wit
 
 See the [user guide](docs/guide.md) for recording, keyboard shortcuts and troubleshooting.
 
+## Audio compression
+
+**Settings → Recording → Audio compression** controls new recordings and imports. Each track is recorded as 16 kHz mono PCM, then saved as AAC in M4A at 24, 32 (default) or 48 kbps. Voxwing verifies the decoded frame count before dropping its PCM copy. Enable **Also keep uncompressed tracks** to retain both. Interrupted recordings may remain in PCM. Existing meetings and external source files are unchanged.
+
+When compression is enabled, Codex audio requests use temporary MP3 clips at the selected bitrate. Install LAME with `brew install lame` before launching Voxwing. If the encoder is unavailable or fails, Voxwing uses WAV. Other providers retain their existing audio formats. Compression does not authorize sending audio.
+
 ## Privacy
 
 Get consent before recording, saving a voice profile or sharing meeting content. App capture can include other browser tabs. **All Mac audio** can include notifications and unrelated conversations. Call detection checks activity flags without opening an audio tap.

@@ -85,10 +85,15 @@ public struct NotebookIntelligence: Sendable {
         config.provider == .apple ? String(localized: "Apple Intelligence") : (config.model.nonEmpty ?? "Codex")
     }
 
-    public init(config: ModelConfiguration) {
+    public init(config: ModelConfiguration, uploadKbps: Int? = nil) {
         let client = ModelClient(configuration: config)
         self.init(config: config) { instructions, input, url in
-            try await client.generate(instructions: instructions, input: input, audioURL: url)
+            let compressed = url.flatMap { wav in
+                uploadKbps.flatMap { try? AudioCompression.mp3(wav, kbps: $0) }
+            }
+            defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
+            try Task.checkCancellation()
+            return try await client.generate(instructions: instructions, input: input, audioURL: compressed ?? url)
         }
     }
 
