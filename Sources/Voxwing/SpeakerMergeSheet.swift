@@ -10,7 +10,7 @@ enum SpeakerMergePlan {
     var status: String {
         switch self {
         case .local: String(localized: "Aligning speakers on this Mac")
-        case .astra: String(localized: "Comparing voices with Astra")
+        case .astra: String(localized: "Selecting voice samples")
         }
     }
 }

@@ -105,10 +105,51 @@ import Testing
         #expect(result.utterances.map(\.speaker) == ["p1", "p2", "p2", "p1"])
         #expect(result.utterances.map(\.text) == note.utterances.map(\.text))
         #expect(result.speakerChanges?.changed == 2 && result.speakerChanges?.first.start == 8)
+        #expect(result.speakerBreakdown == SpeakerMergeBreakdown(groups: 2, uncertain: 0, conflicts: 0, skipped: 0))
+        #expect(try vault.load().meetings.first?.speakerBreakdown == result.speakerBreakdown)
+        #expect(app.voiceComparisonStarted[note.id] == nil)
         #expect(urls.withLock { $0.count == 1 && !FileManager.default.fileExists(atPath: $0[0].path) })
         app.restoreTranscript(note.id)
         #expect(app.meeting(note.id)?.utterances == note.utterances)
         #expect(app.meeting(note.id)?.speakerChanges == nil)
+        #expect(app.meeting(note.id)?.speakerBreakdown == nil)
+        app.restoreTranscript(note.id)
+        #expect(app.meeting(note.id)?.speakerBreakdown == result.speakerBreakdown)
+    }
+
+    @Test func onlyValidatedBatchesCountAndAnchorsAreNotCountedTwice() async throws {
+        let (app, vault, note) = try fixture(count: 121)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        let messages = Mutex<[String]>([])
+        let calls = Mutex(0)
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "gpt-6.3-astra"),
+            voiceRequest: { _, _, _, phase in
+                let number = calls.withLock { $0 += 1; return $0 }
+                phase(.connecting)
+                phase(.waiting)
+                phase(.reasoning)
+                phase(.reasoning)
+                phase(.answering)
+                phase(.waiting)
+                if number == 2 { return #"{"labels":{"1":"D","2":"E","3":"D"},"lowConfidence":[]}"# }
+                let first = ["A", "A", "B", "C", "B"]
+                let labels = Dictionary(uniqueKeysWithValues: (1...120).map { (String($0), $0 <= 5 ? first[$0-1] : "?") })
+                let data = try JSONSerialization.data(withJSONObject: ["labels": labels, "lowConfidence": [Int]()] as [String: Any])
+                return String(decoding: data, as: UTF8.self)
+            }, generate: { _, _, _ in throw ModelError.invalidResponse })
+        let result = try await engine.compareVoices(note, vault: vault, progress: { message in
+            messages.withLock { $0.append(message) }
+        })
+        let statuses = messages.withLock { $0 }
+        #expect(calls.withLock { $0 } == 2)
+        #expect(result.merges == ["p5": "p3", "p121": "p3"])
+        #expect(result.breakdown == SpeakerMergeBreakdown(groups: 2, uncertain: 115, conflicts: 2, skipped: 0))
+        let first = String(format: String(localized: "Batch %@ · %@ of %@ labels checked"), "1", "0", "121")
+        let second = String(format: String(localized: "Batch %@ · %@ of %@ labels checked"), "2", "120", "121")
+        let stages = ["Extracting audio", "Preparing the Astra request", "Connecting to Astra", "Waiting for Astra to respond",
+                      "Comparing voices with Astra", "Receiving speaker groups", "Checking speaker groups and timing"]
+        let expected = [first, second].flatMap { detail in stages.map { NSLocalizedString($0, comment: "") + " · " + detail } }
+        #expect(statuses == [String(localized: "Selecting voice samples")] + expected)
     }
 
     @Test func uncertainInvalidOrPrivateResultsNeverFallBack() async throws {
@@ -132,6 +173,7 @@ import Testing
         let current = try #require(app.meeting(note.id))
         #expect(calls.withLock { $0 } == 2)
         #expect(current.previousTranscript == nil && current.utterances == note.utterances)
+        #expect(app.voiceComparisonStarted[note.id] == nil)
         #expect(current.warnings.contains(ModelError.invalidResponse.localizedDescription))
     }
 

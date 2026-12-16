@@ -16,6 +16,7 @@ struct CodexProvider {
     }
 
     func generate(instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
+                  onPhase: ModelClient.PhaseHandler? = nil,
                   onDelta: ModelClient.AnswerDelta? = nil) async throws -> String {
         let requested = configuration.model
         let catalog = try await withSession { try $0.models(includeHidden: !requested.isEmpty) }
@@ -24,7 +25,7 @@ struct CodexProvider {
         if audio != nil, selected.supportsAudio != true { throw ModelError.audioUnsupported }
         return try await withSession(model: selected) { session in
             try session.generate(model: selected.id, instructions: instructions, input: input, audio: audio,
-                                 references: references, onDelta: onDelta)
+                                 references: references, onDelta: onDelta, onPhase: onPhase)
         }
     }
 

@@ -220,6 +220,7 @@ extension Workspace {
         var match = false
         var draft = raw
         var merges: [String: String] = [:]
+        var breakdown: SpeakerMergeBreakdown?
         switch alignment {
         case .local:
             guard installed.contains(.speakers) else { throw WorkflowError.edited }
@@ -229,7 +230,9 @@ extension Workspace {
             draft.warnings += raw.warnings
             guard installed.contains(.speakers) else { throw WorkflowError.edited }
         case .astra(let selected):
-            merges = try await selected.alignRecording(raw.applying(to: note), vault: vault, progress: progress(id))
+            let result = try await compareWithAstra(raw.applying(to: note), engine: selected, vault: vault)
+            merges = result.merges
+            breakdown = result.breakdown
         case nil: break
         }
         try Task.checkCancellation()
@@ -238,7 +241,7 @@ extension Workspace {
               !match || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
         updateTranscript(id, draft)
         if !merges.isEmpty {
-            change(id) { $0.applySpeakerMerges(merges) }
+            change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
             vectors[id] = nil
         }
         guard let prepared = meeting(id) else { return }

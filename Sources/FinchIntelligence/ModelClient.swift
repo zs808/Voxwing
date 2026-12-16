@@ -107,11 +107,14 @@ public enum ModelError: Error, LocalizedError, Equatable {
 
 public struct ModelClient: Sendable {
     public static let codexSessionLimit = 5
+    /// Request lifecycle only. No model content is sent to the progress observer.
+    public enum RequestPhase: Int, Sendable { case connecting, waiting, reasoning, answering }
+    public typealias PhaseHandler = @Sendable (RequestPhase) -> Void
     public typealias AnswerDelta = @Sendable (String) -> Void
     typealias SendRequest = @Sendable (URLRequest) async throws -> (Data, Int)
 
     let configuration: ModelConfiguration
-    typealias Transport = @Sendable (URLRequest, AnswerDelta?) async throws -> (Data, Int)
+    typealias Transport = @Sendable (URLRequest, PhaseHandler?, AnswerDelta?) async throws -> (Data, Int)
     let sendRequest: Transport
 
     public init(configuration: ModelConfiguration) {
@@ -121,15 +124,16 @@ public struct ModelClient: Sendable {
 
     init(configuration: ModelConfiguration, sendRequest: @escaping SendRequest) {
         self.configuration = configuration
-        self.sendRequest = { request, _ in try await sendRequest(request) }
+        self.sendRequest = { request, _, _ in try await sendRequest(request) }
     }
 
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
     public static var codexPath: String? { CodexProvider.executablePath }
 
     public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = [],
-                         onDelta: AnswerDelta? = nil) async throws -> String {
+                         onDelta: AnswerDelta? = nil, onPhase: PhaseHandler? = nil) async throws -> String {
         try await requesting {
+            onPhase?(.connecting)
             guard references.isEmpty || (configuration.provider == .codex && configuration.model == "gpt-6.3-astra"
                 && audioURL != nil && references.count <= 6) else { throw ModelError.audioUnsupported }
             let result: String
@@ -168,11 +172,11 @@ public struct ModelClient: Sendable {
                               data.starts(with: "ID3".utf8) || (data[0] == 0xff && data[1] & 0xe0 == 0xe0)
                         else { throw ModelError.invalidAudio }
                         return AudioClip(format: "mp3", data: data)
-                    }, onDelta: onDelta
+                    }, onPhase: onPhase, onDelta: onDelta
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)
-                    .generate(instructions: instructions, input: input, audioURL: audioURL, onDelta: onDelta)
+                    .generate(instructions: instructions, input: input, audioURL: audioURL, onPhase: onPhase, onDelta: onDelta)
             }
             let text = result.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw ModelError.noText }

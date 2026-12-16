@@ -43,9 +43,11 @@ struct TranscriptView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 } else if !note.speakers.isEmpty {
                     Picker(String(localized: "Filter speaker"), selection: $speaker) {
-                        Text(String(localized: "All speakers")).tag(String?.none)
+                        Text(String(format: String(localized: "All labels (%@)"), note.speakers.count.formatted()))
+                            .tag(String?.none)
                         ForEach(note.speakers) { Text($0.label).tag(Optional($0.id)) }
                     }.labelsHidden().frame(maxWidth: 150)
+                        .help(String(localized: "Labels keep their original numbers after a merge."))
                     SmallAction(title: String(localized: "Copy transcript"), symbol: "doc.on.doc") { app.copy(note.export(.text)) }
                 }
             }.padding(.vertical, 11)
@@ -54,9 +56,20 @@ struct TranscriptView: View {
             } else {
                 if let changes = note.speakerChanges {
                     HStack(spacing: 8) {
-                        Text(String(format: String(localized: "Speaker labels %@ → %@ · Turns reassigned %@"),
-                                    changes.before.formatted(), note.speakers.count.formatted(), changes.changed.formatted()))
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(String(format: String(localized: "%@ labels remain (was %@) · Turns reassigned %@"),
+                                        note.speakers.count.formatted(), changes.before.formatted(), changes.changed.formatted()))
+                                .fontWeight(.medium)
+                            if let counts = note.speakerBreakdown {
+                                Text(String(format: String(localized: "Astra groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
+                                            counts.groups.formatted(), counts.uncertain.formatted(),
+                                            counts.conflicts.formatted(), counts.skipped.formatted()))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(String(localized: "Labels keep their original numbers after a merge."))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }.fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Button(String(format: String(localized: "First change · %@"), ClockText.time(changes.first.start))) {
                             app.findText = ""

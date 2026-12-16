@@ -76,6 +76,8 @@ public struct NotebookIntelligence: Sendable {
     let references: [KnownVoice]
     typealias AudioRequest = @Sendable (String, String, URL, Bool, ModelClient.AnswerDelta?) async throws -> String
     private let audioRequest: AudioRequest
+    typealias VoiceRequest = @Sendable (String, String, URL, @escaping ModelClient.PhaseHandler) async throws -> String
+    let voiceRequest: VoiceRequest
     private var onDevice: Bool { config.provider.isLocal }
     private var limit: Int {
         switch config.provider {
@@ -92,16 +94,18 @@ public struct NotebookIntelligence: Sendable {
         let client = ModelClient(configuration: config)
         self.config = config
         self.references = references
-        let send: @Sendable (String, String, URL?, [Data], ModelClient.AnswerDelta?) async throws -> String = { instructions, input, url, samples, onDelta in
+        @Sendable func send(_ instructions: String, _ input: String, _ url: URL?, _ samples: [Data],
+                            _ onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler? = nil) async throws -> String {
             let compressed = url.flatMap { wav in
                 uploadKbps.flatMap { try? AudioCompression.mp3(wav, kbps: $0) }
             }
             defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
             try Task.checkCancellation()
             return try await client.generate(instructions: instructions, input: input, audioURL: compressed ?? url,
-                                             references: samples, onDelta: onDelta)
+                                             references: samples, onDelta: onDelta, onPhase: onPhase)
         }
         generate = { try await send($0, $1, $2, [], nil) }
+        voiceRequest = { try await send($0, $1, $2, [], nil, onPhase: $3) }
         audioRequest = { instructions, input, url, useReferences, onDelta in
             let samples = useReferences ? references.compactMap(\.referenceMP3) : []
             guard !useReferences || samples.count == references.count else { throw ModelError.invalidAudio }
@@ -109,10 +113,15 @@ public struct NotebookIntelligence: Sendable {
         }
     }
 
-    init(config: ModelConfiguration, references: [KnownVoice] = [], audioRequest: AudioRequest? = nil, generate: @escaping Generate) {
+    init(config: ModelConfiguration, references: [KnownVoice] = [], audioRequest: AudioRequest? = nil,
+         voiceRequest: VoiceRequest? = nil, generate: @escaping Generate) {
         self.config = config
         self.references = references
         self.audioRequest = audioRequest ?? { rules, input, url, _, _ in try await generate(rules, input, url) }
+        self.voiceRequest = voiceRequest ?? { rules, input, url, phase in
+            phase(.waiting)
+            return try await generate(rules, input, url)
+        }
         self.generate = generate
     }
 

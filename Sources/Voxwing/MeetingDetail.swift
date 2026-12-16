@@ -112,11 +112,20 @@ struct JobStatus: View {
     let id: UUID
     let text: String
     var body: some View {
+        let started = app.voiceComparisonStarted[id]
         HStack {
             ProgressView().controlSize(.small)
-            Text(text).font(.callout).lineLimit(1).accessibilityAddTraits(.updatesFrequently)
-            Spacer()
-            Button(String(localized: "Cancel")) { app.cancel(id) }.buttonStyle(.link)
+            Text(text).font(.callout).lineLimit(started == nil ? 1 : 2)
+                .accessibilityAddTraits(.updatesFrequently)
+            Spacer(minLength: 6)
+            if let started {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock")
+                    Text(started, style: .timer).monospacedDigit()
+                }.font(.callout).foregroundStyle(.secondary).fixedSize()
+                    .help(String(localized: "Elapsed time for this voice comparison"))
+            }
+            Button(String(localized: "Cancel")) { app.cancel(id) }.buttonStyle(.link).fixedSize()
         }
     }
 }

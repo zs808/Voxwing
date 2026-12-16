@@ -127,6 +127,21 @@ public struct Recap: Codable, Equatable, Sendable {
     }
 }
 
+/// Anonymous counts only. Groups are those that survived conflict checks.
+public struct SpeakerMergeBreakdown: Codable, Equatable, Sendable {
+    public let groups: Int
+    public let uncertain: Int
+    public let conflicts: Int
+    public let skipped: Int
+
+    public init(groups: Int, uncertain: Int, conflicts: Int, skipped: Int) {
+        self.groups = groups
+        self.uncertain = uncertain
+        self.conflicts = conflicts
+        self.skipped = skipped
+    }
+}
+
 /// A summary's identity and citation IDs are only meaningful with the
 /// transcript that produced it. A single undo slot preserves that pairing.
 public struct TranscriptRevision: Codable, Equatable, Sendable {
@@ -135,6 +150,7 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
     let recap: Recap
     let previousRecap: Recap?
     let complete: Bool?
+    var speakerBreakdown: SpeakerMergeBreakdown?
 }
 
 public struct Meeting: Identifiable, Codable, Equatable, Sendable {
@@ -197,10 +213,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         speakers[i].voiceSuggestion = nil
     }
 
-    public mutating func applySpeakerMerges(_ merges: [String: String]) {
+    public mutating func applySpeakerMerges(_ merges: [String: String], breakdown: SpeakerMergeBreakdown? = nil) {
         guard !merges.isEmpty else { return }
         saveTranscriptRevision()
         for (source, target) in merges { mergeSpeaker(source, into: target) }
+        previousTranscript?.speakerBreakdown = breakdown
+    }
+
+    public var speakerBreakdown: SpeakerMergeBreakdown? {
+        guard let old = previousTranscript, old.speakers.count > speakers.count,
+              let counts = old.speakerBreakdown,
+              counts.groups + counts.uncertain + counts.conflicts + counts.skipped == speakers.count else { return nil }
+        return counts
     }
 
     /// Derive the visible change from the undo copy, including for older recordings.
@@ -289,6 +313,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public mutating func restoreTranscript() {
         guard let old = previousTranscript else { return }
         previousTranscript = revision
+        previousTranscript?.speakerBreakdown = old.speakerBreakdown
         speakers = old.speakers
         utterances = old.utterances
         recap = old.recap

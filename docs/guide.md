@@ -57,6 +57,10 @@ For a saved recording with audio, choose **More â†’ Align speakers across clipsâ
 
 Leave **Participants** empty for automatic detection. A number limits local clustering or adds a hint to the Astra request for this merge only. Uncertain or conflicting labels may remain separate. Voxwing skips named, suggested and manually edited groups. It keeps the transcript text, timing, citations and summary and updates speaker references. **Transcript** shows the change in label count, the number of reassigned turns and a link to the first change. Numbers stay stable, so gaps are normal. A successful merge uses the single previous-transcript slot. Choose **Restore Previous Transcript and Summary** before trying a different method on the same original transcript.
 
+Astra shows the elapsed time for the comparison, including preparation and waiting. A single batch shows its sample count. For larger recordings, the checked count advances only after each batch passes validation. The provider may omit the reasoning event, in which case the waiting message stays visible until output arrives.
+
+After a successful Astra merge, **Transcript** shows the number of groups that passed the checks, uncertain labels, conflicting labels and skipped labels. These add up to the remaining label count. Unresolved labels can belong to the same person. Older merges only have before and after totals. The encrypted undo copy stores aggregate counts without any voice samples or provider responses.
+
 **Local excerpts** uses keywords and quotes, with a sample of up to eight questions. To analyze a saved transcript with a model, choose **Summarize**, pick your provider and leave audio and personal notes off. The summary uses the existing text and remains separate from transcription. Model-generated decisions, actions, risks and open questions can link back to the original lines.
 
 The speaker sheet shows whether a name came from an Astra reference or a local match. Local cosine similarity measures closeness between voice vectors. It does not express a probability of correct identification. When the two sources suggest conflicting names, Voxwing leaves the speaker for review.

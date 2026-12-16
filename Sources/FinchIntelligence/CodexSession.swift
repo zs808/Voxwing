@@ -49,7 +49,8 @@ final class CodexSession {
     }
 
     func generate(model: String, instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
-                  onDelta: ModelClient.AnswerDelta? = nil) throws -> String {
+                  onDelta: ModelClient.AnswerDelta? = nil,
+                  onPhase: ModelClient.PhaseHandler? = nil) throws -> String {
         var start: Object = [
             "model": model, "modelProvider": "openai", "ephemeral": true,
             "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
@@ -78,22 +79,30 @@ final class CodexSession {
         if model == "gpt-6.3-astra" { request["effort"] = "xhigh" }
         let response = try call("turn/start", request)
         guard let turnID = (response["turn"] as? Object)?["id"] as? String else { throw ModelError.codexFailed }
+        onPhase?(.waiting)
         var answerID: String?
+        var reasoningStarted = false
         while true {
             let message = try receive()
-            if let onDelta, let params = message["params"] as? Object,
+            if onDelta != nil || onPhase != nil, let params = message["params"] as? Object,
                params["threadId"] as? String == threadID, params["turnId"] as? String == turnID {
                 switch message["method"] as? String {
                 case "item/started":
                     // Only pass deltas from the public answer for this exact turn.
                     // Missing phases are allowed by older app-server versions.
-                    if let item = params["item"] as? Object, item["type"] as? String == "agentMessage",
-                       Self.isAnswer(item), let id = item["id"] as? String, !id.isEmpty {
+                    guard let item = params["item"] as? Object else { break }
+                    if item["type"] as? String == "reasoning", !reasoningStarted {
+                        reasoningStarted = true
+                        onPhase?(.reasoning)
+                    }
+                    if item["type"] as? String == "agentMessage", Self.isAnswer(item),
+                       let id = item["id"] as? String, !id.isEmpty {
                         answerID = id
+                        onPhase?(.answering)
                     } else { answerID = nil }
                 case "item/agentMessage/delta":
                     if let answerID, params["itemId"] as? String == answerID, let delta = params["delta"] as? String {
-                        onDelta(delta)
+                        onDelta?(delta)
                     }
                 case "item/completed":
                     if (params["item"] as? Object)?["id"] as? String == answerID { answerID = nil }

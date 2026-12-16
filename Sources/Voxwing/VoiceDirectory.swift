@@ -103,6 +103,15 @@ extension Workspace {
         knownVoices = updated
     }
 
+    func compareWithAstra(_ note: Meeting, engine: NotebookIntelligence, vault: NotebookVault,
+                          speakerLimit: Int? = nil) async throws -> (merges: [String: String], breakdown: SpeakerMergeBreakdown) {
+        let id = note.id
+        let job = jobIDs[id]
+        voiceComparisonStarted[id] = Date()
+        defer { if jobIDs[id] == job { voiceComparisonStarted[id] = nil } }
+        return try await engine.compareVoices(note, vault: vault, speakerLimit: speakerLimit, progress: progress(id))
+    }
+
     func alignSpeakers(_ id: UUID, using plan: SpeakerMergePlan, speakerLimit: Int? = nil) {
         guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
               note.speakers.count > 1, !note.tracks.isEmpty, !note.utterances.isEmpty else { return }
@@ -110,13 +119,16 @@ extension Workspace {
             try Task.checkCancellation()
             guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
             let merges: [String: String]
+            var breakdown: SpeakerMergeBreakdown?
             switch plan {
             case .local:
                 guard installed.contains(.speakers) else { throw WorkflowError.edited }
                 merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault, speakerLimit: speakerLimit)
                 guard installed.contains(.speakers) else { throw WorkflowError.edited }
             case .astra(let engine):
-                merges = try await engine.alignRecording(note, vault: vault, speakerLimit: speakerLimit, progress: progress(id))
+                let result = try await compareWithAstra(note, engine: engine, vault: vault, speakerLimit: speakerLimit)
+                merges = result.merges
+                breakdown = result.breakdown
             }
             try Task.checkCancellation()
             guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
@@ -124,11 +136,12 @@ extension Workspace {
                 notify(String(localized: "No clear cross-clip matches. The transcript is unchanged."))
                 return
             }
-            change(id) { $0.applySpeakerMerges(merges) }
+            change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
             vectors[id] = nil
             answers[id] = nil
             answers[libraryChat] = nil
-            notify(String(format: String(localized: "Merged %@ speaker labels. Restore the previous transcript to undo."), "\(merges.count)"))
+            notify(String(format: String(localized: "Merged %@ labels. %@ remain. Original numbers are kept."),
+                          merges.count.formatted(), (note.speakers.count - merges.count).formatted()))
         }
     }
 

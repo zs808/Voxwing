@@ -4,7 +4,8 @@ struct HTTPProvider {
     let configuration: ModelConfiguration
     let sendRequest: ModelClient.Transport
 
-    func generate(instructions: String, input: String, audioURL: URL?, onDelta: ModelClient.AnswerDelta?) async throws -> String {
+    func generate(instructions: String, input: String, audioURL: URL?, onPhase: ModelClient.PhaseHandler? = nil,
+                  onDelta: ModelClient.AnswerDelta?) async throws -> String {
         guard !configuration.model.isEmpty else { throw ModelError.missingModel }
         if configuration.provider.isLocal, Self.isCloudAlias(configuration.model) { throw ModelError.localModelUnavailable }
         if configuration.provider == .ollama {
@@ -17,7 +18,7 @@ struct HTTPProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let audio = try AudioClip.load(audioURL)
         var body: [String: Any] = ["model": configuration.model]
-        let streaming = responses && configuration.provider == .openAI && onDelta != nil
+        let streaming = responses && configuration.provider == .openAI && (onDelta != nil || onPhase != nil)
         if streaming {
             body["stream"] = true
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -50,7 +51,7 @@ struct HTTPProvider {
         }
         if configuration.provider == .openRouter { body["provider"] = ["data_collection": "deny"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
-        let response = try await perform(request, onDelta: streaming ? onDelta : nil)
+        let response = try await perform(request, onPhase: streaming ? onPhase : nil, onDelta: streaming ? onDelta : nil)
         return responses ? try responseText(response) : try chatText(response)
     }
 
@@ -151,9 +152,10 @@ struct HTTPProvider {
         return url
     }
 
-    func perform(_ request: URLRequest, onDelta: ModelClient.AnswerDelta? = nil) async throws -> [String: Any] {
+    func perform(_ request: URLRequest, onPhase: ModelClient.PhaseHandler? = nil,
+                 onDelta: ModelClient.AnswerDelta? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
-        let (data, status) = try await sendRequest(request, onDelta)
+        let (data, status) = try await sendRequest(request, onPhase, onDelta)
         guard (200...299).contains(status) else {
             if status == 429, configuration.provider == .openAI,
                let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -208,7 +210,8 @@ struct HTTPProvider {
         return text.joined(separator: "\n")
     }
 
-    static func send(_ request: URLRequest, onDelta: ModelClient.AnswerDelta?) async throws -> (Data, Int) {
+    static func send(_ request: URLRequest, onPhase: ModelClient.PhaseHandler?,
+                     onDelta: ModelClient.AnswerDelta?) async throws -> (Data, Int) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = request.timeoutInterval
         configuration.httpShouldSetCookies = false
@@ -221,6 +224,7 @@ struct HTTPProvider {
         configuration.urlCache = nil
         let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
+        onPhase?(.waiting)
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw ModelError.invalidResponse }
         let errorResponse = [400, 429].contains(response.statusCode)
@@ -229,8 +233,9 @@ struct HTTPProvider {
         }
         let limit = errorResponse ? 65_536 : 8 * 1_024 * 1_024
         guard response.expectedContentLength <= limit else { throw ModelError.invalidResponse }
-        if let onDelta, !errorResponse, response.mimeType == "text/event-stream" {
-            return (try await ResponsesStream.read(bytes, limit: limit, onDelta: onDelta), response.statusCode)
+        if onDelta != nil || onPhase != nil, !errorResponse, response.mimeType == "text/event-stream" {
+            return (try await ResponsesStream.read(bytes, limit: limit, onPhase: onPhase,
+                                                   onDelta: onDelta ?? { _ in }), response.statusCode)
         }
         var data = Data()
         for try await byte in bytes {

@@ -4,6 +4,23 @@ import Testing
 @testable import FinchIntelligence
 
 struct CodexTests {
+    @Test func progressOnlyObservesTheRequestedTurnAndPublicAnswer() throws {
+        func item(_ type: String, _ turn: String, phase: String = "final_answer") -> [String: Any] {
+            ["method": "item/started", "params": ["threadId": "A", "turnId": turn,
+                "item": ["id": "event", "type": type, "phase": phase]] as [String: Any]]
+        }
+        let rpc = ScriptedCodex([privateThread, ["turn": ["id": "T"]]], events: [
+            item("agentMessage", "U"), item("agentMessage", "T", phase: "commentary"),
+            item("reasoning", "T"), item("reasoning", "T"), item("agentMessage", "T"),
+            completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "Done"]]),
+        ])
+        let phases = Mutex<[ModelClient.RequestPhase]>([])
+        let answer = try rpc.session.generate(model: "gpt-6.3-astra", instructions: "Test", input: "Test",
+            audio: nil, onPhase: { stage in phases.withLock { $0.append(stage) } })
+        #expect(answer == "Done")
+        #expect(phases.withLock { $0 } == [.waiting, .reasoning, .answering])
+    }
+
     @Test func onlyDeltasFromTheCurrentPublicAnswerAreForwarded() throws {
         func start(_ id: String, _ phase: String) -> [String: Any] {
             let item = ["id": id, "type": "agentMessage", "phase": phase]

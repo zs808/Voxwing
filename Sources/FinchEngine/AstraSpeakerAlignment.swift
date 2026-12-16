@@ -7,6 +7,12 @@ extension NotebookIntelligence {
     @concurrent public func alignRecording(_ note: Meeting, vault: NotebookVault,
                                            speakerLimit: Int? = nil,
                                            progress: Progress = { _ in }) async throws -> [String: String] {
+        try await compareVoices(note, vault: vault, speakerLimit: speakerLimit, progress: progress).merges
+    }
+
+    @concurrent public func compareVoices(_ note: Meeting, vault: NotebookVault, speakerLimit: Int? = nil,
+                                          progress: Progress = { _ in }) async throws
+        -> (merges: [String: String], breakdown: SpeakerMergeBreakdown) {
         try authorize([note], mode: .audio)
         guard config.model == "gpt-6.3-astra",
               config.provider == .codex || (config.provider == .openAI && config.api == .responses)
@@ -16,36 +22,81 @@ extension NotebookIntelligence {
         try NotebookVault.makePrivate(scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
         var merges: [String: String] = [:]
+        var compared = 0, uncertain = 0, conflicts = 0
         for track in note.tracks where !(track == .microphone && note.origin == .call) {
+            await progress(String(localized: "Selecting voice samples"))
             let samples = VoiceExcerpt.candidates(in: note, track: track)
             guard samples.count > 1 else { continue }
             if let clip = samples.first?.clips.first, samples.allSatisfy({ $0.clips == [clip] }) { continue }
             var anchors: [VoiceExcerpt] = []
             var start = 0
+            var batchNumber = 0
             while start < samples.count {
                 try Task.checkCancellation()
                 // 120 four-second slots fit in 15 MiB even with uncompressed PCM.
                 let end = min(start + 120 - anchors.count, samples.count)
                 let batch = anchors + samples[start..<end]
                 guard batch.count > 1 else { break }
+                batchNumber += 1
+                // Only count new labels from batches that have already passed validation.
+                let detail = samples.count <= 120
+                    ? String(format: String(localized: "%@ voice samples"), batch.count.formatted())
+                    : String(format: String(localized: "Batch %@ · %@ of %@ labels checked"),
+                             batchNumber.formatted(), start.formatted(), samples.count.formatted())
                 let clip = scratch.appending(path: "samples.wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
-                await progress(String(format: String(localized: "Comparing voices with Astra · %@/%@"),
-                                      "\(end)", "\(samples.count)"))
+                await progress(String(localized: "Extracting audio") + " · " + detail)
                 try VoiceExcerpt.write(batch, from: vault.audio(track, for: note.id), to: clip)
                 try Task.checkCancellation()
                 let hint = speakerLimit.map {
                     "\nThe user reports at most \($0) speakers in the entire meeting. Some may be absent here. Keep uncertain slots separate with ?."
                 } ?? ""
-                let result = try await generate(Self.groupVoices + hint,
-                    "Compare the \(batch.count) numbered slots. Return a label for every slot from 1 to \(batch.count).", clip)
+                await progress(String(localized: "Preparing the Astra request") + " · " + detail)
+                let result = try await requestGrouping(clip, count: batch.count, hint: hint,
+                                                       detail: detail, progress: progress)
                 try Task.checkCancellation()
+                await progress(String(localized: "Checking speaker groups and timing") + " · " + detail)
                 let answer = try VoiceGrouping.decode(result, count: batch.count)
-                anchors = answer.link(batch, anchorCount: anchors.count, merges: &merges)
+                let linked = answer.link(batch, anchorCount: anchors.count, merges: &merges)
+                compared += end - start
+                uncertain += linked.uncertain
+                conflicts += linked.conflicts
+                anchors = linked.anchors
                 start = end
             }
         }
-        return merges
+        try Task.checkCancellation()
+        return (merges, SpeakerMergeBreakdown(groups: compared - uncertain - conflicts - merges.count,
+            uncertain: uncertain, conflicts: conflicts, skipped: note.speakers.count - compared))
+    }
+
+    /// Drain phase events in order before returning. A late notification from
+    /// the provider must never replace the next batch or the recap status.
+    private func requestGrouping(_ clip: URL, count: Int, hint: String, detail: String,
+                                 progress: Progress) async throws -> String {
+        let (phases, continuation) = AsyncStream<ModelClient.RequestPhase>.makeStream()
+        @Sendable func request() async throws -> String {
+            defer { continuation.finish() }
+            try Task.checkCancellation()
+            return try await voiceRequest(Self.groupVoices + hint,
+                "Compare the \(count) numbered slots. Return a label for every slot from 1 to \(count).", clip) {
+                    continuation.yield($0)
+                }
+        }
+        async let answer = request()
+        var last = -1
+        for await phase in phases where phase.rawValue > last {
+            try Task.checkCancellation()
+            last = phase.rawValue
+            let title = switch phase {
+            case .connecting: String(localized: "Connecting to Astra")
+            case .waiting: String(localized: "Waiting for Astra to respond")
+            case .reasoning: String(localized: "Comparing voices with Astra")
+            case .answering: String(localized: "Receiving speaker groups")
+            }
+            await progress(title + " · " + detail)
+        }
+        return try await answer
     }
 
     private static let groupVoices = """
@@ -150,8 +201,11 @@ private struct VoiceGrouping {
 
     /// Carry up to eight actual voice samples between requests. A letter has
     /// no meaning outside its batch. Never join two already established groups.
-    func link(_ batch: [VoiceExcerpt], anchorCount: Int, merges: inout [String: String]) -> [VoiceExcerpt] {
+    func link(_ batch: [VoiceExcerpt], anchorCount: Int, merges: inout [String: String])
+        -> (anchors: [VoiceExcerpt], uncertain: Int, conflicts: Int) {
         let usable = labels.indices.filter { labels[$0] != "?" && !lowConfidence.contains($0 + 1) }
+        let confident = usable.count { $0 >= anchorCount }
+        var accepted = 0
         var next: [VoiceExcerpt] = []
         for indices in Dictionary(grouping: usable, by: { labels[$0] }).values {
             guard indices.filter({ $0 < anchorCount }).count <= 1 else { continue }
@@ -165,6 +219,7 @@ private struct VoiceGrouping {
                 }
             }
             guard let index = clean.first else { continue }
+            accepted += clean.count { $0 >= anchorCount }
             var target = batch[index]
             for i in clean.dropFirst() {
                 target.last = max(target.last, batch[i].last)
@@ -174,8 +229,9 @@ private struct VoiceGrouping {
             }
             next.append(target)
         }
-        return Array(next.sorted {
+        let anchors = Array(next.sorted {
             $0.matches == $1.matches ? $0.last > $1.last : $0.matches > $1.matches
         }.prefix(8))
+        return (anchors, batch.count - anchorCount - confident, confident - accepted)
     }
 }

@@ -16,7 +16,7 @@ struct ResponsesStreamTests {
         }
     }
 
-    @Test func apiRequestsStreamingOnlyForPreviews() async throws {
+    @Test func apiRequestsStreamingForPreviewsOrProgress() async throws {
         let client = ModelClient(configuration: config) { request in
             let body = try request.bodyObject()
             #expect(request.url?.absoluteString == "https://api.openai.com/v1/responses")
@@ -33,19 +33,25 @@ struct ResponsesStreamTests {
         defer { try? FileManager.default.removeItem(at: clip) }
         let result = try await client.generate(instructions: "", input: "Test", audioURL: clip, onDelta: { _ in })
         #expect(result == "Final")
+        #expect(try await client.generate(instructions: "", input: "Merge", audioURL: clip, onPhase: { _ in }) == "Final")
         #expect(try await client.generate(instructions: "", input: "Recap") == "Final")
     }
 
     @Test func streamSkipsCommentaryAndRequiresFinalResponse() async throws {
         let heard = Mutex("")
+        let phases = Mutex<[ModelClient.RequestPhase]>([])
         let stream = bytes([
             #"{"type":"response.output_item.added","item":{"type":"message","id":"m1","phase":"commentary","role":"assistant"}}"#,
             #"{"type":"response.output_text.delta","item_id":"m1","delta":"ignore"}"#,
+            #"{"type":"response.output_item.added","item":{"type":"reasoning","id":"r1"}}"#,
+            #"{"type":"response.output_item.added","item":{"type":"reasoning","id":"r2"}}"#,
             #"{"type":"response.output_text.delta","item_id":"m2","delta":"会"}"#,
             #"{"type":"response.output_text.delta","item_id":"m2","delta":"议"}"#,
             #"{"type":"response.completed","response":{"status":"completed","output_text":"final"}}"#
         ])
-        let output = try await ResponsesStream.read(stream, limit: 8192) { delta in heard.withLock { $0 += delta } }
+        let output = try await ResponsesStream.read(stream, limit: 8192,
+            onPhase: { stage in phases.withLock { $0.append(stage) } }) { delta in heard.withLock { $0 += delta } }
+        #expect(phases.withLock { $0 } == [.reasoning, .answering])
         #expect(heard.withLock { $0 } == "会议")
         #expect((try JSONSerialization.jsonObject(with: output) as? [String: String])?["output_text"] == "final")
         for event in ["response.output_text.done", "response.incomplete", "response.cancelled"] {
