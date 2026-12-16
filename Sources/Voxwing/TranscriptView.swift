@@ -61,7 +61,7 @@ struct TranscriptView: View {
                                         note.speakers.count.formatted(), changes.before.formatted(), changes.changed.formatted()))
                                 .fontWeight(.medium)
                             if let counts = note.speakerBreakdown {
-                                Text(String(format: String(localized: "Astra groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
+                                Text(String(format: String(localized: "Voice groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
                                             counts.groups.formatted(), counts.uncertain.formatted(),
                                             counts.conflicts.formatted(), counts.skipped.formatted()))
                                     .foregroundStyle(.secondary)
@@ -121,7 +121,8 @@ struct TranscriptView: View {
                         }
                         if note.utterances.isEmpty && live.interim.isEmpty {
                             Text(live.clips != nil && live.delivering ? String(localized: "Captions arrive in short batches as you speak.")
-                                 : live.clips == nil && live.settings.liveCaptions && app.speechStatus == .installed
+                                 : live.clips == nil && live.settings.liveCaptions
+                                     && live.settings.workflow.liveEngine == .device && app.speechStatus == .installed
                                  ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
                                 .foregroundStyle(.secondary).padding(10)
                         }

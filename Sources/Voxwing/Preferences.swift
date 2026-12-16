@@ -45,11 +45,31 @@ enum Writer: String, Codable, CaseIterable, Identifiable {
 }
 
 struct Endpoint: Codable, Equatable, Sendable {
-    var model = ""
-    var api: ModelAPI = .chatCompletions
-    var baseURL = ""
-    var codexPath = ""
+    var model = "" { didSet { if oldValue != model { supportsAudio = nil } } }
+    var api: ModelAPI = .chatCompletions { didSet { if oldValue != api { supportsAudio = nil } } }
+    var baseURL = "" { didSet { if oldValue != baseURL { supportsAudio = nil } } }
+    var codexPath = "" { didSet { if oldValue != codexPath { supportsAudio = nil } } }
     var speech: SpeechAPI?
+    var supportsAudio: Bool?
+
+    var acceptsAudio: Bool { supportsAudio != false && model.nonEmpty != nil }
+    var canTranscribe: Bool { speech != nil ? speech?.model.nonEmpty != nil : acceptsAudio }
+    var displayModel: String {
+        model == "gpt-6.3-astra" ? model + " · xhigh" : model
+    }
+
+    mutating func select(_ descriptor: ModelDescriptor) {
+        model = descriptor.id
+        supportsAudio = descriptor.supportsAudio
+    }
+
+    mutating func enterModel(_ id: String, catalog: [ModelDescriptor]) {
+        if let match = catalog.first(where: { $0.id == id.trimmed }) {
+            select(match)
+        } else {
+            model = id
+        }
+    }
 
     var transcriptionModel: String { speech?.model ?? model }
 }
@@ -72,6 +92,7 @@ enum DisplayTheme: String, CaseIterable, Identifiable, Codable {
 }
 
 struct Preferences: Codable, Equatable {
+    var processingWorkflow: ProcessingWorkflow?
     var finishedSetup = false
     var detectMeetings = true
     var includeUnknown = false
@@ -126,7 +147,7 @@ struct Preferences: Codable, Equatable {
         set { retainPCM = newValue }
     }
     var uploadKbps: Int? {
-        let apiAudio = writer == .openAI && endpoint.api == .responses && endpoint.model == "gpt-6.3-astra"
+        let apiAudio = writer == .openAI && endpoint.api == .responses && endpoint.acceptsAudio
         return compressAudio && (writer == .codex || apiAudio) ? compressionKbps : nil
     }
     var audioClipSeconds: Int = 300
@@ -156,8 +177,8 @@ struct Preferences: Codable, Equatable {
         let config = endpoint
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
                                   baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,
-                                  timeout: config.model == "gpt-6.3-astra" ? 480 : 240,
-                                  speech: provider.hasSpeechAPI ? config.speech : nil)
+                                  timeout: config.acceptsAudio ? 480 : 240,
+                                  speech: provider.hasSpeechAPI ? config.speech : nil, supportsAudio: config.supportsAudio)
     }
 
     static func read(from storage: NotebookVault) throws -> Self {

@@ -56,8 +56,8 @@ struct ImportChoice {
         (source == .codex || selected.isEmpty) && (source != .local || merge != .astra) && (!sendsData || confirmed)
     }
 
-    func supportsAstra(_ endpoint: Endpoint) -> Bool {
-        source == .codex || (source == .openAI && endpoint.api == .responses && endpoint.model == "gpt-6.3-astra")
+    func supportsComparison(_ endpoint: Endpoint) -> Bool {
+        source != .local && endpoint.acceptsAudio
     }
 
     /// Resolve both providers before copying or sending the recording. Never
@@ -65,15 +65,18 @@ struct ImportChoice {
     func plan(in settings: Preferences, contacts: [KnownVoice], speakersInstalled: Bool) throws -> ImportPlan? {
         guard canImport else { throw IntelligenceFailure.privacy }
         guard sendsData else { return nil }
-        var options = settings
+        let flow = settings.workflow.imported
+        guard flow.transcribe != .off, !apiRecap || flow.summarize,
+              (flow.separate || merge == nil), (flow.canMatch || selected.isEmpty)
+        else { throw IntelligenceFailure.privacy }
+        var options = settings.forWorkflow(flow)
         if source == .codex {
             options.writer = .codex
-            options.endpoint.model = "gpt-6.3-astra"
         }
         if source == .openAI { options.writer = .openAI }
         if source != .local {
             guard merge != .local || speakersInstalled else { throw Workspace.WorkflowError.edited }
-            guard merge != .astra || supportsAstra(options.endpoint) else { throw ModelError.audioUnsupported }
+            guard merge != .astra || supportsComparison(options.endpoint) else { throw ModelError.audioUnsupported }
             options.speakerSeparation = merge == .local
         }
         let choice = CaptureChoice(mode: source == .local ? .recap : .after,
@@ -109,10 +112,29 @@ struct ImportSheet: View {
     @State private var key = ""
     @State private var keyError: String?
 
-    init(app: Workspace, source: URL, processing: ImportChoice.Source = .local, merge: SpeakerMergeMethod? = nil) {
+    init(app: Workspace, source: URL, processing: ImportChoice.Source? = nil, merge: SpeakerMergeMethod? = nil) {
         self.app = app
         self.source = source
-        _choice = State(initialValue: ImportChoice(source: processing, merge: merge ?? (app.installed.contains(.speakers) ? .local : nil)))
+        let defaults = app.preferences.workflow.imported
+        let preferred: ImportChoice.Source = switch defaults.engine {
+        case .device: .local
+        case .codex: .codex
+        case .openAI: .openAI
+        }
+        var initial = ImportChoice(source: defaults.transcribe == .off ? .local : processing ?? preferred)
+        let provider: Writer = initial.source == .codex ? .codex : .openAI
+        let endpoint = app.preferences.endpoints[provider.rawValue] ?? provider.defaultSettings
+        if initial.source != .local && defaults.separate {
+            initial.merge = merge ?? defaults.merge.method(installed: app.installed.contains(.speakers),
+                                                          supportsAstra: initial.supportsComparison(endpoint))
+        }
+        _choice = State(initialValue: initial)
+    }
+
+    private var flow: FileWorkflow { app.preferences.workflow.imported }
+    private var selectedEndpoint: Endpoint {
+        let provider: Writer = choice.source == .codex ? .codex : .openAI
+        return app.preferences.endpoints[provider.rawValue] ?? provider.defaultSettings
     }
 
     private var apiSettings: Preferences {
@@ -128,7 +150,8 @@ struct ImportSheet: View {
     private var ready: Bool {
         guard choice.canImport, !app.screenLocked, !app.demo else { return false }
         if choice.source != .local && choice.merge == .local && !app.installed.contains(.speakers) { return false }
-        if choice.merge == .astra && !choice.supportsAstra(apiSettings.endpoint) { return false }
+        if choice.source != .local && !selectedEndpoint.canTranscribe { return false }
+        if choice.merge == .astra && !choice.supportsComparison(selectedEndpoint) { return false }
         guard choice.usesAPI else { return true }
         return hasKey && apiSettings.endpoint.model.nonEmpty != nil &&
             (choice.source != .openAI || apiSettings.endpoint.transcriptionModel.nonEmpty != nil) &&
@@ -142,33 +165,35 @@ struct ImportSheet: View {
                     commit: { app.confirmImport(source, choice: choice) }) {
             Label(source.lastPathComponent, systemImage: "waveform")
                 .lineLimit(1).truncationMode(.middle).help(source.lastPathComponent)
-            Picker(String(localized: "Processing"), selection: $choice.source) {
-                Text(String(localized: "On this Mac")).tag(ImportChoice.Source.local)
-                Text(verbatim: "Codex · Astra 6.3").tag(ImportChoice.Source.codex)
-                Text(verbatim: "OpenAI API").tag(ImportChoice.Source.openAI)
-            }.pickerStyle(.segmented).labelsHidden()
+            if flow.transcribe != .off {
+                Picker(String(localized: "Processing"), selection: $choice.source) {
+                    Text(String(localized: "On this Mac")).tag(ImportChoice.Source.local)
+                    Text(verbatim: "Codex").tag(ImportChoice.Source.codex)
+                    Text(verbatim: "OpenAI API").tag(ImportChoice.Source.openAI)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
             if choice.source == .local {
                 Label(localEngine, systemImage: "lock.shield").foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
+            } else if flow.separate {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(String(localized: "Align speakers across clips")).font(.callout.weight(.medium))
                     Picker(String(localized: "Merge method"), selection: $choice.merge) {
                         Text(String(localized: "Skip merging")).tag(SpeakerMergeMethod?.none)
                         Text(String(localized: "Local voice clustering")).tag(Optional(SpeakerMergeMethod.local))
                             .disabled(!app.installed.contains(.speakers))
-                        Text(verbatim: "Astra 6.3").tag(Optional(SpeakerMergeMethod.astra))
-                            .disabled(!choice.supportsAstra(apiSettings.endpoint))
+                        Text(String(localized: "Audio model")).tag(Optional(SpeakerMergeMethod.astra))
+                            .disabled(!choice.supportsComparison(selectedEndpoint))
                     }.pickerStyle(.segmented).labelsHidden()
                     if choice.merge == .astra {
-                        Hint(String(localized: "For merging, Astra compares short voice samples in extra requests to the transcription provider. Local clustering stays off."))
+                        Hint(String(localized: "The selected model compares short voice samples in separate requests. Local clustering stays off."))
                     }
                 }
-                if choice.source == .codex && app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
+                if choice.source == .codex && flow.canMatch && app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
                     ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
                 }
             }
-            if choice.source == .codex || (choice.source == .local && localAvailable) {
+            if flow.summarize && flow.transcribe != .off && (choice.source == .codex || (choice.source == .local && localAvailable)) {
                 Toggle(String(localized: "Use OpenAI API for the recap only"), isOn: $choice.apiRecap)
             }
             if choice.sendsData {
@@ -177,6 +202,18 @@ struct ImportSheet: View {
             }
         }
         .onChange(of: apiSettings.endpoint) { _, _ in choice.confirmed = false }
+        .onChange(of: flow) { _, _ in
+            choice.confirmed = false
+            choice.selected = []
+            if !flow.separate { choice.merge = nil }
+            if flow.transcribe == .off { choice.source = .local }
+            if flow.transcribe == .off || !flow.summarize { choice.apiRecap = false }
+        }
+        .onChange(of: selectedEndpoint) { _, _ in choice.confirmed = false }
+        .onChange(of: choice.source) { _, value in
+            choice.merge = value == .local || !flow.separate ? nil : flow.merge.method(
+                installed: app.installed.contains(.speakers), supportsAstra: choice.supportsComparison(selectedEndpoint))
+        }
         .onChange(of: localAvailable) { _, available in
             if !available && choice.source == .local { choice.apiRecap = false }
         }
@@ -194,6 +231,7 @@ struct ImportSheet: View {
     }
 
     private var localEngine: String {
+        if flow.transcribe == .off { return String(localized: "Save audio without transcription") }
         if app.preferences.parakeet {
             if app.installed.contains(.parakeet) { return String(localized: "Parakeet multilingual") }
         } else if app.speechStatus == .installed {
@@ -203,7 +241,10 @@ struct ImportSheet: View {
     }
 
     private var consent: String {
-        switch choice.source {
+        if !flow.summarize && choice.source == .openAI {
+            return String(localized: "I have permission to send this audio to the OpenAI API.")
+        }
+        return switch choice.source {
         case .local: String(localized: "I have permission to send the transcript to the OpenAI API.")
         case .openAI: String(localized: "I have permission to send this recording and its transcript to the OpenAI API.")
         case .codex: choice.apiRecap
@@ -214,21 +255,25 @@ struct ImportSheet: View {
 
     private var cloudOptions: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if choice.source == .codex {
-                modelLabel("Codex", model: "gpt-6.3-astra")
+            if choice.source == .codex { modelLabel("Codex", model: selectedEndpoint.displayModel) }
+            if choice.source != .local && !selectedEndpoint.canTranscribe {
+                Hint(String(localized: "Choose a model with audio input in Intelligence."))
             }
             if choice.usesAPI {
                 let endpoint = apiSettings.endpoint
                 if choice.source == .openAI, let speech = endpoint.speech {
                     modelLabel(String(localized: "Speech model"), model: speech.model)
                 }
-                modelLabel("OpenAI API", model: endpoint.model)
+                modelLabel("OpenAI API", model: endpoint.displayModel)
                 if !hasKey { saveKeyRow }
-                Hint(choice.source == .openAI
+                Hint(!flow.summarize ? String(localized: "Audio is sent for transcription. No recap will be requested.")
+                     : choice.source == .openAI
                      ? String(localized: "The API transcribes audio clips and summarizes the transcript. Voice references stay on this Mac. API charges may apply after credits run out.")
                      : String(localized: "Only the transcript goes to the OpenAI API for the recap. API charges may apply after credits run out."))
             } else {
-                Hint(String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply."))
+                Hint(flow.summarize
+                    ? String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply.")
+                    : String(localized: "Audio is sent for transcription. No recap will be requested."))
             }
             Toggle(consent, isOn: $choice.confirmed)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
@@ -239,7 +284,7 @@ struct ImportSheet: View {
         HStack {
             Label(title, systemImage: "cloud").font(.headline)
             Spacer()
-            Text(verbatim: model == "gpt-6.3-astra" ? "\(model) · xhigh" : model)
+            Text(verbatim: model)
                 .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).help(model)
         }
     }

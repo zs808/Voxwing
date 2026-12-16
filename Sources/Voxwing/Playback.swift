@@ -6,6 +6,7 @@ import Observation
 final class Playback {
     private(set) var meetingID: UUID?
     private(set) var playing = false
+    private(set) var enhanced = false
     private(set) var time: Double = 0
     var rate: Float = 1 { didSet { players.values.forEach { $0.rate = rate } } }
     var muted: Set<AudioTrack> = [] {
@@ -14,21 +15,29 @@ final class Playback {
     @ObservationIgnored private var players: [AudioTrack: AVAudioPlayer] = [:]
     @ObservationIgnored private var clock: Task<Void, Never>?
 
-    func load(_ meeting: Meeting, from vault: NotebookVault) throws {
-        if meeting.id == meetingID { return }
-        if meetingID != nil { close() }
+    func load(_ meeting: Meeting, from vault: NotebookVault, preferEnhanced: Bool = true,
+              switchSource: Bool = false) throws {
+        let same = meeting.id == meetingID
+        if same && !switchSource { return }
+        let useEnhanced = preferEnhanced && meeting.tracks.contains { vault.hasEnhancedAudio($0, for: meeting.id) }
+        let position = same ? time : 0
+        let resume = same && playing
         var prepared: [AudioTrack: AVAudioPlayer] = [:]
         for track in meeting.tracks {
-            let player = try AVAudioPlayer(contentsOf: vault.audio(track, for: meeting.id))
+            let player = try AVAudioPlayer(contentsOf: vault.audio(track, for: meeting.id, enhanced: useEnhanced))
             player.enableRate = true
             player.rate = rate
-            player.volume = muted.contains(track) ? 0 : 1
+            player.volume = same && muted.contains(track) ? 0 : 1
             guard player.prepareToPlay() else { throw AudioFiles.Failure.conversion }
             prepared[track] = player
         }
         guard !prepared.isEmpty else { throw AudioFiles.Failure.noTrack }
+        if same { pause() } else { close() }
         players = prepared
         meetingID = meeting.id
+        enhanced = useEnhanced
+        seek(position)
+        if resume { play(from: position) }
     }
 
     var duration: Double { players.values.map(\.duration).max() ?? 0 }
@@ -78,6 +87,7 @@ final class Playback {
         players.removeAll()
         muted.removeAll()
         meetingID = nil
+        enhanced = false
         time = 0
     }
 }

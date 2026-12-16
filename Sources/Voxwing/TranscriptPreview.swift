@@ -22,11 +22,13 @@ import SwiftUI
 
     private let call: Bool
     private let names: [String]
+    private let labels: Bool
     @ObservationIgnored private var parts: [Key: [Row]] = [:]
     @ObservationIgnored private var finished: Set<Key> = []
     private(set) var rows: [Row] = []
 
-    init(call: Bool, names: [String]) {
+    init(call: Bool, names: [String], labels: Bool = true) {
+        self.labels = labels
         self.call = call
         self.names = names
     }
@@ -42,6 +44,9 @@ import SwiftUI
             let color: Int
             if call && clip.track == .microphone {
                 label = String(localized: "You")
+                color = 0
+            } else if !labels {
+                label = NSLocalizedString(clip.track.rawValue, comment: "")
                 color = 0
             } else if speaker < 0, speaker >= -names.count {
                 color = -speaker - 1
@@ -63,10 +68,10 @@ import SwiftUI
 }
 
 extension Workspace {
-    func startPreview(_ note: Meeting, names: [String] = []) -> NotebookIntelligence.Preview? {
+    func startPreview(_ note: Meeting, names: [String] = [], labels: Bool = true) -> NotebookIntelligence.Preview? {
         let id = note.id
         guard let token = jobIDs[id], !screenLocked, !note.localOnly, jobs[id]?.isCancelled == false else { return nil }
-        let preview = TranscriptPreview(call: note.origin == .call, names: names)
+        let preview = TranscriptPreview(call: note.origin == .call, names: names, labels: labels)
         previews[id] = preview
         return { [weak self, weak preview] clip in
             Task { @MainActor in

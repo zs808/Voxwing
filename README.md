@@ -62,7 +62,7 @@ The native windows below use fictional meeting data. The live view uses simulate
 | Apple Speech and Apple Intelligence | Live captions and file transcription with installed speech assets. Optional text summaries on supported Macs. |
 | Ollama | Connects to an existing local server and lists installed models. Models that advertise audio can accept WAV clips. |
 | Local OpenAI-compatible | Connects directly to a trusted loopback API for text, audio or a dedicated transcription model. |
-| Codex | Uses the official signed-in Codex CLI. Choose GPT-6.3 Astra when available on your account. |
+| Codex | Uses the official signed-in Codex CLI. Look for the waveform icon when choosing an audio model. |
 | OpenAI API and OpenRouter | Use your own API key. Pick from the model catalog or enter an ID. |
 | Custom API | Point to an HTTPS OpenAI-compatible API root and choose Chat Completions or Responses. |
 
@@ -78,9 +78,13 @@ You can use one audio-capable model for both tasks or pair a speech endpoint wit
 
 See the [user guide](docs/guide.md) for recording, keyboard shortcuts and troubleshooting.
 
-## Audio compression
+## Recording and import workflows
 
-**Settings → Recording → Audio compression** controls new recordings and imports. Each track is recorded as 16 kHz mono PCM, then saved as AAC in M4A at 24, 32 (default) or 48 kbps. Voxwing verifies the decoded frame count before dropping its PCM copy. Enable **Also keep uncompressed tracks** to retain both. Interrupted recordings may remain in PCM. Existing meetings and external source files are unchanged.
+Open **Settings → Workflow** to configure **During recording**, **After recording** and **On import** separately. Live transcription is optional. After recording, choose whether to reuse live text, request a full transcript or skip transcription. Configure voice matching, speaker separation and summaries for each applicable stage. A cloud preset still requires confirmation for each recording. Automatic recordings and batch imports stay local.
+
+**Speech enhancement** runs on closed tracks. Auto creates a separate copy when the estimated loudness range reaches 12 LU and at least 10% of detected speech windows are quieter than −30 LUFS, with at least five 3-second speech windows. These are heuristics. Playback and transcription prefer enhanced audio when available. Voice comparison defaults to the original. Adjust these defaults under **Audio sources and storage**.
+
+**Audio compression** saves 16 kHz mono tracks as AAC in M4A at 24, 32 (default) or 48 kbps. Auto archives recordings of at least 30 seconds. Voxwing verifies the decoded frame count before dropping its PCM copy. Enable **Also keep uncompressed tracks** to retain both. The retention policy covers original and enhanced versions. Existing meetings and external source files are unchanged.
 
 When compression is enabled, Codex audio requests use temporary MP3 clips at the selected bitrate. Install LAME with `brew install lame` before launching Voxwing. If the encoder is unavailable or fails, Voxwing uses WAV. Other providers retain their existing audio formats. Compression does not authorize sending audio.
 

@@ -107,7 +107,7 @@ struct SpeakerSheet: View {
                                     .textFieldStyle(.roundedBorder)
                             }
                             if canSaveReference {
-                                Toggle(String(localized: "With consent, save or replace the first 6 seconds of this excerpt for optional Astra matching"), isOn: $saveReference)
+                                Toggle(String(localized: "With consent, save or replace the first 6 seconds for optional model matching"), isOn: $saveReference)
                                     .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
                             }
                         }

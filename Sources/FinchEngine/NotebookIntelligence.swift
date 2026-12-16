@@ -130,7 +130,7 @@ public struct NotebookIntelligence: Sendable {
         guard useReferences, !references.isEmpty else {
             return try await audioRequest(AudioTranscript.instructions, input, url, false, onDelta)
         }
-        guard config.provider == .codex, config.model == "gpt-6.3-astra", references.count <= 6
+        guard config.provider == .codex, config.supportsAudio != false, references.count <= 6
         else { throw IntelligenceFailure.privacy }
         let prompt = """
         The first \(references.count) audio attachments are anonymous reference voices R1 through R\(references.count), in order.

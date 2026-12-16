@@ -15,8 +15,7 @@ struct SpeechSettingsPage: View {
     private func name(_ code: String) -> String { Locale.current.localizedString(forIdentifier: code) ?? code }
 
     var body: some View {
-        Section(String(localized: "Live captions")) {
-            Toggle(String(localized: "Use available Apple Speech assets"), isOn: $app.preferences.liveCaptions)
+        Section("Apple Speech") {
             Picker(String(localized: "Language"), selection: $app.preferences.locale) {
                 ForEach(localeOptions, id: \.self) { Text(name($0)).tag($0) }
             }.disabled(app.installing != nil)

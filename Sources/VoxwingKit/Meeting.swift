@@ -164,6 +164,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public var duration: Double = 0
     public var state: MeetingState = .ready
     public var tracks: [AudioTrack] = []
+    public var audioQuality: [String: TrackQuality]?
+
+    public struct TrackQuality: Codable, Equatable, Sendable {
+        public let range: Double
+        public let quietFraction: Double
+        public let enhanced: Bool
+        public init(range: Double, quietFraction: Double, enhanced: Bool) {
+            self.range = range
+            self.quietFraction = quietFraction
+            self.enhanced = enhanced
+        }
+    }
     public var speakers: [Speaker] = []
     public var utterances: [Utterance] = []
     public var bookmarks: [Bookmark] = []
@@ -213,11 +225,12 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         speakers[i].voiceSuggestion = nil
     }
 
-    public mutating func applySpeakerMerges(_ merges: [String: String], breakdown: SpeakerMergeBreakdown? = nil) {
+    public mutating func applySpeakerMerges(_ merges: [String: String], breakdown: SpeakerMergeBreakdown? = nil,
+                                           savePrevious: Bool = true) {
         guard !merges.isEmpty else { return }
-        saveTranscriptRevision()
+        if savePrevious { saveTranscriptRevision() }
         for (source, target) in merges { mergeSpeaker(source, into: target) }
-        previousTranscript?.speakerBreakdown = breakdown
+        if savePrevious { previousTranscript?.speakerBreakdown = breakdown }
     }
 
     public var speakerBreakdown: SpeakerMergeBreakdown? {

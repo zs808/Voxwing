@@ -86,7 +86,7 @@ extension NotebookIntelligence {
     public typealias Preview = @Sendable (TranscriptClip) -> Void
 
     public var supportsTranscriptPreview: Bool {
-        config.model == "gpt-6.3-astra" && config.speech == nil &&
+        config.supportsAudio != false && config.speech == nil &&
             (config.provider == .codex || (config.provider == .openAI && config.api == .responses))
     }
 

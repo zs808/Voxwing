@@ -45,8 +45,7 @@ struct SpeakerMergeChoice {
         case .astra:
             var options = settings
             options.writer = writer
-            options.endpoint.model = "gpt-6.3-astra"
-            options.endpoint.api = .responses
+            guard options.endpoint.acceptsAudio else { throw ModelError.audioUnsupported }
             options.endpoint.speech = nil
             guard let config = try options.configuration() else { throw ModelError.missingModel }
             guard writer != .openAI || config.hasKey else { throw ModelError.invalidKey }
@@ -69,8 +68,9 @@ struct SpeakerMergeSheet: View {
     }
 
     private var installed: Bool { app.installed.contains(.speakers) }
+    private var endpoint: Endpoint { app.preferences.endpoints[choice.writer.rawValue] ?? choice.writer.defaultSettings }
     private var ready: Bool {
-        !app.demo && !app.screenLocked && app.busy[note.id] == nil &&
+        !app.demo && !app.screenLocked && app.busy[note.id] == nil && (choice.method == .local || endpoint.acceptsAudio) &&
             choice.allowed(localOnly: note.localOnly, speakersInstalled: installed)
     }
 
@@ -80,7 +80,7 @@ struct SpeakerMergeSheet: View {
                     enabled: ready, width: 510, commit: submit) {
             Picker(String(localized: "Merge method"), selection: $choice.method) {
                 Text(String(localized: "Local voice clustering")).tag(SpeakerMergeMethod.local)
-                Text(verbatim: "Astra 6.3").tag(SpeakerMergeMethod.astra).disabled(note.localOnly)
+                Text(String(localized: "Audio model")).tag(SpeakerMergeMethod.astra).disabled(note.localOnly)
             }.pickerStyle(.segmented).labelsHidden()
             HStack {
                 Text(String(localized: "Participants (optional)"))
@@ -103,9 +103,11 @@ struct SpeakerMergeSheet: View {
                         Text(verbatim: "OpenAI API").tag(Writer.openAI)
                     }.fixedSize()
                     Spacer()
-                    Text(verbatim: "gpt-6.3-astra · xhigh").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(verbatim: endpoint.displayModel).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(endpoint.model)
                 }
-                Hint(String(localized: "Astra compares up to 3.1 seconds of audible speech per anonymous label. Samples may repeat across batches. The transcript and voice contacts stay on this Mac. Usage charges may apply."))
+                if !endpoint.acceptsAudio { Hint(String(localized: "Choose a model with audio input in Intelligence.")) }
+                Hint(String(localized: "The model compares up to 3.1 seconds of speech per anonymous label. Samples may repeat across batches. The transcript and voice contacts stay on this Mac. Usage charges may apply."))
                 Toggle(String(format: String(localized: "I have permission to send these samples to %@."), choice.writer.title),
                        isOn: $choice.confirmed).toggleStyle(.checkbox)
             }
@@ -117,6 +119,7 @@ struct SpeakerMergeSheet: View {
             if let errorMessage { Text(errorMessage).font(.callout).foregroundStyle(.red) }
         }
         .onChange(of: choice.writer) { errorMessage = nil }
+        .onChange(of: endpoint) { _, _ in choice.confirmed = false }
         .onChange(of: choice.method) { errorMessage = nil }
         .onChange(of: note.localOnly) { choice = SpeakerMergeChoice() }
     }

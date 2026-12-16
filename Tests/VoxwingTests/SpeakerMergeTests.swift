@@ -146,8 +146,8 @@ import Testing
         #expect(result.breakdown == SpeakerMergeBreakdown(groups: 2, uncertain: 115, conflicts: 2, skipped: 0))
         let first = String(format: String(localized: "Batch %@ · %@ of %@ labels checked"), "1", "0", "121")
         let second = String(format: String(localized: "Batch %@ · %@ of %@ labels checked"), "2", "120", "121")
-        let stages = ["Extracting audio", "Preparing the Astra request", "Connecting to Astra", "Waiting for Astra to respond",
-                      "Comparing voices with Astra", "Receiving speaker groups", "Checking speaker groups and timing"]
+        let stages = ["Extracting audio", "Preparing voice comparison", "Connecting to the audio model", "Waiting for the audio model",
+                      "Comparing voices", "Receiving speaker groups", "Checking speaker groups and timing"]
         let expected = [first, second].flatMap { detail in stages.map { NSLocalizedString($0, comment: "") + " · " + detail } }
         #expect(statuses == [String(localized: "Selecting voice samples")] + expected)
     }

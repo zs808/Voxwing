@@ -25,7 +25,7 @@ struct VoiceDirectory: View {
                             HStack {
                                 Text(String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
                                 Text(person.enrolled, style: .date)
-                                if person.referenceMP3 != nil { Text(String(localized: "Astra sample")) }
+                                if person.referenceMP3 != nil { Text(String(localized: "Voice reference")) }
                             }.font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -72,7 +72,7 @@ struct VoiceContactEditor: View {
                 }
             }
             if original.referenceMP3 != nil {
-                Toggle(String(localized: "Delete the Astra audio sample and keep local voiceprints"), isOn: $removeReference)
+                Toggle(String(localized: "Delete the voice reference and keep local voiceprints"), isOn: $removeReference)
                     .toggleStyle(.checkbox)
             }
             Hint(String(localized: "Changes apply to future matches. Confirmed names in past meetings stay unchanged."))
@@ -104,12 +104,13 @@ extension Workspace {
     }
 
     func compareWithAstra(_ note: Meeting, engine: NotebookIntelligence, vault: NotebookVault,
-                          speakerLimit: Int? = nil) async throws -> (merges: [String: String], breakdown: SpeakerMergeBreakdown) {
+                          speakerLimit: Int? = nil, enhanced: Bool? = nil) async throws -> (merges: [String: String], breakdown: SpeakerMergeBreakdown) {
         let id = note.id
         let job = jobIDs[id]
         voiceComparisonStarted[id] = Date()
         defer { if jobIDs[id] == job { voiceComparisonStarted[id] = nil } }
-        return try await engine.compareVoices(note, vault: vault, speakerLimit: speakerLimit, progress: progress(id))
+        return try await engine.compareVoices(note, vault: vault, speakerLimit: speakerLimit,
+            enhanced: enhanced ?? preferences.workflow.voicesEnhanced, progress: progress(id))
     }
 
     func alignSpeakers(_ id: UUID, using plan: SpeakerMergePlan, speakerLimit: Int? = nil) {
@@ -123,7 +124,8 @@ extension Workspace {
             switch plan {
             case .local:
                 guard installed.contains(.speakers) else { throw WorkflowError.edited }
-                merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault, speakerLimit: speakerLimit)
+                merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault, speakerLimit: speakerLimit,
+                    enhanced: preferences.workflow.voicesEnhanced)
                 guard installed.contains(.speakers) else { throw WorkflowError.edited }
             case .astra(let engine):
                 let result = try await compareWithAstra(note, engine: engine, vault: vault, speakerLimit: speakerLimit)
@@ -150,7 +152,8 @@ extension Workspace {
               installed.contains(.speakers), preferences.matchVoices, !knownVoices.isEmpty else { return }
         let contacts = knownVoices
         run(id, String(localized: "Matching saved voices locally")) { [self] in
-            let result = try await FileTranscriber(voices: voices).rematch(note, vault: vault, contacts: contacts)
+            let result = try await FileTranscriber(voices: voices).rematch(note, vault: vault, contacts: contacts,
+                enhanced: preferences.workflow.voicesEnhanced)
             try Task.checkCancellation()
             guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
                   contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,

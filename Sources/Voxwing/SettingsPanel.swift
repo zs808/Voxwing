@@ -6,11 +6,13 @@ import SwiftUI
 struct SettingsPanel: View {
     @Bindable var app: Workspace
     @State private var page: SettingsPage
+    @State private var stage: WorkflowStage
     @Environment(\.dismiss) private var dismiss
 
-    init(app: Workspace, page: SettingsPage) {
+    init(app: Workspace, page: SettingsPage, stage: WorkflowStage = .imported) {
         self.app = app
         _page = State(initialValue: page)
+        _stage = State(initialValue: stage)
     }
 
     var body: some View {
@@ -21,7 +23,8 @@ struct SettingsPanel: View {
                     Text("Voxwing").font(.title3.bold())
                 }.padding(.horizontal, 12).padding(.top, 16)
                 List(SettingsPage.allCases, selection: $page) { item in
-                    Label(NSLocalizedString(item.rawValue, comment: ""), systemImage: item.symbol).tag(item)
+                    Label(NSLocalizedString(item.rawValue, comment: ""), systemImage: item.symbol)
+                        .foregroundStyle(.primary).tag(item)
                 }.listStyle(.sidebar).scrollContentBackground(.hidden)
             }.frame(width: 188)
             Divider()
@@ -30,12 +33,23 @@ struct SettingsPanel: View {
                     Text(NSLocalizedString(page.rawValue, comment: "")).font(.title2.bold())
                     Spacer()
                     if let message = app.banner { Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                    Button(String(localized: "Done")) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.glass)
+                    Button(String(localized: "Done")) { dismiss() }.keyboardShortcut(.cancelAction)
+                        .buttonStyle(.bordered).foregroundStyle(.primary)
                 }.padding(.horizontal, 22).padding(.top, 18)
+                if page == .workflow {
+                    Picker(String(localized: "Process at"), selection: $stage) {
+                        ForEach(WorkflowStage.allCases) { item in
+                            Text(NSLocalizedString(item.rawValue, comment: "")).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                    .padding(.horizontal, 22).padding(.top, 14)
+                }
                 Form {
                     switch page {
                     case .general: GeneralSettings(app: app)
                     case .recording: RecordingSettings(app: app)
+                    case .workflow: WorkflowSettings(app: app, stage: stage, page: $page)
                     case .models: SpeechSettingsPage(app: app)
                     case .intelligence: ProviderSettings(app: app)
                     case .privacy: PrivacySettings(app: app)
@@ -44,11 +58,11 @@ struct SettingsPanel: View {
                     case .about: AboutView(app: app)
                     }
                 }
-                .id(page)
+                .id(page.rawValue + stage.rawValue)
                 .formStyle(.grouped).scrollContentBackground(.hidden)
             }.background(.background.secondary)
         }
-        .frame(width: 774, height: 565)
+        .frame(width: 808, height: 622)
     }
 }
 
@@ -116,21 +130,6 @@ private struct RecordingSettings: View {
     @State private var trusted = ParticipantHints.authorized
 
     var body: some View {
-        Section(String(localized: "Audio compression")) {
-            Toggle(String(localized: "Automatically compress recordings and imports"), isOn: $app.preferences.compressAudio)
-            if app.preferences.compressAudio {
-                Picker(String(localized: "Audio quality"), selection: $app.preferences.compressionKbps) {
-                    Text(String(localized: "Compact · 24 kbps")).tag(24)
-                    Text(String(localized: "Standard · 32 kbps")).tag(32)
-                    Text(String(localized: "High · 48 kbps")).tag(48)
-                }
-                Toggle(String(localized: "Also keep uncompressed tracks"), isOn: $app.preferences.keepOriginal)
-                Hint(String(localized: "New tracks use AAC. Source files are unchanged. Astra 6.3 uses MP3 when available, otherwise WAV."))
-                if AudioCompression.lame == nil {
-                    Hint(String(localized: "Install LAME with Homebrew to enable MP3 for Astra 6.3."))
-                }
-            }
-        }
         Section(String(localized: "Call detection")) {
             Toggle(String(localized: "Detect when a call starts"), isOn: $app.preferences.detectMeetings)
             Hint(String(localized: "Voxwing looks for an app using input and output together for three seconds. Music playback alone won’t trigger a prompt."))

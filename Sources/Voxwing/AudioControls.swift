@@ -91,6 +91,29 @@ struct PlaybackBar: View {
             Text(ClockText.time(duration)).font(.callout.monospacedDigit()).foregroundStyle(ink.opacity(0.7))
             SmallAction(title: String(localized: "Forward 10 seconds"), symbol: "goforward.10", tint: ink) { seek(player.time + 10) }
             Menu {
+                if let reports = note.audioQuality, !reports.isEmpty {
+                    if reports.values.contains(where: \.enhanced) {
+                        Picker(String(localized: "Playback source"), selection: Binding(get: {
+                            player.meetingID == note.id ? player.enhanced : app.preferences.workflow.playbackEnhanced
+                        }, set: { enhanced in
+                            guard let vault = app.vault else { return }
+                            do { try player.load(note, from: vault, preferEnhanced: enhanced, switchSource: true) }
+                            catch { app.report(error) }
+                        })) {
+                            Text(String(localized: "Original audio")).tag(false)
+                            Text(String(localized: "Enhanced audio")).tag(true)
+                        }
+                    }
+                    ForEach(note.tracks, id: \.self) { track in
+                        if let report = reports[track.rawValue] {
+                            let name = NSLocalizedString(track.rawValue, comment: "")
+                            let level = report.range.formatted(.number.precision(.fractionLength(1)))
+                            Text(String(format: String(localized: "%@ · %@ LU · %@ quiet speech"), name, level,
+                                        report.quietFraction.formatted(.percent.precision(.fractionLength(0)))))
+                        }
+                    }
+                    Divider()
+                }
                 Picker(String(localized: "Speed"), selection: $player.rate) {
                     ForEach([Float(0.65), 0.8, 1, 1.25, 1.5, 1.75, 2], id: \.self) { value in
                         Text(value.formatted() + "×").tag(value)
@@ -106,8 +129,14 @@ struct PlaybackBar: View {
                         }))
                     }
                 }
-            } label: { Text(player.rate.formatted() + "×").monospacedDigit() }
-            .fixedSize().help(String(localized: "Speed and tracks"))
+            } label: {
+                HStack(spacing: 4) {
+                    if note.audioQuality?.values.contains(where: \.enhanced) == true {
+                        Image(systemName: "waveform.badge.magnifyingglass")
+                    }
+                    Text(player.rate.formatted() + "×").monospacedDigit()
+                }
+            }.fixedSize().help(String(localized: "Audio source, speed and tracks"))
             SmallAction(title: String(localized: "Bookmark playhead"), symbol: "bookmark", tint: ink.opacity(0.75)) {
                 app.addBookmark(note.id, at: player.time)
             }
@@ -120,7 +149,7 @@ struct PlaybackBar: View {
     private func seek(_ time: Double) {
         guard let vault = app.vault else { return }
         do {
-            try player.load(note, from: vault)
+            try player.load(note, from: vault, preferEnhanced: app.preferences.workflow.playbackEnhanced)
             player.seek(time)
         } catch { app.report(error) }
     }

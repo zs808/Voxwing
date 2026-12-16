@@ -20,13 +20,14 @@ enum CollectionFilter: String, CaseIterable, Identifiable {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", recording = "Recording", models = "Speech", intelligence = "Intelligence"
+    case general = "General", recording = "Recording", workflow = "Workflow", models = "Speech", intelligence = "Intelligence"
     case privacy = "Privacy", voices = "Voices", agents = "Agent access", about = "About"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .recording: "record.circle"
+        case .workflow: "point.3.connected.trianglepath.dotted"
         case .models: "waveform"
         case .intelligence: "sparkles"
         case .privacy: "lock.shield"
@@ -436,7 +437,7 @@ final class Workspace {
         if player.meetingID == id { player.close() }
         try vault?.removeAudio(id)
         vectors[id] = nil
-        change(id) { $0.tracks = [] }
+        change(id) { $0.tracks = []; $0.audioQuality = nil }
     }
 
     func applyRetention() {
@@ -453,7 +454,7 @@ final class Workspace {
     func play(_ note: Meeting, from offset: Double? = nil, for duration: Double? = nil) {
         guard let vault else { return }
         do {
-            try player.load(note, from: vault)
+            try player.load(note, from: vault, preferEnhanced: preferences.workflow.playbackEnhanced)
             player.play(from: offset, for: duration)
         } catch { report(error) }
     }

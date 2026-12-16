@@ -39,6 +39,7 @@ extension NotebookIntelligence {
     /// Explicit, user-initiated transcription. A track and its sibling share an
     /// absolute clock but never share unverified speaker labels across requests.
     public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 180,
+                           enhanced: Bool = false, labelSpeakers: Bool = true,
                            preview: Preview? = nil, progress: Progress = { _ in }) async throws -> TranscriptDraft {
         try authorize([note], mode: .audio)
         guard !note.tracks.isEmpty else { throw IntelligenceFailure.noAudio }
@@ -49,7 +50,7 @@ extension NotebookIntelligence {
         var gaps: [String] = []
         var tracks: [AudioTrack: [VoiceLine]] = [:]
         for track in note.tracks {
-            let url = vault.audio(track, for: note.id)
+            let url = vault.audio(track, for: note.id, enhanced: enhanced)
             let duration = try AudioFiles.duration(url)
             let shortClips = config.provider == .ollama || config.speech?.output == .text
             let maximum = shortClips ? 30 : min(300, max(30, clipSize))
@@ -61,7 +62,10 @@ extension NotebookIntelligence {
                 if batch.lines.isEmpty {
                     gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(ranges[batch.index].lowerBound))")
                 }
-                tracks[track, default: []].append(contentsOf: batch.lines)
+                let lines = labelSpeakers ? batch.lines : batch.lines.map {
+                    VoiceLine(start: $0.start, end: $0.end, text: $0.text)
+                }
+                tracks[track, default: []].append(contentsOf: lines)
             }
         }
         let matches = references.enumerated().map { VoiceSpeaker(id: -($0.offset + 1), profileID: $0.element.id) }

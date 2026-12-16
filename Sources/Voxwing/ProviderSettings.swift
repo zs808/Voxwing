@@ -16,7 +16,6 @@ struct ProviderSettings: View {
     @State private var filter = ""
     @State private var address = ""
     private var provider: Writer { app.preferences.writer }
-    private var selected: ModelDescriptor? { models.first { $0.id == app.preferences.endpoint.model } }
     private var changed: Bool { provider.editableEndpoint && app.preferences.endpoint.baseURL != address.trimmed }
 
     var body: some View {
@@ -41,9 +40,6 @@ struct ProviderSettings: View {
         .onChange(of: app.preferences.endpoint.codexPath) { _, _ in clearModels() }
         .onDisappear { loading?.cancel(); key = "" }
         Section(String(localized: "Summaries")) {
-            Toggle(String(localized: "Create summaries automatically"), isOn: $app.preferences.automaticallySummarize)
-            Hint(provider.isLocal ? String(localized: "New transcripts use the selected local option.")
-                 : String(format: String(localized: "Automatic summaries use local excerpts. To use %@, confirm processing for one recording or click Summarize on a saved meeting."), "\(provider.title)"))
             if provider != .extracts {
                 Picker(String(localized: "Default template"), selection: $app.preferences.template) {
                     ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
@@ -71,7 +67,7 @@ struct ProviderSettings: View {
             ? String(localized: "Use the built-in Apple Intelligence language model for text. Audio requires a transcript.")
             : String(localized: "Apple Intelligence is unavailable on this Mac. Check language and Apple Intelligence settings.")
         case .codex: String(localized: "Use a signed-in Codex CLI in an isolated session. Models that advertise audio can listen to recordings. Usage counts toward your ChatGPT limits.")
-        case .openAI: String(localized: "Use your OpenAI API account. Choose Responses for Astra or Chat Completions for compatible audio models. API billing applies.")
+        case .openAI: String(localized: "Use your OpenAI API account. Choose the API format supported by your model. API billing applies.")
         case .openRouter: String(localized: "Use your OpenRouter account. Voxwing requests providers that deny data collection. Availability and charges vary.")
         case .ollama: String(localized: "Connect to an existing Ollama server on this Mac. Voxwing lists installed local models and never pulls a model. Audio requires a recent server and a model that advertises audio.")
         case .localCompatible: String(localized: "Connect to an existing OpenAI-compatible server on this Mac. Use a loopback address and trust the server to run locally. No models are downloaded.")
@@ -129,7 +125,9 @@ struct ProviderSettings: View {
     private var modelRow: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                TextField(app.preferences.endpoint.speech == nil ? String(localized: "Model ID") : String(localized: "Recap model"), text: $app.preferences.endpoint.model,
+                TextField(app.preferences.endpoint.speech == nil ? String(localized: "Model ID") : String(localized: "Recap model"), text: Binding(
+                    get: { app.preferences.endpoint.model },
+                    set: { app.preferences.endpoint.enterModel($0, catalog: speechCatalog ? [] : models) }),
                           prompt: Text(String(localized: "Enter a model ID")))
                     .textFieldStyle(.roundedBorder)
                 if loading == nil {
@@ -140,12 +138,14 @@ struct ProviderSettings: View {
                     Button(String(localized: "Cancel")) { clearModels() }
                 }
             }
-            if !models.isEmpty && !speechCatalog {
+            if !models.isEmpty && !speechCatalog || app.preferences.endpoint.supportsAudio != nil {
                 HStack {
-                    Button(String(format: String(localized: "Choose from %@ models…"), "\(models.count)")) { showList = true }.buttonStyle(.link)
-                        .popover(isPresented: $showList) { modelList }
+                    if !models.isEmpty && !speechCatalog {
+                        Button(String(format: String(localized: "Choose from %@ models…"), "\(models.count)")) { showList = true }.buttonStyle(.link)
+                            .popover(isPresented: $showList) { modelList }
+                    }
                     Spacer()
-                    if let supports = selected?.supportsAudio {
+                    if let supports = app.preferences.endpoint.supportsAudio {
                         Label(supports ? String(localized: "Audio input") : String(localized: "Text only"), systemImage: supports ? "waveform" : "text.alignleft")
                             .font(.callout).foregroundStyle(.secondary)
                     }
@@ -210,7 +210,7 @@ struct ProviderSettings: View {
                     ForEach(visible) { model in
                         Button {
                             if speechCatalog { app.preferences.endpoint.speech?.model = model.id }
-                            else { app.preferences.endpoint.model = model.id }
+                            else { app.preferences.endpoint.select(model) }
                             showList = false
                         } label: {
                             HStack {
@@ -290,6 +290,9 @@ struct ProviderSettings: View {
                 let list = speech ? try await client.speechModels() : try await client.models()
                 try Task.checkCancellation()
                 models = list
+                if !speech, let match = list.first(where: { $0.id == app.preferences.endpoint.model }) {
+                    app.preferences.endpoint.select(match)
+                }
                 if list.isEmpty { description = String(localized: "No eligible models were returned. You can enter a model ID manually.") }
                 else { showList = true }
             } catch {

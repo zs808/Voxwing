@@ -37,7 +37,7 @@ extension TranscriptDraft {
 
 extension FileTranscriber {
     /// Only replace voice suggestions. Keep the original turn IDs, manual edits and recap citations.
-    public func rematch(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice]) async throws
+    public func rematch(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice], enhanced: Bool = false) async throws
         -> (speakers: [Speaker], count: Int) {
         var speakers = note.speakers
         let phrases = Dictionary(grouping: note.utterances.filter { !$0.overlap }, by: \.speaker)
@@ -49,7 +49,7 @@ extension FileTranscriber {
                 return lines.allSatisfy { $0.track == track }
             }
             guard !indices.isEmpty else { continue }
-            let analysis = try await voices.diarize(vault.audio(track, for: note.id), profiles: contacts.voiceProfiles)
+            let analysis = try await voices.diarize(vault.audio(track, for: note.id, enhanced: enhanced), profiles: contacts.voiceProfiles)
             for index in indices {
                 let selected = (phrases[speakers[index].id] ?? []).map { VoiceText(start: $0.start, end: $0.end, text: "") }
                 if speakers[index].voiceSuggestion == true {

@@ -139,16 +139,39 @@ private struct CaptureSheet: View {
         _source = State(initialValue: app.pendingApp?.id ?? Self.room)
         _event = State(initialValue: app.pendingCalendar)
         _title = State(initialValue: app.pendingCalendar?.title ?? "")
-        _choice = State(initialValue: CaptureChoice(writer: app.preferences.writer.supportsAudio ? app.preferences.writer : .codex))
+        let prefs = app.preferences
+        let flow = prefs.workflow
+        var initial = CaptureChoice(writer: prefs.writer.supportsAudio ? prefs.writer : .codex)
+        if prefs.liveCaptions, let provider = flow.liveEngine.writer {
+            initial.mode = .live
+            initial.writer = provider
+            initial.refine = flow.after.transcribe == .always
+        } else if flow.after.transcribe != .off, let provider = flow.after.engine.writer {
+            initial.mode = .after
+            initial.writer = provider
+        }
+        _choice = State(initialValue: initial)
     }
 
+    private var workflow: ProcessingWorkflow { app.preferences.workflow }
+    private var compareWithModel: Bool {
+        workflow.after.canMerge && workflow.after.merge == .astra && endpoint.acceptsAudio &&
+        (choice.writer == .codex || choice.writer == .openAI) && choice.hasModelLabels(in: workflow)
+    }
+    private func modeTitle(_ mode: CaptureMode) -> String {
+        if !workflow.after.summarize {
+            if mode == .live { return String(localized: "Live model captions") }
+            if mode == .after { return String(localized: "Transcribe after recording") }
+        }
+        return NSLocalizedString(mode.rawValue, comment: "")
+    }
     private var chosen: AudioApplication? { app.applications.first { $0.id == source } }
     private var endpoint: Endpoint { app.preferences.endpoints[choice.writer.rawValue] ?? choice.writer.defaultSettings }
     private var speechReady: Bool { app.preferences.parakeet ? app.installed.contains(.parakeet) : app.speechStatus == .installed }
     private var canStart: Bool {
         guard consent, (source == Self.room || source == Self.system || chosen != nil), app.session == nil else { return false }
         if choice.mode == .device { return true }
-        if choice.mode != .recap && endpoint.transcriptionModel.nonEmpty == nil { return false }
+        if choice.mode != .recap && !endpoint.canTranscribe { return false }
         guard choice.writer.isLocal || (!local && choice.confirmed), endpoint.model.nonEmpty != nil,
               !choice.writer.editableEndpoint || endpoint.baseURL.nonEmpty != nil else { return false }
         return choice.mode != .recap || speechReady
@@ -195,15 +218,21 @@ private struct CaptureSheet: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Picker(String(localized: "Processing"), selection: $choice.mode) {
-                        ForEach(CaptureMode.allCases, id: \.self) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
+                        ForEach(CaptureMode.allCases, id: \.self) { mode in
+                            if mode == .device || (mode == .live && app.preferences.liveCaptions)
+                                || (mode == .after && workflow.after.transcribe != .off)
+                                || (mode == .recap && workflow.after.summarize && workflow.after.transcribe != .off) {
+                                Text(modeTitle(mode)).tag(mode)
+                            }
+                        }
                     }
                     Toggle(String(localized: "Private"), isOn: $local).toggleStyle(.checkbox)
                         .help(String(localized: "Block cloud requests and agent access for this meeting."))
                 }
                 if choice.mode == .device {
-                    let live = app.preferences.liveCaptions && app.speechStatus == .installed
+                    let live = app.preferences.liveCaptions && workflow.liveEngine == .device && app.speechStatus == .installed
                     Label(live ? String(format: String(localized: "Live captions · %@"), "\(app.preferences.locale)")
-                          : speechReady ? String(localized: "Transcribe locally after recording") : String(localized: "Save audio and choose an engine later"),
+                          : speechReady && workflow.after.transcribe != .off ? String(localized: "Transcribe locally after recording") : String(localized: "Save audio and choose an engine later"),
                           systemImage: live ? "waveform" : "lock.shield")
                     Text(String(localized: "No cloud requests. Private meetings also block later cloud processing and agent access."))
                         .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -217,7 +246,18 @@ private struct CaptureSheet: View {
             if flag && !choice.writer.isLocal { choice.writer = .localCompatible; choice.mode = .device }
             choice.confirmed = false
         }
-        .onChange(of: choice.mode) { _, _ in choice.confirmed = false; choice.refine = false; choice.referenceIDs = [] }
+        .onChange(of: choice.mode) { _, mode in
+            choice.confirmed = false
+            choice.refine = mode == .live && workflow.after.transcribe == .always
+            choice.referenceIDs = []
+        }
+        .onChange(of: endpoint) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
+        .onChange(of: workflow) { _, _ in
+            choice.confirmed = false
+            choice.referenceIDs = []
+            choice.refine = choice.mode == .live && workflow.after.transcribe == .always
+        }
+        .onChange(of: app.preferences.matchVoices) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: choice.writer) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: choice.referenceIDs) { _, _ in choice.confirmed = false }
         .onChange(of: app.knownVoices) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
@@ -239,36 +279,47 @@ private struct CaptureSheet: View {
             Text(String(localized: "Speech model · ") + (speech.model.nonEmpty ?? String(localized: "Choose a model in Settings")))
                 .font(.caption).lineLimit(1).truncationMode(.middle)
         }
-        if choice.writer == .codex && endpoint.model == "gpt-6.3-astra" && choice.mode != .recap {
-            if app.preferences.matchVoices {
+        if choice.mode != .recap && !endpoint.canTranscribe {
+            Hint(String(localized: "Choose a model with audio input in Intelligence."))
+        }
+        if choice.writer == .codex && endpoint.acceptsAudio && choice.mode != .recap {
+            if app.preferences.matchVoices && (choice.mode == .live
+                ? workflow.liveReferences && workflow.liveLabels : workflow.after.canMatch) {
                 ReferencePicker(contacts: app.knownVoices, selection: $choice.referenceIDs)
             }
-            if choice.mode == .live && !choice.refine {
-                Hint(String(localized: "Astra uses xhigh. After recording, unresolved speakers trigger local full-track analysis. The recap reuses the live text."))
-            } else {
-                Hint(String(localized: "Astra uses xhigh. Unresolved speakers trigger local full-track analysis after recording."))
-            }
         }
-        if choice.mode == .live {
+        if choice.mode == .live && workflow.after.transcribe != .off {
             Toggle(String(localized: "Send the tracks again after recording to refine speech and speakers"), isOn: $choice.refine)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+        }
+        if choice.mode == .live && workflow.after.canMerge && workflow.after.merge == .astra && !choice.hasModelLabels(in: workflow) {
+            Hint(String(localized: "Model merging is skipped without live speaker labels or a full transcription."))
         }
         if choice.mode == .recap && !speechReady {
             Text(String(localized: "No local speech engine is ready. Choose audio processing or enable speech in Settings."))
                 .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
-        let payload = switch choice.mode {
-        case .live: String(localized: "Short audio clips from each track as you speak, then the transcript for a recap.")
-        case .after: String(localized: "Each recorded track after you stop, then the transcript for a recap.")
-        case .recap: String(localized: "Only the transcript after you stop. Audio stays here.")
-        case .device: ""
-        }
+        let payload = deliveryDescription
         let terms = choice.writer.isLocal ? String(localized: "Use a trusted local server.") : String(localized: "Usage limits, retention and charges may apply.")
         Text(payload + " " + terms).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         if !choice.writer.isLocal {
             Toggle(String(format: String(localized: "Allow these requests to %@ for this recording."), "\(choice.writer.title)"), isOn: $choice.confirmed)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var deliveryDescription: String {
+        if choice.mode == .recap { return String(localized: "Only the transcript after you stop. Audio stays here.") }
+        var parts: [String] = []
+        if choice.mode == .live { parts.append(String(localized: "Short audio clips are sent as you speak.")) }
+        if choice.mode == .after || (choice.refine && workflow.after.transcribe != .off) {
+            parts.append(String(localized: "Full tracks are sent after recording for transcription."))
+        }
+        if compareWithModel {
+            parts.append(String(localized: "The selected model will also receive short anonymous voice samples to merge speakers."))
+        }
+        if workflow.after.summarize { parts.append(String(localized: "The transcript is sent for a recap.")) }
+        return parts.joined(separator: " ")
     }
 
     private func start() {
@@ -282,9 +333,11 @@ private struct CaptureSheet: View {
             target = .application(chosen)
         }
         app.sheet = nil
+        var request = choice
+        request.compareAstra = compareWithModel
         app.startRecording(target: target, microphone: source == Self.room || mic, title: title, event: event,
                            localOnly: local, followCall: app.preferences.detectMeetings && app.preferences.finishedSetup
-                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: choice)
+                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: request)
     }
 }
 

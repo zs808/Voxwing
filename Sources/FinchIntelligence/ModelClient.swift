@@ -26,13 +26,15 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     public let codexPath: String
     public let timeout: TimeInterval
     public let speech: SpeechAPI?
+    /// Optional catalog metadata. Nil means the provider did not advertise its modalities.
+    public let supportsAudio: Bool?
     let apiKey: String
     public var hasKey: Bool { !apiKey.isEmpty }
 
     public init(
         provider: ModelProvider, model: String = "", api: ModelAPI = .chatCompletions,
         baseURL: String = "", apiKey: String = "", codexPath: String = "", timeout: TimeInterval = 180,
-        speech: SpeechAPI? = nil
+        speech: SpeechAPI? = nil, supportsAudio: Bool? = nil
     ) {
         self.provider = provider
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -42,6 +44,7 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
         self.codexPath = codexPath.trimmingCharacters(in: .whitespacesAndNewlines)
         self.timeout = timeout
         self.speech = speech
+        self.supportsAudio = supportsAudio
     }
 
     public var description: String { "ModelConfiguration(\(provider.rawValue))" }
@@ -134,7 +137,8 @@ public struct ModelClient: Sendable {
                          onDelta: AnswerDelta? = nil, onPhase: PhaseHandler? = nil) async throws -> String {
         try await requesting {
             onPhase?(.connecting)
-            guard references.isEmpty || (configuration.provider == .codex && configuration.model == "gpt-6.3-astra"
+            guard audioURL == nil || configuration.supportsAudio != false else { throw ModelError.audioUnsupported }
+            guard references.isEmpty || (configuration.provider == .codex
                 && audioURL != nil && references.count <= 6) else { throw ModelError.audioUnsupported }
             let result: String
             switch configuration.provider {

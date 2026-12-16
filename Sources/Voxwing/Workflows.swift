@@ -136,6 +136,7 @@ extension Workspace {
 
     private func processImports(_ urls: [URL], plan: ImportPlan? = nil) {
         guard hasBooted, !screenLocked, let vault else { return }
+        let snapshot = plan?.primary.options ?? preferences.forWorkflow(preferences.workflow.imported)
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
             let title = source.deletingPathExtension().lastPathComponent
@@ -175,6 +176,7 @@ extension Workspace {
                     throw error
                 }
                 try Task.checkCancellation()
+                try await prepareTracks(id, settings: snapshot)
                 if let plan {
                     let options = plan.primary.options
                     guard !demo, !screenLocked else { throw WorkflowError.unavailable }
@@ -191,8 +193,8 @@ extension Workspace {
                     try await compressTracks(id, settings: options)
                     try cleanupAfterSuccess(id)
                 } else {
-                    try await compressTracks(id, settings: preferences)
-                    try await finishLocally(id, cues: [])
+                    try await compressTracks(id, settings: snapshot)
+                    try await finishLocally(id, cues: [], settings: snapshot)
                 }
             }
         }
@@ -204,10 +206,14 @@ extension Workspace {
         try Task.checkCancellation()
         guard !demo, !screenLocked, let vault, let note = meeting(id), !note.localOnly, note.origin == .imported,
               note.utterances.isEmpty, note.recap.isEmpty else { throw WorkflowError.unavailable }
+        let flow = options.workflow.imported
+        guard flow.transcribe != .off else { return }
         let raw: TranscriptDraft
         if let engine {
             raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
-                preview: engine.supportsTranscriptPreview ? startPreview(note, names: names) : nil, progress: progress(id))
+                enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: flow.separate,
+                preview: engine.supportsTranscriptPreview ? startPreview(note, names: names, labels: flow.separate) : nil,
+                progress: progress(id))
         } else {
             raw = try await localDraft(note, preferences: options, cues: [])
         }
@@ -221,16 +227,21 @@ extension Workspace {
         var draft = raw
         var merges: [String: String] = [:]
         var breakdown: SpeakerMergeBreakdown?
-        switch alignment {
+        switch flow.separate ? alignment : nil {
         case .local:
+            if flow.merge == .automatic && !raw.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) {
+                break
+            }
             guard installed.contains(.speakers) else { throw WorkflowError.edited }
             match = options.matchVoices && preferences.matchVoices
             draft = try await FileTranscriber(voices: voices).refine(raw.applying(to: note), vault: vault,
-                separateSpeakers: true, profiles: match ? contacts : [], wordTracks: raw.wordTracks, progress: progress(id))
+                separateSpeakers: true, profiles: match ? contacts : [], wordTracks: raw.wordTracks,
+                enhancedVoices: options.workflow.voicesEnhanced, progress: progress(id))
             draft.warnings += raw.warnings
             guard installed.contains(.speakers) else { throw WorkflowError.edited }
         case .astra(let selected):
-            let result = try await compareWithAstra(raw.applying(to: note), engine: selected, vault: vault)
+            let result = try await compareWithAstra(raw.applying(to: note), engine: selected, vault: vault,
+                                                    enhanced: options.workflow.voicesEnhanced)
             merges = result.merges
             breakdown = result.breakdown
         case nil: break
@@ -239,12 +250,12 @@ extension Workspace {
         guard !screenLocked, let latest = meeting(id), !latest.localOnly, latest.utterances == raw.utterances,
               latest.speakers == raw.speakers, latest.recap == note.recap,
               !match || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
-        updateTranscript(id, draft)
+        updateTranscript(id, draft, savePrevious: raw.utterances != draft.utterances || raw.speakers != draft.speakers)
         if !merges.isEmpty {
             change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
             vectors[id] = nil
         }
-        guard let prepared = meeting(id) else { return }
+        guard flow.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
         let summary = RecapOptions(mode: .transcript, template: options.template, custom: options.instructions,
@@ -257,27 +268,59 @@ extension Workspace {
         change(id) { $0.replaceRecap(recap) }
     }
 
-    func compressTracks(_ id: UUID, settings: Preferences) async throws {
-        guard settings.compressAudio, let note = meeting(id), let vault else { return }
+    func prepareTracks(_ id: UUID, settings: Preferences) async throws {
+        guard let note = meeting(id), let vault else { throw WorkflowError.unavailable }
+        let flow = settings.workflow.file(for: note)
+        guard flow.measuresAudio else { return }
         for track in note.tracks {
             try Task.checkCancellation()
-            let url = vault.audio(track, for: id)
-            guard url.pathExtension == "caf" else { continue }
+            guard !screenLocked else { throw CancellationError() }
+            if vault.hasEnhancedAudio(track, for: id) { continue }
+            busy[id] = flow.enhance == .off ? String(localized: "Checking audio quality")
+                : String(localized: "Analyzing and balancing speech")
             do {
-                try await AudioCompression.archive(url, kbps: settings.compressionKbps, keepOriginal: settings.keepOriginal)
+                let report = try await SpeechEnhancement.process(vault.audio(track, for: id),
+                    to: vault.enhancedAudio(track, for: id), mode: flow.enhance)
+                try Task.checkCancellation()
+                let enhanced = vault.hasEnhancedAudio(track, for: id)
+                change(id) {
+                    if $0.audioQuality == nil { $0.audioQuality = [:] }
+                    $0.audioQuality?[track.rawValue] = Meeting.TrackQuality(range: report.range,
+                        quietFraction: report.quietFraction, enhanced: enhanced)
+                }
             } catch {
                 try Task.checkCancellation()
-                change(id) { $0.warn(String(localized: "Compression failed. The original audio was kept.")) }
+                change(id) { $0.warn(String(localized: "Audio analysis failed. Using the original track.")) }
+            }
+        }
+    }
+
+    func compressTracks(_ id: UUID, settings: Preferences) async throws {
+        guard let note = meeting(id), let vault,
+              settings.workflow.file(for: note).shouldArchive(seconds: note.duration) else { return }
+        busy[id] = String(localized: "Compressing audio")
+        for track in note.tracks {
+            var sources = [vault.audio(track, for: id)]
+            if vault.hasEnhancedAudio(track, for: id) { sources.append(vault.audio(track, for: id, enhanced: true)) }
+            for url in sources where url.pathExtension == "caf" {
+                try Task.checkCancellation()
+                do {
+                    try await AudioCompression.archive(url, kbps: settings.compressionKbps, keepOriginal: settings.keepOriginal)
+                } catch {
+                    try Task.checkCancellation()
+                    change(id) { $0.warn(String(localized: "Compression failed. The original audio was kept.")) }
+                }
             }
         }
     }
 
     func importText(_ content: String, title: String, type: String = "txt") throws {
         var note = try TextImport.parse(content, title: title.nonEmpty ?? String(localized: "Pasted transcript"), extension: type)
-        note.recap = LocalExtract.recap(for: note)
+        let summarizeOnImport = preferences.workflow.imported.summarize
+        if summarizeOnImport { note.recap = LocalExtract.recap(for: note) }
         guard insert(note) else { return }
         show(note.id)
-        if preferences.automaticallySummarize, preferences.writer.isLocal, preferences.writer != .extracts {
+        if summarizeOnImport, preferences.writer.isLocal, preferences.writer != .extracts {
             summarize(note.id, choice: AnalysisChoice(preferences, for: note))
         }
     }
@@ -326,7 +369,7 @@ extension Workspace {
 
     func transcribe(_ id: UUID, with writer: Writer? = nil) {
         guard let note = meeting(id), note.state != .recording, let vault, !demo else { return }
-        let snapshot = preferences
+        let snapshot = preferences.forWorkflow(preferences.workflow.file(for: note))
         run(id, String(localized: "Preparing transcript")) { [self] in
             let draft: TranscriptDraft
             if let writer {
@@ -335,6 +378,7 @@ extension Workspace {
                 guard let configuration = try options.configuration() else { return }
                 let engine = NotebookIntelligence(config: configuration, uploadKbps: options.uploadKbps)
                 let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
+                    enhanced: options.workflow.transcriptionEnhanced,
                     preview: engine.supportsTranscriptPreview ? startPreview(note) : nil, progress: progress(id))
                 draft = try await refineModelDraft(note, draft: raw, settings: options, cues: [])
             } else {
@@ -356,13 +400,16 @@ extension Workspace {
             note, vault: vault, engine: options.parakeet ? .parakeet : .apple,
             settings: options.speech, separateSpeakers: options.speakerSeparation && preferences.speakerSeparation,
             profiles: options.matchVoices && preferences.matchVoices ? knownVoices : [],
-            cues: cues, removeEcho: options.removeEcho, progress: progress(note.id))
+            cues: cues, removeEcho: options.removeEcho, enhancedText: options.workflow.transcriptionEnhanced,
+            enhancedVoices: options.workflow.voicesEnhanced, progress: progress(note.id))
     }
 
-    func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true) {
+    func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true,
+                          savePrevious: Bool = false) {
         previews[id] = nil
         vectors[id] = draft.enrollmentVectors
         change(id) { note in
+            if savePrevious { note.saveTranscriptRevision() }
             if replacing { note.prepareForNewTranscript() }
             note = draft.applying(to: note)
             if replacing { note.recap = LocalExtract.recap(for: note) }
@@ -387,6 +434,18 @@ extension Workspace {
     /// a fresh, explicit choice of provider and payload.
     func completeLocalTranscript(_ id: UUID, cues: [SpeakerCue], options: Preferences) async throws {
         guard let note = meeting(id) else { return }
+        let flow = options.workflow.file(for: note)
+        guard flow.needsLocalPass(note) else {
+            if !note.utterances.isEmpty, note.recap.isEmpty, !note.utterances.contains(where: \.edited),
+               options.speakerSeparation, preferences.speakerSeparation, installed.contains(.speakers) {
+                let draft = try await refineModelDraft(note, settings: options, cues: cues)
+                try Task.checkCancellation()
+                guard let current = meeting(id), current.utterances == note.utterances,
+                      current.speakers == note.speakers, current.recap == note.recap else { throw WorkflowError.edited }
+                updateTranscript(id, draft, complete: false, savePrevious: true)
+            }
+            return
+        }
         let canTranscribe = options.parakeet ? installed.contains(.parakeet) && preferences.parakeet
             : await LocalSpeech.status(for: options.speech) == .installed
         try Task.checkCancellation()
@@ -394,8 +453,9 @@ extension Workspace {
             do {
                 let draft = try await localDraft(note, preferences: options, cues: cues)
                 try Task.checkCancellation()
-                if let current = meeting(id), current.utterances == note.utterances, current.speakers == note.speakers {
-                    updateTranscript(id, draft)
+                if let current = meeting(id), current.utterances == note.utterances,
+                   current.speakers == note.speakers, current.recap == note.recap, current.recap.isEmpty {
+                    updateTranscript(id, draft, savePrevious: !note.utterances.isEmpty)
                 }
             } catch {
                 try Task.checkCancellation()
@@ -407,11 +467,12 @@ extension Workspace {
     }
 
     func finishLocally(_ id: UUID, cues: [SpeakerCue], settings: Preferences? = nil) async throws {
-        let options = settings ?? preferences
+        guard let note = meeting(id) else { return }
+        let options = settings ?? preferences.forWorkflow(preferences.workflow.file(for: note))
         try await completeLocalTranscript(id, cues: cues, options: options)
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
-        if options.automaticallySummarize, result.recap.isEmpty {
+        if options.workflow.file(for: result).summarize, result.recap.isEmpty {
             change(id) { $0.recap = LocalExtract.recap(for: result) }
             if options.writer.isLocal, options.writer != .extracts {
                 try await generateRecap(id, choice: AnalysisChoice(options, for: result), preferences: options)

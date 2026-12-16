@@ -11,7 +11,7 @@ extension Speaker {
         guard needsName else { return }
         suggestedName = contact.name
         voiceSuggestion = true
-        var detail = similarity == nil ? String(localized: "Astra reference voice match · unconfirmed")
+        var detail = similarity == nil ? String(localized: "Reference voice match · unconfirmed")
             : String(localized: "Similar to a voice you saved")
         if let department = contact.department?.nonEmpty { detail += " · " + department }
         if let similarity {
@@ -133,25 +133,30 @@ public struct FileTranscriber: Sendable {
     public func process(
         _ note: Meeting, vault: NotebookVault, engine: SpeechEngine, settings: SpeechSettings,
         separateSpeakers: Bool, profiles: [KnownVoice], cues: [SpeakerCue] = [],
-        removeEcho: Bool = false, progress: NotebookIntelligence.Progress = { _ in }
+        removeEcho: Bool = false, enhancedText: Bool = false, enhancedVoices: Bool = false,
+        progress: NotebookIntelligence.Progress = { _ in }
     ) async throws -> TranscriptDraft {
         try await assemble(note, vault: vault, engine: engine, settings: settings, wordTracks: [], separateSpeakers: separateSpeakers,
-                           profiles: profiles, cues: cues, removeEcho: removeEcho, progress: progress)
+                           profiles: profiles, cues: cues, removeEcho: removeEcho, enhancedText: enhancedText,
+                           enhancedVoices: enhancedVoices, progress: progress)
     }
 
     /// Keep model text and timestamps. When enabled, one local voice analysis
     /// per track can link speakers across otherwise independent audio requests.
     public func refine(
         _ note: Meeting, vault: NotebookVault, separateSpeakers: Bool, profiles: [KnownVoice],
-        cues: [SpeakerCue] = [], removeEcho: Bool = false, wordTracks: Set<AudioTrack> = [], progress: NotebookIntelligence.Progress = { _ in }
+        cues: [SpeakerCue] = [], removeEcho: Bool = false, wordTracks: Set<AudioTrack> = [],
+        enhancedVoices: Bool = false, progress: NotebookIntelligence.Progress = { _ in }
     ) async throws -> TranscriptDraft {
         try await assemble(note, vault: vault, engine: nil, settings: SpeechSettings(), wordTracks: wordTracks, separateSpeakers: separateSpeakers,
-                           profiles: profiles, cues: cues, removeEcho: removeEcho, progress: progress)
+                           profiles: profiles, cues: cues, removeEcho: removeEcho, enhancedText: false,
+                           enhancedVoices: enhancedVoices, progress: progress)
     }
 
     private func assemble(
         _ note: Meeting, vault: NotebookVault, engine: SpeechEngine?, settings: SpeechSettings, wordTracks: Set<AudioTrack>,
         separateSpeakers: Bool, profiles: [KnownVoice], cues: [SpeakerCue], removeEcho: Bool,
+        enhancedText: Bool, enhancedVoices: Bool,
         progress: NotebookIntelligence.Progress
     ) async throws -> TranscriptDraft {
         var all: [AudioTrack: [VoiceLine]] = [:]
@@ -160,7 +165,7 @@ public struct FileTranscriber: Sendable {
         guard !note.tracks.isEmpty else { throw IntelligenceFailure.noAudio }
         for track in note.tracks {
             try Task.checkCancellation()
-            let file = vault.audio(track, for: note.id)
+            let file = vault.audio(track, for: note.id, enhanced: enhancedText)
             let label = switch track {
             case .imported: String(localized: "recording")
             case .system: String(localized: "call audio")
@@ -187,7 +192,8 @@ public struct FileTranscriber: Sendable {
             if separateSpeakers && !(track == .microphone && note.origin == .call) && !text.isEmpty {
                 await progress(String(format: String(localized: "Identifying voices in %@"), "\(label)"))
                 do {
-                    analysis = try await voices.diarize(file, profiles: profiles.voiceProfiles)
+                    let voicesURL = vault.audio(track, for: note.id, enhanced: enhancedVoices)
+                    analysis = try await voices.diarize(voicesURL, profiles: profiles.voiceProfiles)
                 } catch {
                     try Task.checkCancellation()
                     warnings.append(String(format: String(localized: "Speaker separation for %@ was unavailable. %@"), "\(label)", "\(error.localizedDescription)"))

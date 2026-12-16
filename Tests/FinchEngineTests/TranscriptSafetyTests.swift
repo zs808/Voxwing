@@ -22,8 +22,10 @@ struct TranscriptSafetyTests {
         try file.write(from: buffer)
         file.close()
         let calls = Mutex(0)
-        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { _, _, _ in
-            let first = calls.withLock { $0 += 1; return $0 == 1 }
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { _, _, url in
+            calls.withLock { $0 += 1 }
+            // Audio-capable models can complete clips out of order. The second clip is only one second.
+            let first = try AudioFiles.duration(#require(url)) > 1.5
             return first ? #"{"segments":[{"text":"第一段","start":0,"end":1,"speaker":"A"}]}"# : #"{"segments":[]}"#
         }
         let draft = try await engine.transcribe(note, vault: vault, clipSize: 30)

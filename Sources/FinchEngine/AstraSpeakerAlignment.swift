@@ -11,11 +11,12 @@ extension NotebookIntelligence {
     }
 
     @concurrent public func compareVoices(_ note: Meeting, vault: NotebookVault, speakerLimit: Int? = nil,
+                                          enhanced: Bool = false,
                                           progress: Progress = { _ in }) async throws
         -> (merges: [String: String], breakdown: SpeakerMergeBreakdown) {
         try authorize([note], mode: .audio)
-        guard config.model == "gpt-6.3-astra",
-              config.provider == .codex || (config.provider == .openAI && config.api == .responses)
+        guard config.supportsAudio != false, !config.model.isEmpty,
+              config.provider == .codex || config.provider == .openAI
         else { throw ModelError.audioUnsupported }
         try Task.checkCancellation()
         let scratch = URL.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
@@ -46,12 +47,12 @@ extension NotebookIntelligence {
                 let clip = scratch.appending(path: "samples.wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 await progress(String(localized: "Extracting audio") + " · " + detail)
-                try VoiceExcerpt.write(batch, from: vault.audio(track, for: note.id), to: clip)
+                try VoiceExcerpt.write(batch, from: vault.audio(track, for: note.id, enhanced: enhanced), to: clip)
                 try Task.checkCancellation()
                 let hint = speakerLimit.map {
                     "\nThe user reports at most \($0) speakers in the entire meeting. Some may be absent here. Keep uncertain slots separate with ?."
                 } ?? ""
-                await progress(String(localized: "Preparing the Astra request") + " · " + detail)
+                await progress(String(localized: "Preparing voice comparison") + " · " + detail)
                 let result = try await requestGrouping(clip, count: batch.count, hint: hint,
                                                        detail: detail, progress: progress)
                 try Task.checkCancellation()
@@ -89,9 +90,9 @@ extension NotebookIntelligence {
             try Task.checkCancellation()
             last = phase.rawValue
             let title = switch phase {
-            case .connecting: String(localized: "Connecting to Astra")
-            case .waiting: String(localized: "Waiting for Astra to respond")
-            case .reasoning: String(localized: "Comparing voices with Astra")
+            case .connecting: String(localized: "Connecting to the audio model")
+            case .waiting: String(localized: "Waiting for the audio model")
+            case .reasoning: String(localized: "Comparing voices")
             case .answering: String(localized: "Receiving speaker groups")
             }
             await progress(title + " · " + detail)

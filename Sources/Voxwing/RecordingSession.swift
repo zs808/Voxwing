@@ -74,7 +74,9 @@ extension Workspace {
                         localOnly: Bool, followCall: Bool, choice: CaptureChoice = CaptureChoice()) {
         guard let vault, !demo, session == nil, !screenLocked else { return }
         let plan: CapturePlan?
-        do { plan = try choice.plan(in: preferences, localOnly: localOnly, contacts: knownVoices) }
+        let saved = preferences.forWorkflow(preferences.workflow.after)
+        do { plan = try choice.plan(in: choice.mode == .live ? preferences : saved,
+                                    localOnly: localOnly, contacts: knownVoices) }
         catch { report(error); return }
         guard !screenLocked else { return }
         var application: AudioApplication?
@@ -91,13 +93,14 @@ extension Workspace {
         guard insert(record) else { return }
         let id = record.id
         let live = LiveSession(id: id, app: application, microphone: microphone, room: room,
-                               plan: plan, settings: preferences)
+                               plan: plan, settings: saved)
         live.followsCall = followCall
         session = live
         player.close()
         if let application, followCall { detector.follow(application) }
         panels.dismissPrompt()
-        let speech = live.clips == nil && preferences.liveCaptions && speechStatus == .installed ? preferences.speech : nil
+        let speech = live.clips == nil && preferences.liveCaptions && preferences.workflow.liveEngine == .device &&
+            speechStatus == .installed ? preferences.speech : nil
         let clipHandler: (@Sendable (RecordedClip) -> Void)?
         if let clips = live.clips { clipHandler = { clips.send($0) } }
         else { clipHandler = nil }
@@ -143,8 +146,8 @@ extension Workspace {
             for line in lines {
                 let label = line.speakerID ?? 0
                 let speaker: String
-                if mine {
-                    speaker = live.speakerIDs[source] ?? note.addSpeaker(isMe: true)
+                if mine || !live.settings.workflow.liveLabels {
+                    speaker = live.speakerIDs[source] ?? note.addSpeaker(isMe: mine)
                     live.speakerIDs[source] = speaker
                 } else if label < 0 && label >= -references.count {
                     let person = references[-label - 1]
@@ -160,7 +163,7 @@ extension Workspace {
                 }
                 let item = Utterance(speaker: speaker, start: line.start, end: line.end, text: line.text,
                                      track: source == .microphone ? .microphone : .system, overlap: line.overlap,
-                                     modelClip: !mine && line.modelClip != nil ? clip : nil)
+                                     modelClip: !mine && live.settings.workflow.liveLabels && line.modelClip != nil ? clip : nil)
                 let index = note.utterances.lastIndex { $0.start <= item.start }.map { $0 + 1 } ?? 0
                 note.utterances.insert(item, at: index)
                 note.duration = max(note.duration, live.elapsed, line.end)
@@ -266,6 +269,7 @@ extension Workspace {
                         pendingVoiceSessions[id] = nil
                         live.revoke()
                     }
+                    try await prepareTracks(id, settings: live.settings)
                     try await compressTracks(id, settings: live.settings)
                     try await finishCapture(live)
                 }

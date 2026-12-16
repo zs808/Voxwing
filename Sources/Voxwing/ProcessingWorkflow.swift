@@ -1,0 +1,93 @@
+import FinchEngine
+import Foundation
+
+enum WorkflowStage: String, CaseIterable, Identifiable {
+    case live = "During recording", after = "After recording", imported = "On import"
+    var id: Self { self }
+}
+
+enum WorkflowEngine: String, Codable, CaseIterable {
+    case device, codex, openAI
+
+    var writer: Writer? {
+        switch self { case .device: nil; case .codex: .codex; case .openAI: .openAI }
+    }
+    var title: String { writer?.title ?? String(localized: "On this Mac") }
+}
+
+enum WorkflowMerge: String, Codable, CaseIterable {
+    case off, automatic, local, astra
+
+    func method(installed: Bool, supportsAstra: Bool) -> SpeakerMergeMethod? {
+        switch self {
+        case .off: nil
+        case .automatic, .local: installed ? .local : nil
+        case .astra: supportsAstra ? .astra : nil
+        }
+    }
+}
+
+/// Saved defaults are suggestions, never a grant to send recordings or reference samples.
+struct FileWorkflow: Codable, Equatable {
+    typealias Mode = SpeechEnhancement.Mode
+    var engine: WorkflowEngine = .device
+    var inspect = true
+    var enhance: Mode = .automatic
+    var compress: Mode = .always
+    var transcribe: Mode = .automatic
+    var separate = true
+    var merge: WorkflowMerge = .automatic
+    var match = true
+    var summarize = true
+
+    var measuresAudio: Bool { inspect || enhance != .off }
+    var canMerge: Bool { separate && merge != .off }
+    var canMatch: Bool { separate && match }
+    func shouldArchive(seconds: Double) -> Bool {
+        compress == .always || compress == .automatic && seconds >= 30
+    }
+
+    func needsLocalPass(_ note: Meeting) -> Bool {
+        guard transcribe != .off else { return false }
+        if note.utterances.isEmpty { return true }
+        guard note.origin != .imported, !note.utterances.contains(where: \.edited) else { return false }
+        return transcribe == .always || !note.warnings.isEmpty
+    }
+}
+
+struct ProcessingWorkflow: Codable, Equatable {
+    var liveEngine: WorkflowEngine = .device
+    var liveLabels = true
+    var liveReferences = true
+    var after = FileWorkflow()
+    var imported = FileWorkflow()
+    var playbackEnhanced = true
+    var transcriptionEnhanced = true
+    var voicesEnhanced = false
+
+    init(migrating old: Preferences) {
+        after.compress = old.compressAudio ? .always : .off
+        after.summarize = old.automaticallySummarize
+        imported = after
+    }
+
+    func file(for note: Meeting) -> FileWorkflow { note.origin == .imported ? imported : after }
+}
+
+extension Preferences {
+    var workflow: ProcessingWorkflow {
+        get { processingWorkflow ?? ProcessingWorkflow(migrating: self) }
+        set { processingWorkflow = newValue }
+    }
+
+    /// A per-job snapshot keeps settings changes from redirecting an in-flight request.
+    func forWorkflow(_ flow: FileWorkflow) -> Preferences {
+        var copy = self
+        copy.processingWorkflow = workflow
+        copy.compressAudio = flow.compress != .off
+        copy.automaticallySummarize = flow.summarize
+        copy.matchVoices = matchVoices && flow.canMatch
+        copy.speakerSeparation = speakerSeparation && flow.separate
+        return copy
+    }
+}
