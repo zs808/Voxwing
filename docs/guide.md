@@ -45,9 +45,9 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 - Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
 - To let Astra compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
 
-### Analyze an existing recording with Astra
+### Import a recording
 
-Use **Import and analyze with Astra…** on the home screen and choose one recording. Review the destination, optional reference clips and local analysis setting. Choose **Send and analyze** to transcribe and label speakers via Codex. With the speaker model installed, full-track local analysis is selected by default to connect turns across clips. The recap uses transcript text. Regular imports and drag-and-drop retain their local workflow.
+Choose **Import files** (Command-O) or drop one audio or video file into the library. **On this Mac** is selected by default. Choose **Astra 6.3** in the same sheet to review optional reference clips and full-track speaker analysis, then confirm and choose **Send and analyze**. Codex transcribes the recording and labels speakers. The recap uses transcript text. Full-track local analysis is selected by default when the speaker model is installed. Multiple files, text and subtitles still import directly on this Mac.
 
 The speaker sheet shows whether a name came from an Astra reference or a local match. Local cosine similarity measures closeness between voice vectors. It does not express a probability of correct identification. When the two sources suggest conflicting names, Voxwing leaves the speaker for review.
 

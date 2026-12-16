@@ -261,6 +261,7 @@
 "Ignored bundle IDs" = "Ignored bundle IDs";
 "Import Files…" = "Import Files…";
 "Import files" = "Import files";
+"Choose" = "Choose";
 "Import" = "Import";
 "Imported" = "Imported";
 "Importing audio" = "Importing audio";
@@ -793,7 +794,6 @@
 "The allowlist is empty. Calls will only trigger a prompt." = "The allowlist is empty. Calls will only trigger a prompt.";
 "Astra reference voice match · unconfirmed" = "Astra reference voice match · unconfirmed";
 "Cosine similarity %.2f" = "Cosine similarity %.2f";
-"Import and analyze with Astra…" = "Import and analyze with Astra…";
 "Match saved voices again" = "Match saved voices again";
 "Voice contacts" = "Voice contacts";
 "Astra uses xhigh. Unresolved speakers trigger local full-track analysis after recording." = "Astra uses xhigh. Unresolved speakers trigger local full-track analysis after recording.";

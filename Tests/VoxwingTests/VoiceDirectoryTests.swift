@@ -99,6 +99,82 @@ import Testing
         #expect(Set(labels).count == 4 && labels.allSatisfy { $0 > 0 })
     }
 
+    @Test func singleRecordingWaitsForAnImportChoiceBeforeStarting() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.hasBooted = true
+        let file = vault.root.appending(path: "Meeting.MP4")
+        app.importURLs([file])
+        guard case .importRecording(let pending) = app.sheet else {
+            Issue.record("Expected the shared import sheet")
+            return
+        }
+        #expect(pending == file)
+        var choice = ImportChoice()
+        #expect(!choice.useAstra && choice.canImport)
+        choice.useAstra = true
+        #expect(!choice.canImport)
+        app.confirmImport(file, choice: choice)
+        #expect(app.meetings.isEmpty && app.jobs.isEmpty && app.sheet != nil)
+        choice.confirmed = true
+        choice.selected = [UUID()]
+        #expect(!choice.canImport)
+        choice.confirmed = true
+        app.confirmImport(file, choice: choice)
+        #expect(app.meetings.isEmpty && app.jobs.isEmpty && app.sheet != nil)
+        choice.useAstra = false
+        #expect(choice.selected.isEmpty && !choice.confirmed && choice.canImport)
+        app.confirmImport(vault.root.appending(path: "Other.mp4"), choice: choice)
+        #expect(app.meetings.isEmpty)
+        choice.useAstra = true
+        #expect(!choice.canImport)
+        app.sheet = nil
+        choice.confirmed = true
+        app.confirmImport(file, choice: choice)
+        #expect(app.meetings.isEmpty && app.jobs.isEmpty)
+    }
+
+    @Test func localChoiceImportsOnceWithoutTheConfiguredCloudProvider() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.preferences.parakeet = true
+        app.preferences.writer = .codex
+        app.hasBooted = true
+        let source = vault.root.appending(path: "Local.caf")
+        let file = try AudioFiles.writableFile(source)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_000))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.int16ChannelData?[0].update(repeating: 0, count: 16_000)
+        try file.write(from: buffer)
+        file.close()
+        app.importURLs([source])
+        app.confirmImport(source, choice: ImportChoice())
+        app.confirmImport(source, choice: ImportChoice())
+        let id = try #require(app.selectedID)
+        await app.jobs[id]?.value
+        #expect(app.sheet == nil && app.meetings.count == 1)
+        #expect(app.meeting(id)?.tracks == [.imported])
+        #expect(app.meeting(id)?.state == .ready && app.meeting(id)?.utterances.isEmpty == true)
+        #expect(app.preferences.writer == .codex)
+    }
+
+    @Test func textAndSubtitleImportsKeepTheirDirectPath() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.hasBooted = true
+        let text = vault.root.appending(path: "Notes.TXT")
+        let subtitle = vault.root.appending(path: "Captions.srt")
+        try "Test notes".write(to: text, atomically: true, encoding: .utf8)
+        try "1\n00:00:01,000 --> 00:00:03,000\nTest captions\n".write(to: subtitle, atomically: true, encoding: .utf8)
+        app.importURLs([text])
+        #expect(app.sheet == nil && app.meetings.count == 1)
+        app.importURLs([subtitle, text])
+        #expect(app.sheet == nil && app.meetings.count == 3 && app.jobs.isEmpty)
+    }
+
     @Test func importSendsEachClipOnceAndSummarizesOnlyText() async throws {
         let app = try scratch()
         let vault = try #require(app.vault)

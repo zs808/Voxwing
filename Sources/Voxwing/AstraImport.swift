@@ -29,48 +29,80 @@ struct ReferencePicker: View {
     }
 }
 
-struct AstraImport: View {
+struct ImportChoice {
+    var useAstra = false {
+        didSet {
+            guard useAstra != oldValue else { return }
+            selected = []
+            confirmed = false
+        }
+    }
+    var selected: Set<UUID> = [] {
+        didSet { if selected != oldValue { confirmed = false } }
+    }
+    var separate = false
+    var confirmed = false
+    var canImport: Bool { !useAstra || confirmed }
+}
+
+struct ImportSheet: View {
     let app: Workspace
     let source: URL
-    @State private var selected: Set<UUID> = []
-    @State private var separate: Bool
-    @State private var confirmed = false
+    @State private var choice: ImportChoice
 
-    init(app: Workspace, source: URL) {
+    init(app: Workspace, source: URL, useAstra: Bool = false) {
         self.app = app
         self.source = source
-        _separate = State(initialValue: app.installed.contains(.speakers))
+        _choice = State(initialValue: ImportChoice(useAstra: useAstra, separate: app.installed.contains(.speakers)))
     }
 
     var body: some View {
-        EditorSheet(title: String(localized: "Import and analyze with Astra…"), icon: "waveform", action: String(localized: "Send and analyze"),
-                    enabled: confirmed && !app.screenLocked && !app.demo, width: 510, commit: submit) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(source.lastPathComponent).font(.headline).lineLimit(2).truncationMode(.middle)
-                Text("Codex · gpt-6.3-astra · xhigh").font(.caption.monospaced())
+        EditorSheet(title: String(localized: "Import files"), icon: "square.and.arrow.down",
+                    action: choice.useAstra ? String(localized: "Send and analyze") : String(localized: "Import"),
+                    enabled: choice.canImport && !app.screenLocked && !app.demo, width: 510,
+                    commit: { app.confirmImport(source, choice: choice) }) {
+            Label(source.lastPathComponent, systemImage: "waveform")
+                .lineLimit(1).truncationMode(.middle).help(source.lastPathComponent)
+            Picker(String(localized: "Processing"), selection: $choice.useAstra) {
+                Text(String(localized: "On this Mac")).tag(false)
+                Text(verbatim: "Astra 6.3").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            if choice.useAstra {
+                astraOptions
+            } else {
+                Label(localEngine, systemImage: "lock.shield").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Hint(String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply."))
-            Toggle(String(localized: "Analyze the full track locally for speakers"), isOn: $separate)
-                .disabled(!app.installed.contains(.speakers))
-            if app.preferences.matchVoices {
-                ReferencePicker(contacts: app.knownVoices, selection: $selected)
-            }
-            Toggle(String(localized: "I have permission to send this recording and any selected samples to Codex."), isOn: $confirmed)
-                .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
         }
-        .onChange(of: selected) { _, _ in confirmed = false }
-        .onChange(of: app.knownVoices) { _, _ in selected = []; confirmed = false }
+        .onChange(of: app.knownVoices) { _, _ in choice.selected = []; choice.confirmed = false }
+        .onChange(of: app.preferences.matchVoices) { _, _ in choice.selected = []; choice.confirmed = false }
     }
 
-    private func submit() {
-        guard confirmed, !app.demo, !app.screenLocked else { return }
-        var options = app.preferences
-        options.writer = .codex
-        options.endpoint.model = "gpt-6.3-astra"
-        options.speakerSeparation = separate
-        let people = app.knownVoices.filter { selected.contains($0.id) && $0.referenceMP3 != nil }
-        guard people.count == selected.count, people.count <= 6, options.matchVoices || people.isEmpty else { return }
-        app.sheet = nil
-        app.importURLs([source], astra: options, references: people)
+    private var localEngine: String {
+        if app.preferences.parakeet {
+            if app.installed.contains(.parakeet) { return String(localized: "Parakeet multilingual") }
+        } else if app.speechStatus == .installed {
+            return String(format: String(localized: "Apple Speech · %@"), app.preferences.locale)
+        }
+        return String(localized: "Save audio and choose an engine later")
+    }
+
+    @ViewBuilder private var astraOptions: some View {
+        Toggle(String(localized: "Analyze the full track locally for speakers"), isOn: $choice.separate)
+            .disabled(!app.installed.contains(.speakers))
+        if app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
+            ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label(String(localized: "Cloud request · ") + Writer.codex.title, systemImage: "cloud").font(.headline)
+                Spacer()
+                Text(verbatim: "gpt-6.3-astra · xhigh").font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            Hint(String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply."))
+            Toggle(String(localized: "I have permission to send this recording and any selected samples to Codex."), isOn: $choice.confirmed)
+                .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

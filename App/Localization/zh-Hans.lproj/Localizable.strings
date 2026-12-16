@@ -261,6 +261,7 @@
 "Ignored bundle IDs" = "忽略的应用包 ID";
 "Import Files…" = "导入文件…";
 "Import files" = "导入文件";
+"Choose" = "选择";
 "Import" = "导入";
 "Imported" = "已导入";
 "Importing audio" = "正在导入录音";
@@ -793,7 +794,6 @@
 "The allowlist is empty. Calls will only trigger a prompt." = "白名单为空，检测到通话时只会提示，不会自动录音。";
 "Astra reference voice match · unconfirmed" = "Astra 参考声音匹配 · 待确认";
 "Cosine similarity %.2f" = "余弦相似度 %.2f";
-"Import and analyze with Astra…" = "用 Astra 导入并分析…";
 "Match saved voices again" = "重新匹配声纹";
 "Voice contacts" = "声纹通讯录";
 "Astra uses xhigh. Unresolved speakers trigger local full-track analysis after recording." = "Astra 使用极高思考强度。如有未确认的说话人，会后在本机分析完整音轨。";

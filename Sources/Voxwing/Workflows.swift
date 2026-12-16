@@ -103,30 +103,52 @@ extension Workspace {
         panel.allowedContentTypes = [.audio, .movie, .plainText] + ["vtt", "srt", "md", "opus", "m4a", "webm"].compactMap {
             UTType(filenameExtension: $0)
         }
-        panel.prompt = String(localized: "Import")
+        panel.prompt = String(localized: "Choose")
         panel.begin { [weak self] response in
             if response == .OK { self?.importURLs(panel.urls) }
         }
     }
 
-    func importWithAstra() {
-        guard !demo, !screenLocked, hasBooted else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio, .movie] + ["opus", "webm"].compactMap { UTType(filenameExtension: $0) }
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.begin { [weak self] result in
-            guard result == .OK, let self, let source = panel.url, !self.screenLocked else { return }
-            self.present(.astraImport(source))
+    private static let textExtensions: Set<String> = ["vtt", "srt", "txt", "md", "text"]
+
+    /// File picker, drops and Finder opens share the same per-recording choice.
+    func importURLs(_ urls: [URL]) {
+        guard hasBooted, vault != nil, !screenLocked else { return }
+        let files = urls.filter(\.isFileURL)
+        if !demo, sheet == nil, files.count == 1, let source = files.first,
+           !Self.textExtensions.contains(source.pathExtension.lowercased()) {
+            sheet = .importRecording(source)
+        } else {
+            // A single confirmation never covers a batch or another pending import.
+            processImports(files)
         }
     }
 
-    func importURLs(_ urls: [URL], astra: Preferences? = nil, references: [KnownVoice] = []) {
-        guard hasBooted, !urls.isEmpty, let vault else { return }
+    func confirmImport(_ source: URL, choice: ImportChoice) {
+        guard case .importRecording(let pending) = sheet, pending == source,
+              !demo, !screenLocked, hasBooted, vault != nil, choice.canImport else { return }
+        if !choice.useAstra {
+            sheet = nil
+            processImports([source])
+            return
+        }
+        let people = knownVoices.filter { choice.selected.contains($0.id) && $0.referenceMP3 != nil }
+        guard people.count == choice.selected.count, people.count <= 6,
+              preferences.matchVoices || people.isEmpty else { return }
+        var options = preferences
+        options.writer = .codex
+        options.endpoint.model = "gpt-6.3-astra"
+        options.speakerSeparation = choice.separate && installed.contains(.speakers)
+        sheet = nil
+        processImports([source], astra: options, references: people)
+    }
+
+    private func processImports(_ urls: [URL], astra: Preferences? = nil, references: [KnownVoice] = []) {
+        guard hasBooted, !screenLocked, let vault else { return }
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
             let title = source.deletingPathExtension().lastPathComponent
-            if ["vtt", "srt", "txt", "md", "text"].contains(ext) {
+            if Self.textExtensions.contains(ext) {
                 do {
                     let stat = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                     guard stat.isRegularFile == true, (stat.fileSize ?? 0) <= 16_000_000 else { throw TextImport.Failure.tooLarge }

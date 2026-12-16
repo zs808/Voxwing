@@ -83,8 +83,6 @@ struct LibraryWindow: View {
             Menu(String(localized: "New"), systemImage: "square.and.pencil") {
                 Button(String(localized: "New Note"), systemImage: "note.text", action: app.newNote)
                 Button(String(localized: "Import Files…"), systemImage: "square.and.arrow.down", action: app.importPanel)
-                Button(String(localized: "Import and analyze with Astra…"), systemImage: "waveform.and.magnifyingglass",
-                       action: app.importWithAstra).disabled(app.demo)
                 Button(String(localized: "Paste Transcript…"), systemImage: "doc.on.clipboard") { app.sheet = .paste }
             }.help(String(localized: "New note or import"))
         }

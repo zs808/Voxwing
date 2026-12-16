@@ -7,7 +7,7 @@ struct SheetView: View {
 
     @ViewBuilder var body: some View {
         switch item {
-        case .astraImport(let url): AstraImport(app: app, source: url)
+        case .importRecording(let url): ImportSheet(app: app, source: url)
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .paste: PasteSheet(app: app)
         case .capture: CaptureSheet(app: app)
@@ -49,6 +49,7 @@ struct EditorSheet<Content: View>: View {
     var commit: () -> Void
     @ViewBuilder var content: () -> Content
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
@@ -57,11 +58,21 @@ struct EditorSheet<Content: View>: View {
             Divider()
             HStack {
                 Spacer()
-                Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
-                Button(action, action: commit).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
+                Button { dismiss() } label: { buttonTitle(String(localized: "Cancel")) }
+                    .buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                Button(action: commit) { buttonTitle(action, active: enabled) }
+                    .buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
                     .disabled(!enabled)
             }.controlSize(.large)
         }.padding(24).frame(width: width)
+    }
+
+    @ViewBuilder private func buttonTitle(_ title: String, active: Bool = true) -> some View {
+        if colorScheme == .dark {
+            Text(title).foregroundStyle(.white.opacity(active ? 1 : 0.55))
+        } else {
+            Text(title)
+        }
     }
 }
 
