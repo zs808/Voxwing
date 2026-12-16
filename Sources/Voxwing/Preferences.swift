@@ -99,6 +99,7 @@ struct Preferences: Codable, Equatable {
     var ignoreApps = ""
     var stopAfterCall = true
     var autoStart = false
+    var automaticCallWorkflow: AutomaticCallWorkflow?
     var autoDelay = 10
     private var allowedRecordingIDs: Set<String>? = []
 

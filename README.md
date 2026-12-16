@@ -80,7 +80,9 @@ See the [user guide](docs/guide.md) for recording, keyboard shortcuts and troubl
 
 ## Recording and import workflows
 
-Open **Settings → Workflow** to configure **During recording**, **After recording** and **On import** separately. Live transcription is optional. After recording, choose whether to reuse live text, request a full transcript or skip transcription. Configure voice matching, speaker separation and summaries for each applicable stage. A cloud preset still requires confirmation for each recording. Automatic recordings and batch imports stay local.
+Open **Settings → Workflow** to configure **During recording**, **After recording** and **On import** separately. Live transcription is optional. After recording, choose whether to reuse live text, request a full transcript or skip transcription. Configure voice matching, speaker separation and summaries for each applicable stage. Open a saved recording and click **Run workflow** to apply its current settings. A cloud button names the provider it will use.
+
+Automatic calls stay local by default. In **After recording**, enable **Process automatic calls** once for your selected provider and allowlist. Batch imports stay local.
 
 **Speech enhancement** runs on closed tracks. Auto creates a separate copy when the estimated loudness range reaches 12 LU and at least 10% of detected speech windows are quieter than −30 LUFS, with at least five 3-second speech windows. These are heuristics. Playback and transcription prefer enhanced audio when available. Voice comparison defaults to the original. Adjust these defaults under **Audio sources and storage**.
 

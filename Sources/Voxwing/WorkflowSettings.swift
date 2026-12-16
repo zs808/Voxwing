@@ -15,6 +15,7 @@ struct WorkflowSettings: View {
         if stage == .live {
             liveSettings
         } else {
+            if stage == .after { automaticCalls }
             audioSettings
             processing
             sharedOptions
@@ -46,7 +47,31 @@ struct WorkflowSettings: View {
             }
             Section {
                 Label(String(localized: "Save power while recording"), systemImage: "leaf")
-                Hint(String(localized: "Quality checks, enhancement, compression and summaries wait until recording stops. Automatic recordings stay on this Mac."))
+                Hint(String(localized: "Audio processing and summaries wait until recording stops. Automatic calls never stream to a provider."))
+            }
+        }
+    }
+
+    private var automaticCalls: some View {
+        let provider = app.preferences.automaticEngine
+        let ready = !app.preferences.eligibleAutomaticApps.isEmpty
+        return Section {
+            if provider == .device {
+                LabeledContent(String(localized: "Automatic calls"), value: provider.title)
+            } else {
+                toggle("phone.badge.checkmark", String(format: String(localized: "Process automatic calls with %@"), provider.title),
+                       $app.preferences.automaticCloudEnabled)
+                    .disabled(!ready)
+            }
+        } footer: {
+            if !ready {
+                link(String(localized: "Set up automatic recording and the allowlist"), .recording)
+            } else if provider != .device {
+                Hint(String(localized: "When an allowed call ends, send audio, speaker clips and transcript as configured. Charges may apply. Private meetings, voice contacts and notes stay local. Changing providers or the allowlist turns this off."))
+            } else if file.wrappedValue.transcribe == .off {
+                Hint(String(localized: "Transcription is off. Automatic calls need local captions or transcription for a summary."))
+            } else {
+                Hint(String(localized: "Allowed calls use the steps below on this Mac when recording ends."))
             }
         }
     }
@@ -91,7 +116,7 @@ struct WorkflowSettings: View {
         let engine = usesLiveProvider ? app.preferences.workflow.liveEngine : value.engine
         let local = engine == .device || !enabled && !usesLiveProvider
         let localClustering = value.merge == .automatic || value.merge == .local
-        let matching = local || localClustering || engine == .codex
+        let matching = value.supportsMatching(using: local ? .device : engine)
         return Section {
             if stage == .after {
                 HStack {
@@ -146,7 +171,9 @@ struct WorkflowSettings: View {
             Text(String(localized: "Transcript and summary"))
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
-                if liveText && !usesLiveProvider && !local {
+                if liveText && !usesLiveProvider && !local && value.transcribe == .automatic {
+                    Hint(String(localized: "Automatic calls reuse local captions when available. Starting a recording with cloud transcription sends the full recording afterward."))
+                } else if liveText && !usesLiveProvider && !local {
                     Hint(String(localized: "Choosing a cloud provider after local captions sends the recording for full transcription once confirmed."))
                 } else if stage == .after && value.transcribe == .automatic {
                     Hint(String(localized: "Reuse live text when available. Otherwise transcribe the recording once."))
@@ -163,12 +190,12 @@ struct WorkflowSettings: View {
                     } else if value.merge == .astra && usesLiveProvider && !app.preferences.workflow.liveLabels && value.transcribe != .always {
                         Hint(String(localized: "Model merging is skipped without live speaker labels or a full transcription."))
                     } else if value.merge == .astra {
-                        Hint(String(localized: "Model comparison requires a confirmed audio provider for this meeting."))
+                        Hint(String(localized: "Model comparison sends short speaker clips to the audio provider."))
                     } else if value.merge == .automatic {
                         Hint(String(localized: "Auto uses local clustering for unresolved model labels when available."))
                     }
                 }
-                Hint(String(localized: "Cloud processing needs confirmation for each recording. Batch imports stay local."))
+                if stage == .imported { Hint(String(localized: "Batch imports stay local.")) }
             }
         }
     }

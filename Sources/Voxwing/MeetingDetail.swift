@@ -7,34 +7,36 @@ private struct MeetingActionLabel: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Label(text, systemImage: symbol).foregroundStyle(scheme == .dark ? Color.white : Color.primary)
+        HStack(spacing: 6) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text)
+        }.foregroundStyle(scheme == .dark ? Color.white : Color.black)
     }
 }
 
 struct MeetingDetail: View {
     @Bindable var app: Workspace
     let note: Meeting
+    private struct Replacement {
+        let source: Meeting
+        let job: RecordingWorkflow
+    }
+    @State private var replacement: Replacement?
     private var live: LiveSession? { app.session?.id == note.id ? app.session : nil }
     private var busy: Bool { app.busy[note.id] != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.bottom, 16)
-            HStack(spacing: 16) {
-                Picker(String(localized: "Page"), selection: $app.tab) {
-                    ForEach(MeetingTab.allCases) { tab in Text(NSLocalizedString(tab.rawValue, comment: "")).tag(tab) }
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
-                Spacer(minLength: 0)
-                if live == nil && !(app.tab == .transcript && app.previews[note.id] != nil) {
-                    if app.tab == .transcript && !note.tracks.isEmpty {
-                        Button { app.sheet = .transcribe(note.id) } label: {
-                            MeetingActionLabel(text: String(localized: "Transcribe"), symbol: "waveform")
-                        }.buttonStyle(.glass).disabled(busy)
-                    } else if app.tab != .ask {
-                        Button { app.sheet = .recap(note.id) } label: {
-                            MeetingActionLabel(text: String(localized: "Summarize"), symbol: "sparkles")
-                        }.buttonStyle(.glass).disabled(busy)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    tabs
+                    Spacer(minLength: 0)
+                    actions
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    tabs
+                    actions
                 }
             }.controlSize(.large).padding(.bottom, 15)
             if let message = app.busy[note.id] {
@@ -59,6 +61,50 @@ struct MeetingDetail: View {
         }
         .padding(.horizontal, 30).padding(.top, 18)
         .frame(maxWidth: 925, maxHeight: .infinity)
+        .confirmationDialog(String(localized: "Replace the saved transcript and summary?"),
+                            isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+                            titleVisibility: .visible, presenting: replacement) { plan in
+            Button(plan.job.label) { app.runWorkflow(plan.source, job: plan.job) }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: { plan in
+            Text(plan.job.help + " " + String(localized: "Restore the previous version from the More menu."))
+        }
+    }
+
+    private var tabs: some View {
+        Picker(String(localized: "Page"), selection: $app.tab) {
+            ForEach(MeetingTab.allCases) { tab in Text(NSLocalizedString(tab.rawValue, comment: "")).tag(tab) }
+        }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 9) {
+            if live == nil && !app.demo && !note.tracks.isEmpty && note.state != .recording {
+                workflowButton
+            }
+            if live == nil && !(app.tab == .transcript && app.previews[note.id] != nil) {
+                if app.tab == .transcript && !note.tracks.isEmpty {
+                    Button { app.sheet = .transcribe(note.id) } label: {
+                        MeetingActionLabel(text: String(localized: "Transcribe"), symbol: "waveform")
+                    }.buttonStyle(.glass).disabled(busy)
+                } else if app.tab != .ask {
+                    Button { app.sheet = .recap(note.id) } label: {
+                        MeetingActionLabel(text: String(localized: "Summarize"), symbol: "sparkles")
+                    }.buttonStyle(.glass).disabled(busy)
+                }
+            }
+        }.fixedSize()
+    }
+
+    private var workflowButton: some View {
+        let job = RecordingWorkflow(note, settings: app.preferences)
+        return Button {
+            if job.replace { replacement = Replacement(source: note, job: job) }
+            else { app.runWorkflow(note, job: job) }
+        } label: {
+            MeetingActionLabel(text: job.label, symbol: "play.fill")
+        }
+        .buttonStyle(.glass).controlSize(.large).fixedSize().help(job.help).disabled(busy)
     }
 
     private var header: some View {

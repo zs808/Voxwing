@@ -11,7 +11,9 @@ Choose **Settings → Intelligence**. The first selection is **Local excerpts**,
 | Send audio after recording + recap | Save the tracks locally. Apple Speech can show captions if available. | Send each track in clips, then send the resulting transcript for a recap. |
 | Local transcript + model recap | Keep audio here. This choice requires an available local speech engine. | Send the transcript with speaker codes for the recap. |
 
-The provider choice applies to one recording. Cloud modes require a second checkbox. **Stop provider requests** keeps local recording running. No setting can retract a completed upload. Calendar reminders and automatic recording never authorize cloud processing.
+In the recording sheet, the provider choice applies to one recording. Cloud modes require a second checkbox. **Stop provider requests** keeps local recording running. No setting can retract a completed upload. Calendar reminders and the recording allowlist alone never authorize cloud processing.
+
+**Run workflow** on a saved recording starts one job with the provider shown on the button. For countdown recordings, a separate **Process automatic calls** switch in **Settings → Workflow → After recording** authorizes the selected provider for the current eligible apps. The switch is off by default. These two workflows exclude personal notes and voice contact samples.
 
 Live model captions arrive in batches. Voxwing looks for a quiet boundary after about eight seconds and normally closes the clip by fifteen seconds. Network time comes on top of that. It skips silent batches and stops delivery if requests fall too far behind. The saved tracks remain available for a later full transcription. A second pass uses more quota.
 

@@ -69,10 +69,22 @@ final class Workspace {
     let demo: Bool
     var preferences: Preferences {
         didSet {
+            if let grant = preferences.automaticCallWorkflow, !grant.matches(preferences) {
+                preferences.automaticCallWorkflow = nil
+            }
+            if oldValue.automaticCallWorkflow != preferences.automaticCallWorkflow {
+                for id in automaticWorkflowJobs { cancel(id) }
+            }
             guard !demo && hasBooted && oldValue != preferences, let vault else { return }
-            do { try preferences.save(to: vault) }
+            do {
+                try preferences.save(to: vault)
+                settingsPending = false
+            }
             catch {
+                settingsPending = true
+                for id in automaticWorkflowJobs { cancel(id) }
                 if preferences.autoStart { preferences.autoStart = false }
+                if preferences.automaticCallWorkflow != nil { preferences.automaticCallWorkflow = nil }
                 notice = Notice(message: String(localized: "Settings couldn’t be saved to your encrypted library. Check disk space and permissions before quitting."))
             }
             preferencesChanged(oldValue)
@@ -104,6 +116,7 @@ final class Workspace {
         didSet { if knownVoices != oldValue { revokeVoiceRequests() } }
     }
     @ObservationIgnored var referenceJobs: Set<UUID> = []
+    @ObservationIgnored var automaticWorkflowJobs: Set<UUID> = []
     @ObservationIgnored var pendingVoiceSessions: [UUID: LiveSession] = [:]
 
     func revokeVoiceRequests() {
@@ -153,6 +166,7 @@ final class Workspace {
     @ObservationIgnored var reminderIDs = Set<String>()
     @ObservationIgnored var sessionGate = SessionGate()
     @ObservationIgnored var dirty = Set<UUID>()
+    @ObservationIgnored var settingsPending = false
     @ObservationIgnored var failedRevocations = Set<UUID>()
     var screenLocked: Bool { sessionGate.blocked }
 
@@ -265,7 +279,10 @@ final class Workspace {
         let granting = share && !local
         let revoking = note.shareWithAgents && !granting || local && !note.localOnly
         if local && !note.localOnly {
-            if let live = session, live.id == id { stopDelivery(live) }
+            if let live = session, live.id == id {
+                if live.automaticAppID != nil { live.revoke() }
+                else { stopDelivery(live) }
+            }
             cancel(id)
             cancel(libraryChat)
         }
@@ -489,7 +506,13 @@ final class Workspace {
 
     func flushPendingChanges() -> Bool {
         let pending = dirty.union(autosaves.keys)
-        var saved = true
+        if settingsPending, let vault {
+            do {
+                try preferences.save(to: vault)
+                settingsPending = false
+            } catch { report(error) }
+        }
+        var saved = !settingsPending
         for id in pending where !persist(id) {
             dirty.insert(id)
             saved = false
@@ -502,7 +525,7 @@ final class Workspace {
         for live in pendingVoiceSessions.values { live.revoke() }
         installJob?.cancel()
         for job in jobs.values { job.cancel() }
-        for id in dirty.union(autosaves.keys) { persist(id) }
+        _ = flushPendingChanges()
         player.close()
         detectionTask?.cancel()
         shortcuts.stop()

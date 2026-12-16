@@ -321,6 +321,8 @@ extension Workspace {
             if vault.hasEnhancedAudio(track, for: id) { sources.append(vault.audio(track, for: id, enhanced: true)) }
             for url in sources where url.pathExtension == "caf" {
                 try Task.checkCancellation()
+                // A previous run may already have archived this track while retaining the original.
+                if FileManager.default.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("m4a").path) { continue }
                 do {
                     try await AudioCompression.archive(url, kbps: settings.compressionKbps, keepOriginal: settings.keepOriginal)
                 } catch {
@@ -423,14 +425,14 @@ extension Workspace {
     }
 
     func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true,
-                          savePrevious: Bool = false) {
+                          savePrevious: Bool = false, createExcerpt: Bool = true) {
         previews[id] = nil
         vectors[id] = draft.enrollmentVectors
         change(id) { note in
             if savePrevious { note.saveTranscriptRevision() }
             if replacing { note.prepareForNewTranscript() }
             note = draft.applying(to: note)
-            if replacing { note.recap = LocalExtract.recap(for: note) }
+            if replacing && createExcerpt { note.recap = LocalExtract.recap(for: note) }
             note.transcriptComplete = complete && note.warnings.isEmpty && !draft.utterances.isEmpty
             note.state = .ready
         }
@@ -448,8 +450,7 @@ extension Workspace {
         notify(String(localized: "Restored transcript and summary"))
     }
 
-    /// A completed call can trigger local work. Remote analysis always requires
-    /// a fresh, explicit choice of provider and payload.
+    /// Local fallback never resolves a cloud provider or sends audio.
     func completeLocalTranscript(_ id: UUID, cues: [SpeakerCue], options: Preferences) async throws {
         guard let note = meeting(id) else { return }
         let flow = options.workflow.file(for: note)
@@ -514,19 +515,19 @@ extension Workspace {
         }
     }
 
-    func generateRecap(_ id: UUID, choice: AnalysisChoice, preferences settings: Preferences) async throws {
+    func generateRecap(_ id: UUID, choice: AnalysisChoice, preferences settings: Preferences,
+                       engine: NotebookIntelligence? = nil) async throws {
         guard let note = meeting(id), note.state != .recording, let vault else { throw WorkflowError.unavailable }
         if demo && choice.writer != .extracts { throw IntelligenceFailure.privacy }
         var config = settings
         config.writer = choice.writer
         let summary: Recap
-        if let model = try config.configuration() {
+        if let intelligence = try engine ?? config.configuration().map({ NotebookIntelligence(config: $0, uploadKbps: config.uploadKbps) }) {
             let options = RecapOptions(mode: choice.mode, template: choice.template, custom: config.instructions,
                                        language: config.language, includeNotes: choice.includeNotes,
                                        clipSize: Double(config.audioClipSeconds), generateTitle: choice.useModelTitle)
             let files = choice.mode == .audio ? note.tracks.map { vault.audio($0, for: id) } : []
-            summary = try await NotebookIntelligence(config: model, uploadKbps: config.uploadKbps).summarize(
-                note, options: options, audio: files, progress: progress(id))
+            summary = try await intelligence.summarize(note, options: options, audio: files, progress: progress(id))
         } else {
             summary = LocalExtract.recap(for: note)
         }
@@ -572,11 +573,12 @@ extension Workspace {
     }
 
     enum WorkflowError: LocalizedError {
-        case edited, unavailable
+        case edited, unavailable, unsaved
         var errorDescription: String? {
             switch self {
             case .edited: String(localized: "This meeting changed while processing. Your edits have been preserved. Run the operation again.")
             case .unavailable: String(localized: "Unlock your notebook first.")
+            case .unsaved: String(localized: "Some changes could not be saved.")
             }
         }
     }

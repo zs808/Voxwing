@@ -1,0 +1,296 @@
+import AVFoundation
+import CryptoKit
+import Foundation
+import Synchronization
+import Testing
+@testable import FinchAudio
+@testable import FinchEngine
+@testable import Voxwing
+
+@MainActor @Suite
+struct RecordingWorkflowTests {
+    private let bundle = "com.example.meeting"
+
+    private func settings() -> Preferences {
+        var p = Preferences()
+        p.finishedSetup = true
+        p.autoStart = true
+        p.automaticApps = [bundle]
+        p.workflow.after.engine = .codex
+        p.workflow.after.inspect = false
+        p.workflow.after.enhance = .off
+        p.workflow.after.compress = .off
+        p.workflow.imported = p.workflow.after
+        p.workflow.imported.engine = .openAI
+        return p
+    }
+
+    private func fixture(_ test: (Workspace, Meeting, LiveSession) async throws -> Void) async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let app = Workspace(demo: false)
+        app.sessionGate = SessionGate(consoleReady: { true })
+        let vault = try NotebookVault(directory: folder, key: SymmetricKey(size: .bits256))
+        app.vault = vault
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: folder) }
+        app.preferences = settings()
+        app.preferences.automaticCloudEnabled = true
+        var note = Meeting(title: "Private title", origin: .call)
+        note.tracks = [.system]
+        note.duration = 2
+        note.notes = "Private notes"
+        try #require(app.insert(note))
+        let file = try AudioFiles.writableFile(vault.audio(.system, for: note.id))
+        let block = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_000))
+        block.frameLength = 32_000
+        try #require(block.int16ChannelData?[0]).update(repeating: 12, count: 32_000)
+        try file.write(from: block)
+        file.close()
+        let live = LiveSession(id: note.id, app: nil, microphone: true, room: false,
+                               settings: app.preferences.forWorkflow(app.preferences.workflow.after))
+        live.automaticAppID = bundle
+        try await test(app, note, live)
+    }
+
+    private final class Calls: Sendable {
+        let values = Mutex<[String]>([])
+    }
+
+    private func engine(_ calls: Calls, failSummary: Bool = false) -> NotebookIntelligence {
+        NotebookIntelligence(config: .init(provider: .codex, model: "test")) { _, input, url in
+            #expect(!input.contains("Private notes") && !input.contains("Private title"))
+            if url != nil {
+                calls.values.withLock { $0.append("audio") }
+                return #"{"segments":[{"speaker":"A","start":0,"end":0.95,"text":"The new transcript."}]}"#
+            }
+            calls.values.withLock { $0.append("summary") }
+            if failSummary { throw IntelligenceFailure.noContent }
+            return #"{"overview":"Decision recorded.","items":[]}"#
+        }
+    }
+
+    @Test func automaticRecordingAloneDoesNotAuthorizeDelivery() throws {
+        var p = settings()
+        let saved = try JSONEncoder().encode(p)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("automaticCallWorkflow"))
+        let previous = try JSONDecoder().decode(Preferences.self, from: saved)
+        #expect(!previous.automaticCloudEnabled)
+        p.automaticCloudEnabled = true
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(p))
+        #expect(restored.permitsAutomaticWorkflow(for: bundle, startedWith: p))
+        #expect(!restored.permitsAutomaticWorkflow(for: bundle, startedWith: previous))
+        #expect(!restored.permitsAutomaticWorkflow(for: "another.app", startedWith: p))
+        p.automaticCloudEnabled = false
+        p.automaticCloudEnabled = true
+        #expect(!restored.permitsAutomaticWorkflow(for: bundle, startedWith: p))
+        p.workflow.after.transcribe = .off
+        #expect(!p.automaticCloudEnabled)
+    }
+
+    @Test func normalCountdownEndTranscribesOnceAndSummarizes() async throws {
+        try await fixture { app, note, live in
+            let calls = Calls()
+            #expect(app.canProcessAutomaticCall(live, app: bundle))
+            try await app.finishCapture(live, workflowEngine: engine(calls))
+            let result = try #require(app.meeting(note.id))
+            #expect(calls.values.withLock { $0 } == ["audio", "summary"])
+            #expect(result.utterances.first?.text == "The new transcript.")
+            #expect(result.recap.overview == "Decision recorded.")
+            #expect(result.transcriptComplete == true)
+            #expect(app.automaticWorkflowJobs.isEmpty)
+        }
+    }
+
+    @Test func automaticReuseSkipsAudioEvenWhenCompressionFailed() async throws {
+        try await fixture { app, note, live in
+            app.change(note.id) { record in
+                let speaker = record.addSpeaker()
+                record.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Live", track: .system)]
+                record.warn("Compression failed")
+            }
+            let calls = Calls()
+            try await app.finishCapture(live, workflowEngine: engine(calls))
+            #expect(calls.values.withLock { $0 } == ["summary"])
+            #expect(app.meeting(note.id)?.utterances.first?.text == "Live")
+        }
+    }
+
+    @Test func hiddenOptionsAreInactiveOnSavedRecordings() {
+        var note = Meeting(title: "Import", origin: .imported)
+        for offset in 0...1 {
+            let speaker = note.addSpeaker()
+            note.utterances.append(Utterance(speaker: speaker, start: Double(offset), end: Double(offset+1),
+                                             text: "Example", track: .imported))
+        }
+        var p = settings()
+        p.matchVoices = true
+        p.workflow.imported.merge = .astra
+        #expect(!RecordingWorkflow(note, settings: p).settings.matchVoices)
+        p.workflow.imported.transcribe = .off
+        p.workflow.imported.summarize = false
+        let job = RecordingWorkflow(note, settings: p)
+        #expect(job.provider == .device && !job.flow.canMerge && !job.settings.matchVoices)
+        #expect(!job.transcribe && !job.summarize)
+        p.workflow.liveEngine = .openAI
+        p.liveCaptions = true
+        note.origin = .call
+        #expect(RecordingWorkflow(note, settings: p).provider == .openAI)
+        #expect(p.automaticEngine == .openAI)
+    }
+
+    @Test func failedRevocationIsRetriedBeforeExit() async throws {
+        try await fixture { app, _, _ in
+            let vault = try #require(app.vault)
+            let file = vault.root.appending(path: "Settings.v1")
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            app.hasBooted = true
+            app.preferences.automaticCloudEnabled = false
+            #expect(app.settingsPending && !app.preferences.autoStart)
+            #expect(!app.flushPendingChanges())
+            try FileManager.default.removeItem(at: file)
+            #expect(app.flushPendingChanges())
+            let recovered = try Preferences.read(from: vault)
+            #expect(!recovered.automaticCloudEnabled && !recovered.autoStart)
+        }
+    }
+
+    @Test func failedTranscriptSaveStopsSecondaryRequests() async throws {
+        try await fixture { app, note, live in
+            let vault = try #require(app.vault)
+            let file = vault.document(note.id)
+            try FileManager.default.moveItem(at: file, to: file.appendingPathExtension("original"))
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            let calls = Calls()
+            do {
+                try await app.finishCapture(live, workflowEngine: engine(calls))
+                Issue.record("Expected failed write")
+            } catch Workspace.WorkflowError.unsaved {}
+            #expect(calls.values.withLock { $0 } == ["audio"])
+            #expect(app.dirty.contains(note.id))
+            try FileManager.default.removeItem(at: file)
+            #expect(app.flushPendingChanges())
+            #expect(try vault.load().meetings.first?.utterances.first?.text == "The new transcript.")
+        }
+    }
+
+    @Test func revokingCloudDuringTranscriptionCancelsTheRecap() async throws {
+        try await fixture { app, note, live in
+            let stream = AsyncStream<Void>.makeStream()
+            let calls = Calls()
+            let fake = NotebookIntelligence(config: .init(provider: .codex, model: "test")) { _, _, _ in
+                calls.values.withLock { $0.append("request") }
+                stream.continuation.yield()
+                try await Task.sleep(for: .seconds(3))
+                return #"{"segments":[{"speaker":"A","start":0,"end":0.95,"text":"Late text"}]}"#
+            }
+            app.run(note.id, "Test") {
+                defer { stream.continuation.finish() }
+                try await app.finishCapture(live, workflowEngine: fake)
+            }
+            for await _ in stream.stream {
+                app.preferences.automaticCloudEnabled = false
+                break
+            }
+            await app.jobs[note.id]?.value
+            #expect(calls.values.withLock { $0 } == ["request"])
+            #expect(app.automaticWorkflowJobs.isEmpty && app.meeting(note.id) == note)
+        }
+    }
+
+    @Test func revocationIsImmediateAndDoesNotReviveAnEarlierCall() async throws {
+        try await fixture { app, note, live in
+            live.automaticAppID = nil
+            live.followsCall = true
+            #expect(!app.canProcessAutomaticCall(live, app: bundle))
+            live.automaticAppID = bundle
+            app.change(note.id) { $0.state = .interrupted }
+            #expect(!app.canProcessAutomaticCall(live, app: bundle))
+            app.change(note.id) { $0.state = .ready }
+            app.session = live
+            app.setPrivacy(note.id, local: true, share: false)
+            app.setPrivacy(note.id, local: false, share: false)
+            app.session = nil
+            #expect(live.automaticProcessingCancelled)
+            #expect(!app.canProcessAutomaticCall(live, app: bundle))
+            let saved = app.preferences
+            app.preferences.workflow.after.engine = .openAI
+            #expect(app.preferences.automaticCallWorkflow == nil)
+            app.preferences = saved
+            app.preferences.automaticApps.insert("new.app")
+            #expect(app.preferences.automaticCallWorkflow == nil)
+            app.preferences = saved
+            app.preferences.ignoreApps = bundle
+            #expect(app.preferences.automaticCallWorkflow == nil)
+            app.preferences = saved
+            app.preferences.autoStart = false
+            app.preferences.autoStart = true
+            #expect(app.preferences.automaticCallWorkflow == nil)
+        }
+    }
+
+    @Test func manualRerunUsesTheRightStageAndPreservesEditedText() async throws {
+        try await fixture { app, note, _ in
+            var edited = note
+            let speaker = edited.addSpeaker()
+            edited.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Keep this", track: .system)]
+            edited.utterances[0].edited = true
+            edited.recap = Recap(overview: "Prior summary")
+            app.change(note.id) { $0 = edited }
+            let job = RecordingWorkflow(edited, settings: app.preferences)
+            #expect(job.provider == .codex && !job.transcribe && !job.replace)
+            let calls = Calls()
+            try await app.processRecording(edited, job: job, engine: engine(calls))
+            #expect(calls.values.withLock { $0 } == ["summary"])
+            var result = try #require(app.meeting(note.id))
+            #expect(result.utterances == edited.utterances)
+            result.restoreRecap()
+            #expect(result.recap == edited.recap)
+            edited.origin = .imported
+            #expect(RecordingWorkflow(edited, settings: app.preferences).provider == .openAI)
+            edited.localOnly = true
+            #expect(RecordingWorkflow(edited, settings: app.preferences).provider == .device)
+        }
+    }
+
+    @Test func fullPassRetainsTheOldVersionEvenIfRecapFails() async throws {
+        try await fixture { app, note, _ in
+            app.preferences.workflow.after.transcribe = .always
+            var old = note
+            let speaker = old.addSpeaker()
+            old.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Prior text", track: .system)]
+            old.recap = Recap(overview: "Prior summary")
+            app.change(note.id) { $0 = old }
+            let job = RecordingWorkflow(old, settings: app.preferences)
+            #expect(job.transcribe && job.replace)
+            let calls = Calls()
+            do {
+                try await app.processRecording(old, job: job, engine: engine(calls, failSummary: true))
+                Issue.record("Expected a recap failure")
+            } catch {}
+            #expect(calls.values.withLock { $0 } == ["audio", "summary"])
+            var result = try #require(app.meeting(note.id))
+            #expect(result.utterances.first?.text == "The new transcript.")
+            result.restoreTranscript()
+            #expect(result.utterances == old.utterances && result.recap == old.recap)
+        }
+    }
+
+    @Test func buttonRunsLocalStepsAndIgnoresASecondPress() async throws {
+        try await fixture { app, note, _ in
+            app.preferences.workflow.after.engine = .device
+            app.preferences.workflow.after.transcribe = .off
+            var existing = note
+            let speaker = existing.addSpeaker()
+            existing.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Keep this", track: .system)]
+            app.change(note.id) { $0 = existing }
+            let job = RecordingWorkflow(existing, settings: app.preferences)
+            app.runWorkflow(existing, job: job)
+            let id = try #require(app.jobIDs[note.id])
+            app.runWorkflow(existing, job: job)
+            #expect(app.jobIDs[note.id] == id)
+            await app.jobs[note.id]?.value
+            let result = try #require(app.meeting(note.id))
+            #expect(!result.recap.isEmpty && result.utterances == existing.utterances)
+            #expect(app.busy[note.id] == nil && result.warnings.isEmpty)
+        }
+    }
+}

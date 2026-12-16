@@ -18,9 +18,17 @@ Voxwing reads Core Audio activity about once a second. It offers to record when 
 
 Under **Settings → Recording** you can include unfamiliar apps, ignore selected bundle IDs or disable detection entirely. A followed call normally stops recording after about 15 seconds without simultaneous input and output. Disable automatic stop if the app often suspends its microphone.
 
-**Record recognized calls after a countdown** is off by default. It requires separate confirmation and microphone authorization. It captures the recognized app and your microphone, uses the local workflow and shows a cancelable countdown. Use it only where you already have permission to record. A calendar reminder cannot start recording on its own.
+**Record recognized calls after a countdown** is off by default. It requires separate confirmation and microphone authorization. It captures the recognized app and your microphone, shows a cancelable countdown and uses local processing by default. Use it only where you already have permission to record. A calendar reminder cannot start recording on its own.
 
 **Settings → Recording → Automatic recording allowlist** lets you select Tencent Meeting, Feishu (Lark), DingTalk, WeCom or WeChat, choose another Mac app or enter its bundle ID. The five presets can trigger prompts without automatic recording. Custom entries are detected even when unfamiliar apps are disabled. Ignored apps take priority. An empty list allows no automatic recordings. Upgrades preserve the previous built-in list only for users who already enabled automatic recording. Changes do not stop a recording in progress.
+
+Under **Settings → Workflow → After recording**, select a transcription provider and enable **Process automatic calls** for your current allowlist. The setting also follows the live provider when one is selected. Countdown recordings only connect to the provider after recording ends. Changing providers, changing the eligible apps or disabling detection turns the switch off. The **After recording** row in Recording settings shows the current destination.
+
+## Run a saved recording through the workflow
+
+Click **Run workflow** next to the meeting tabs. Recordings use **After recording** and imported files use **On import**. The button shows the provider when an enabled step can send data. Click it once to start. You can cancel from the progress row.
+
+Saved transcripts are reused by default. **Full transcription** asks before replacing existing text or a summary. Restore the prior version from **More**. A new transcript is saved before speaker comparison and summarization so a later failure does not lose the text. The usual audio retention setting applies after successful transcription.
 
 ## Make a recording
 

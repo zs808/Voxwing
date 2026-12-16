@@ -1,0 +1,188 @@
+import FinchEngine
+import Foundation
+
+/// A single immutable plan drives the button label and the job. A manual run
+/// reuses saved text unless full transcription was explicitly selected.
+struct RecordingWorkflow: Equatable {
+    let settings: Preferences
+    let flow: FileWorkflow
+    let provider: WorkflowEngine
+    let transcribe: Bool
+    let summarize: Bool
+    let replace: Bool
+    let automatic: Bool
+
+    init(_ note: Meeting, settings source: Preferences, automatic: Bool = false) {
+        self.automatic = automatic
+        var flow = source.workflow.file(for: note)
+        let imported = note.origin == .imported
+        let hasTextSteps = flow.transcribe != .off || (!imported && source.liveCaptions)
+        // Never use an old provider or voice options hidden by the transcription switch.
+        if !hasTextSteps {
+            flow.engine = .device
+            flow.separate = false
+            flow.summarize = imported && flow.summarize
+        }
+        let configured = imported ? flow.engine : source.afterEngine
+        if !flow.supportsMatching(using: configured) { flow.match = false }
+        self.flow = flow
+        transcribe = flow.transcribe != .off && (note.utterances.isEmpty || flow.transcribe == .always)
+        replace = transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
+        summarize = flow.summarize && (transcribe || !note.utterances.isEmpty)
+        let compare = flow.canMerge && flow.merge == .astra && note.speakers.count > 1
+        provider = note.localOnly || !(transcribe || summarize || compare) ? .device : configured
+        var options = source.forWorkflow(flow)
+        options.writer = provider.writer ?? (source.writer.isLocal ? source.writer : .extracts)
+        settings = options
+    }
+
+    var label: String {
+        provider == .device ? String(localized: "Run workflow")
+            : String(format: String(localized: "Run workflow · %@"), provider.title)
+    }
+
+    var help: String {
+        if provider == .device { return String(localized: "Run the configured steps on this Mac.") }
+        if transcribe {
+            return String(format: String(localized: "Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply."), provider.title)
+        }
+        return String(format: String(localized: "Reuse the transcript. Send enabled summary text or speaker clips to %@. Usage charges may apply."), provider.title)
+    }
+
+    func makeEngine() throws -> NotebookIntelligence? {
+        guard let writer = provider.writer else { return nil }
+        let choice = CaptureChoice(mode: transcribe ? .after : .recap, writer: writer, confirmed: true)
+        return try choice.plan(in: settings, localOnly: false)?.engine
+    }
+}
+
+extension Workspace {
+    func canProcessAutomaticCall(_ live: LiveSession, app: String) -> Bool {
+        guard !demo, !screenLocked, !settingsPending, !dirty.contains(live.id),
+              !live.automaticProcessingCancelled, live.plan == nil,
+              live.automaticAppID == app, preferences.permitsAutomaticWorkflow(for: app, startedWith: live.settings),
+              let note = meeting(live.id), note.origin == .call, !note.localOnly, note.state == .ready,
+              !note.tracks.isEmpty, note.recap.isEmpty, !note.utterances.contains(where: \.edited)
+        else { return false }
+        return true
+    }
+
+    func runWorkflow(_ note: Meeting, job: RecordingWorkflow) {
+        let id = note.id
+        guard !screenLocked, !demo, session?.id != id, note.state != .recording, !note.tracks.isEmpty else { return }
+        guard meeting(id) == note, job == RecordingWorkflow(note, settings: preferences) else {
+            report(WorkflowError.edited)
+            return
+        }
+        guard job.transcribe || job.summarize || job.flow.measuresAudio || job.flow.shouldArchive(seconds: note.duration)
+                || !note.utterances.isEmpty && (job.flow.canMerge || job.settings.matchVoices) else {
+            sheet = .settings(.workflow)
+            return
+        }
+        run(id, String(localized: "Running workflow")) { [self] in
+            try validateWorkflowSource(note)
+            if selectedID == id { player.close() }
+            try await prepareTracks(id, settings: job.settings)
+            try await compressTracks(id, settings: job.settings)
+            try validateWorkflowSource(note)
+            guard let prepared = meeting(id) else { throw WorkflowError.unavailable }
+            try await processRecording(prepared, job: job)
+        }
+    }
+
+    private func validateWorkflowSource(_ source: Meeting) throws {
+        try Task.checkCancellation()
+        guard !dirty.contains(source.id) else { throw WorkflowError.unsaved }
+        guard !screenLocked, !demo, let current = meeting(source.id), current.localOnly == source.localOnly,
+              current.tracks == source.tracks, current.state == source.state, current.recap == source.recap,
+              current.utterances == source.utterances, current.speakers == source.speakers
+        else { throw WorkflowError.edited }
+    }
+
+    /// Both entry points arrive here after preparing the tracks. Save the transcript
+    /// before secondary requests, keeping the pre-run revision through speaker changes.
+    func processRecording(_ source: Meeting, job: RecordingWorkflow, cues: [SpeakerCue] = [],
+                          engine injected: NotebookIntelligence? = nil) async throws {
+        try validateWorkflowSource(source)
+        let id = source.id
+        guard let vault, !source.tracks.isEmpty, source.state != .recording else { throw IntelligenceFailure.noAudio }
+        guard job.provider == .device || !source.localOnly else { throw IntelligenceFailure.privacy }
+        let options = job.settings
+        let flow = job.flow
+        let engine = try job.provider == .device ? nil : (injected ?? job.makeEngine())
+        let contacts = knownVoices
+        let matching = options.matchVoices && preferences.matchVoices && installed.contains(.speakers) && !contacts.isEmpty
+        let transcriber = FileTranscriber(voices: voices)
+        var raw: TranscriptDraft?
+        var matched = false
+        if job.transcribe {
+            busy[id] = String(localized: "Preparing transcript")
+            let draft: TranscriptDraft
+            if let engine {
+                draft = try await engine.transcribe(source, vault: vault, clipSize: Double(options.transcriptionSeconds),
+                    enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: flow.separate,
+                    continuePairs: options.continuePairs,
+                    preview: engine.supportsTranscriptPreview ? startPreview(source, labels: flow.separate) : nil,
+                    progress: progress(id))
+                raw = draft
+            } else {
+                draft = try await localDraft(source, preferences: options, cues: cues)
+                matched = matching && options.speakerSeparation
+            }
+            try validateWorkflowSource(source)
+            guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
+            guard !matched || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+            updateTranscript(id, draft, replacing: job.replace, complete: false, createExcerpt: false)
+            guard !dirty.contains(id) else { throw WorkflowError.unsaved }
+        }
+
+        guard let note = meeting(id), !note.utterances.isEmpty else {
+            notify(String(localized: "Audio processing complete"))
+            return
+        }
+        let enhanced = options.workflow.voicesEnhanced
+        let unresolved = note.speakers.contains { $0.needsName && $0.voiceSuggestion != true }
+        let cluster = flow.canMerge && installed.contains(.speakers) &&
+            (flow.merge == .local || flow.merge == .automatic && unresolved && options.speakerSeparation)
+        if flow.canMerge && flow.merge == .astra, let engine, note.speakers.count > 1 {
+            guard options.endpoint.acceptsAudio else { throw ModelError.audioUnsupported }
+            let result = try await compareWithAstra(note, engine: engine, vault: vault, enhanced: enhanced)
+            try validateWorkflowSource(note)
+            change(id) { $0.applySpeakerMerges(result.merges, breakdown: result.breakdown, savePrevious: !job.replace) }
+            vectors[id] = nil
+        } else if (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
+            let draft = try await refineModelDraft(note, draft: raw, settings: options, cues: cues, separate: cluster)
+            try validateWorkflowSource(note)
+            matched = cluster && matching
+            guard !matched || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+            let changed = draft.utterances != note.utterances || draft.speakers != note.speakers
+            updateTranscript(id, draft, complete: false, savePrevious: changed && !job.replace)
+        } else if !job.transcribe, cluster, note.speakers.count > 1 {
+            busy[id] = String(localized: "Local voice clustering")
+            let merges = try await transcriber.alignRecording(note, vault: vault, enhanced: enhanced)
+            try validateWorkflowSource(note)
+            change(id) { $0.applySpeakerMerges(merges) }
+            vectors[id] = nil
+        }
+        guard !dirty.contains(id) else { throw WorkflowError.unsaved }
+        if matching && !matched, let current = meeting(id), preferences.matchVoices && contacts == knownVoices {
+            busy[id] = String(localized: "Matching saved voices locally")
+            let result = try await transcriber.rematch(current, vault: vault, contacts: contacts, enhanced: enhanced)
+            try validateWorkflowSource(current)
+            guard contacts == knownVoices, preferences.matchVoices, installed.contains(.speakers) else { throw WorkflowError.edited }
+            change(id) { $0.speakers = result.speakers }
+        }
+        if job.transcribe {
+            change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
+        }
+        if job.summarize, let prepared = meeting(id) {
+            try validateWorkflowSource(prepared)
+            busy[id] = String(localized: "Writing recap")
+            let choice = AnalysisChoice(options, for: prepared)
+            try await generateRecap(id, choice: choice, preferences: options, engine: engine)
+        }
+        try Task.checkCancellation()
+        if job.transcribe { try cleanupAfterSuccess(id) }
+        if !dirty.contains(id) { notify(String(localized: "Workflow complete")) }
+    }
+}

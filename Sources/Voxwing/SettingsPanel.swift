@@ -48,7 +48,11 @@ struct SettingsPanel: View {
                 Form {
                     switch page {
                     case .general: GeneralSettings(app: app)
-                    case .recording: RecordingSettings(app: app)
+                    case .recording:
+                        RecordingSettings(app: app) {
+                            stage = .after
+                            page = .workflow
+                        }
                     case .workflow: WorkflowSettings(app: app, stage: stage, page: $page)
                     case .models: SpeechSettingsPage(app: app)
                     case .intelligence: ProviderSettings(app: app)
@@ -125,6 +129,7 @@ private struct GeneralSettings: View {
 
 private struct RecordingSettings: View {
     @Bindable var app: Workspace
+    let editWorkflow: () -> Void
     @State private var confirmAuto = false
     @State private var showAllowlist = false
     @State private var trusted = ParticipantHints.authorized
@@ -149,6 +154,14 @@ private struct RecordingSettings: View {
                 }
                 if app.preferences.autoStart {
                     Stepper(String(format: String(localized: "Countdown · %@ seconds"), "\(app.preferences.autoDelay)"), value: $app.preferences.autoDelay, in: 5...60, step: 5)
+                    LabeledContent(String(localized: "After recording")) {
+                        Button(action: editWorkflow) {
+                            HStack(spacing: 5) {
+                                Text(app.preferences.automaticCloudEnabled ? app.preferences.automaticEngine.title : WorkflowEngine.device.title)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                        }.buttonStyle(.link).help(String(localized: "Workflow"))
+                    }
                     Hint(String(localized: "Requires an authorized microphone and captures the app’s entire audio output, including other browser tabs."))
                 }
                 TextField(String(localized: "Ignored bundle IDs"), text: $app.preferences.ignoreApps, prompt: Text("com.example.app, …"))

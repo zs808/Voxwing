@@ -113,9 +113,22 @@ extension Workspace {
 
     /// The recorder and file handles have already closed. Finish the last live
     /// clips inside the same cancellable job as the transcript and recap.
-    func finishCapture(_ live: LiveSession) async throws {
+    func finishCapture(_ live: LiveSession, workflowEngine: NotebookIntelligence? = nil) async throws {
         let id = live.id
         guard let plan = live.plan else {
+            if let app = live.automaticAppID, live.settings.automaticEngine != .device {
+                if canProcessAutomaticCall(live, app: app), let note = meeting(id) {
+                    automaticWorkflowJobs.insert(id)
+                    defer { automaticWorkflowJobs.remove(id) }
+                    let job = RecordingWorkflow(note, settings: live.settings, automatic: true)
+                    try await processRecording(note, job: job, cues: live.cues, engine: workflowEngine)
+                    return
+                }
+                if !live.automaticProcessingCancelled && !screenLocked && meeting(id)?.localOnly == false &&
+                    !preferences.automaticCloudEnabled {
+                    notify(String(localized: "Processed locally. Enable automatic calls in Workflow → After recording to use the provider."))
+                }
+            }
             try await finishLocally(id, cues: live.cues, settings: live.settings)
             return
         }

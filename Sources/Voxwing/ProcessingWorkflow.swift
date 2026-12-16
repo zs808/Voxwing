@@ -43,6 +43,10 @@ struct FileWorkflow: Codable, Equatable {
     var measuresAudio: Bool { inspect || enhance != .off }
     var canMerge: Bool { separate && merge != .off }
     var canMatch: Bool { separate && match }
+
+    func supportsMatching(using provider: WorkflowEngine) -> Bool {
+        provider != .openAI || merge == .automatic || merge == .local
+    }
     func shouldArchive(seconds: Double) -> Bool {
         compress == .always || compress == .automatic && seconds >= 30
     }
@@ -74,7 +78,43 @@ struct ProcessingWorkflow: Codable, Equatable {
     func file(for note: Meeting) -> FileWorkflow { note.origin == .imported ? imported : after }
 }
 
+/// A separate, revocable opt-in. Changing providers or extending the allowlist
+/// cannot silently extend the prior grant. Never includes voice references.
+struct AutomaticCallWorkflow: Codable, Equatable {
+    let id: UUID
+    let provider: WorkflowEngine
+    let apps: Set<String>
+
+    func matches(_ settings: Preferences) -> Bool {
+        provider != .device && provider == settings.automaticEngine &&
+            apps == settings.eligibleAutomaticApps && !apps.isEmpty
+    }
+}
+
 extension Preferences {
+    var afterEngine: WorkflowEngine {
+        if liveCaptions && workflow.liveEngine != .device { return workflow.liveEngine }
+        return workflow.after.transcribe == .off ? .device : workflow.after.engine
+    }
+
+    // Countdown recordings never stream to a provider. They need an enabled
+    // transcription step to create text when live captions would require cloud access.
+    var automaticEngine: WorkflowEngine { workflow.after.transcribe == .off ? .device : afterEngine }
+    var eligibleAutomaticApps: Set<String> { automaticApps.filter(allowsAutomaticRecording) }
+
+    var automaticCloudEnabled: Bool {
+        get { automaticCallWorkflow?.matches(self) == true }
+        set {
+            let grant = AutomaticCallWorkflow(id: UUID(), provider: automaticEngine, apps: eligibleAutomaticApps)
+            automaticCallWorkflow = newValue && grant.matches(self) ? grant : nil
+        }
+    }
+
+    func permitsAutomaticWorkflow(for app: String, startedWith snapshot: Preferences) -> Bool {
+        automaticCloudEnabled && allowsAutomaticRecording(app) && snapshot.allowsAutomaticRecording(app)
+            && snapshot.automaticCloudEnabled && automaticCallWorkflow == snapshot.automaticCallWorkflow
+    }
+
     var workflow: ProcessingWorkflow {
         get { processingWorkflow ?? ProcessingWorkflow(migrating: self) }
         set { processingWorkflow = newValue }

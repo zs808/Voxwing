@@ -61,7 +61,7 @@ final class FloatingPanels {
                   owner.sheet == nil, let snapshot, let active = CallDetector.activeCall(app, among: snapshot)
             else { return }
             owner.startRecording(target: .application(active), microphone: true, title: "", event: meeting,
-                                 localOnly: false, followCall: true)
+                                 localOnly: false, followCall: true, automatic: true)
         }
     }
 

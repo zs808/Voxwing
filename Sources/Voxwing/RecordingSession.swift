@@ -28,6 +28,10 @@ final class LiveSession {
     var unresolved = false
     var cues: [SpeakerCue] = []
     var followsCall = false
+    // Following the end of a call is also possible for manual recordings.
+    // Only the allowlist countdown sets this identifier.
+    var automaticAppID: String?
+    private(set) var automaticProcessingCancelled = false
     @ObservationIgnored var listener: Task<Void, Never>?
     @ObservationIgnored var ending: Task<Void, Never>?
 
@@ -44,6 +48,7 @@ final class LiveSession {
     }
 
     func revoke() {
+        automaticProcessingCancelled = true
         delivering = false
         captionTask?.cancel()
         clips?.finish()
@@ -71,7 +76,8 @@ extension Workspace {
     }
 
     func startRecording(target: AudioTarget, microphone: Bool, title: String, event: CalendarMeeting?,
-                        localOnly: Bool, followCall: Bool, choice: CaptureChoice = CaptureChoice()) {
+                        localOnly: Bool, followCall: Bool, choice: CaptureChoice = CaptureChoice(),
+                        automatic: Bool = false) {
         guard let vault, !demo, session == nil, !screenLocked else { return }
         let plan: CapturePlan?
         let saved = preferences.forWorkflow(preferences.workflow.after)
@@ -81,6 +87,9 @@ extension Workspace {
         guard !screenLocked else { return }
         var application: AudioApplication?
         if case .application(let app) = target { application = app }
+        if automatic {
+            guard let application, plan == nil, !localOnly, saved.allowsAutomaticRecording(application.id) else { return }
+        }
         let room = target == .none
         let now = Date()
         let fallback = (room ? String(localized: "Conversation") : String(localized: "Meeting")) + " · " + now.formatted(date: .abbreviated, time: .shortened)
@@ -96,6 +105,7 @@ extension Workspace {
         let live = LiveSession(id: id, app: application, microphone: microphone, room: room,
                                plan: plan, settings: saved)
         live.followsCall = followCall
+        if automatic { live.automaticAppID = application?.id }
         session = live
         player.close()
         if let application, followCall { detector.follow(application) }
