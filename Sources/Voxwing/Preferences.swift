@@ -125,7 +125,10 @@ struct Preferences: Codable, Equatable {
         get { retainPCM ?? false }
         set { retainPCM = newValue }
     }
-    var uploadKbps: Int? { compressAudio && writer == .codex ? compressionKbps : nil }
+    var uploadKbps: Int? {
+        let apiAudio = writer == .openAI && endpoint.api == .responses && endpoint.model == "gpt-6.3-astra"
+        return compressAudio && (writer == .codex || apiAudio) ? compressionKbps : nil
+    }
     var audioClipSeconds: Int = 300
     var theme = DisplayTheme.system
     var floatingControls = true

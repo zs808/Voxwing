@@ -41,6 +41,8 @@ A meeting marked **Private** is excluded from cloud and agent requests. Local AP
 
 Saving a reference does not select it for upload. Select contacts and confirm each import or recording separately. Changing the directory or turning off voice suggestions stops pending requests that use references. Local rematching uses the saved tracks on this Mac.
 
+Only the Codex route can receive selected reference clips. OpenAI API imports send audio clips and the transcript to the API after confirmation. Choosing API for the recap only sends the transcript with speaker codes to the API. Spoken names can appear in the words themselves. **Align speakers across clips on this Mac** uses saved audio locally without retranscribing, enrolling anyone or contacting a provider.
+
 Speech and transcript content can contain names even when speakers are represented by codes. Manual edits to a summary become part of that summary. Check what is in your text before confirming. The separate speech endpoint and the main model can have different data policies.
 
 No cloud provider is selected on first launch. Cloud processing requires confirmation for a single recording or action. The Codex CLI still uses a cloud service. OpenAI generation requests set `store` to false and OpenRouter requests routes that deny data collection. Those flags do not guarantee zero retention. The selected provider's rates, limits and policies apply. Stopping delivery or marking a meeting private can cancel pending work, but cannot undo requests already received.

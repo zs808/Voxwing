@@ -24,6 +24,7 @@ final class LiveSession {
     var interim: [AudioSource: String] = [:]
     var speakerIDs: [AudioSource: String] = [:]
     var referenceSpeakers: [UUID: String] = [:]
+    var nextModelClip = 0
     var unresolved = false
     var cues: [SpeakerCue] = []
     var followsCall = false
@@ -135,6 +136,8 @@ extension Workspace {
     func acceptTurns(_ lines: [VoiceLine], source: AudioSource, in live: LiveSession, references: [KnownVoice]) {
         guard !lines.isEmpty else { live.unresolved = true; return }
         var clipIDs: [Int: String] = [:]
+        let clip = live.nextModelClip
+        live.nextModelClip += 1
         let mine = source == .microphone && !live.room
         change(live.id, delayed: true) { note in
             for line in lines {
@@ -156,7 +159,8 @@ extension Workspace {
                     clipIDs[label] = speaker
                 }
                 let item = Utterance(speaker: speaker, start: line.start, end: line.end, text: line.text,
-                                     track: source == .microphone ? .microphone : .system, overlap: line.overlap)
+                                     track: source == .microphone ? .microphone : .system, overlap: line.overlap,
+                                     modelClip: !mine && line.modelClip != nil ? clip : nil)
                 let index = note.utterances.lastIndex { $0.start <= item.start }.map { $0 + 1 } ?? 0
                 note.utterances.insert(item, at: index)
                 note.duration = max(note.duration, live.elapsed, line.end)

@@ -47,9 +47,15 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 ### Import a recording
 
-Choose **Import files** (Command-O) or drop one audio or video file into the library. **On this Mac** is selected by default. Choose **Astra 6.3** in the same sheet to review optional reference clips and full-track speaker analysis, then confirm and choose **Send and analyze**. Codex transcribes the recording and labels speakers. The recap uses transcript text. Full-track local analysis is selected by default when the speaker model is installed. Multiple files, text and subtitles still import directly on this Mac.
+Choose **Import files** (Command-O) or drop one audio or video file into the library. **On this Mac** is selected by default. Multiple files, text and subtitles import locally. The same sheet offers **Codex · Astra 6.3** and **OpenAI API**. Both can transcribe audio and summarize the resulting text. Select optional voice references only for Codex. Full-track local speaker analysis is selected by default when the speaker model is installed.
 
-For Codex Astra imports, the **Transcript** tab opens automatically. As complete timed phrases arrive, the preview places them at their recording times. You can search the preview or click a timestamp to listen. Gaps can fill in later as other clips finish. The counter shows completed clips on the current track. The final transcript can change wording and speaker labels.
+For API billing, select **OpenAI API** and save your project key to Keychain. To send only text to the API, choose **Use OpenAI API for the recap only** with Codex or an available local speech engine. Changing the route clears confirmation. Review the models and confirm for this file only. See [provider settings](providers.md#openai-api).
+
+For Astra 6.3 through Codex or OpenAI Responses, **Transcript** shows timed phrases as they arrive. Click a timestamp to listen. Gaps can fill in later as other clips finish. Each preview speaker number is local to its clip. The final transcript can change wording and speaker labels.
+
+For a saved recording with audio, choose **More → Align speakers across clips on this Mac**. Voxwing groups anonymous labels using solo speech across the recording. It skips conflicting, named, suggested and manually edited groups. It keeps the transcript text, timing, citations and summary and updates speaker references. A successful merge uses the single previous-transcript slot. Choose **Restore Previous Transcript and Summary** to undo.
+
+**Local excerpts** uses keywords and quotes, with a sample of up to eight questions. To analyze a saved transcript with a model, choose **Summarize**, pick your provider and leave audio and personal notes off. The summary uses the existing text and remains separate from transcription. Model-generated decisions, actions, risks and open questions can link back to the original lines.
 
 The speaker sheet shows whether a name came from an Astra reference or a local match. Local cosine similarity measures closeness between voice vectors. It does not express a probability of correct identification. When the two sources suggest conflicting names, Voxwing leaves the speaker for review.
 

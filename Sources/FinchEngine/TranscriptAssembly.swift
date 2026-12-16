@@ -77,7 +77,7 @@ enum TranscriptAssembly {
             }
             guard let speaker = references[key] else { continue }
             result.utterances.append(Utterance(speaker: speaker, start: line.start, end: line.end,
-                                                text: line.text.trimmed, track: track, overlap: line.overlap))
+                                                text: line.text.trimmed, track: track, overlap: line.overlap, modelClip: line.modelClip))
         }
         applyHints(to: &result, invitees: note.invitees, cues: cues)
         return TranscriptDraft(speakers: result.speakers, utterances: result.utterances, enrollmentVectors: vectors)
@@ -181,7 +181,7 @@ public struct FileTranscriber: Sendable {
                 let speakers = Dictionary(uniqueKeysWithValues: note.speakers.enumerated().map { ($1.id, $0 + 1) })
                 text = turns.map { VoiceText(start: $0.start, end: $0.end, text: $0.text) }
                 original = turns.map { VoiceLine(start: $0.start, end: $0.end, text: $0.text,
-                                                 speakerID: speakers[$0.speaker], overlap: $0.overlap) }
+                                                 speakerID: speakers[$0.speaker], overlap: $0.overlap, modelClip: $0.modelClip) }
             }
             var analysis = VoiceAnalysis(speakers: [], turns: [])
             if separateSpeakers && !(track == .microphone && note.origin == .call) && !text.isEmpty {
@@ -196,12 +196,7 @@ public struct FileTranscriber: Sendable {
             identities[track] = analysis.speakers
             var lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
             if engine == nil && !analysis.turns.isEmpty {
-                // An ambiguous interval should not merge all unassigned phrases into one speaker.
-                for i in lines.indices where lines[i].speakerID == nil {
-                    let l = lines[i]
-                    lines[i] = VoiceLine(start: l.start, end: l.end, text: l.text,
-                                         speakerID: original[i].speakerID.map { -$0 }, overlap: l.overlap)
-                }
+                lines = analysis.alignModelLines(original, attributed: lines)
             }
             if engine != nil && text.isEmpty {
                 warnings.append(String(localized: "No transcript for this track. Audio retained for review: ") + label)

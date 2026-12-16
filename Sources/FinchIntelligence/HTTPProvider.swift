@@ -2,9 +2,9 @@ import Foundation
 
 struct HTTPProvider {
     let configuration: ModelConfiguration
-    let sendRequest: ModelClient.SendRequest
+    let sendRequest: ModelClient.Transport
 
-    func generate(instructions: String, input: String, audioURL: URL?) async throws -> String {
+    func generate(instructions: String, input: String, audioURL: URL?, onDelta: ModelClient.AnswerDelta?) async throws -> String {
         guard !configuration.model.isEmpty else { throw ModelError.missingModel }
         if configuration.provider.isLocal, Self.isCloudAlias(configuration.model) { throw ModelError.localModelUnavailable }
         if configuration.provider == .ollama {
@@ -17,6 +17,11 @@ struct HTTPProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let audio = try AudioClip.load(audioURL)
         var body: [String: Any] = ["model": configuration.model]
+        let streaming = responses && configuration.provider == .openAI && onDelta != nil
+        if streaming {
+            body["stream"] = true
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        }
         if configuration.model == "gpt-6.3-astra", configuration.provider == .openAI {
             if responses { body["reasoning"] = ["effort": "xhigh"] }
             else { body["reasoning_effort"] = "xhigh" }
@@ -45,7 +50,7 @@ struct HTTPProvider {
         }
         if configuration.provider == .openRouter { body["provider"] = ["data_collection": "deny"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
-        let response = try await perform(request)
+        let response = try await perform(request, onDelta: streaming ? onDelta : nil)
         return responses ? try responseText(response) : try chatText(response)
     }
 
@@ -146,10 +151,16 @@ struct HTTPProvider {
         return url
     }
 
-    func perform(_ request: URLRequest) async throws -> [String: Any] {
+    func perform(_ request: URLRequest, onDelta: ModelClient.AnswerDelta? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
-        let (data, status) = try await sendRequest(request)
+        let (data, status) = try await sendRequest(request, onDelta)
         guard (200...299).contains(status) else {
+            if status == 429, configuration.provider == .openAI,
+               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let error = body["error"] as? [String: Any],
+               let code = error["code"] as? String, ["credit_balance_exhausted", "insufficient_quota"].contains(code) {
+                throw ModelError.apiBalance
+            }
             if status == 400, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let error = body["error"] as? [String: Any], error["code"] as? String == "context_length_exceeded" {
                 throw ModelError.contextExceeded
@@ -197,7 +208,7 @@ struct HTTPProvider {
         return text.joined(separator: "\n")
     }
 
-    static func send(_ request: URLRequest) async throws -> (Data, Int) {
+    static func send(_ request: URLRequest, onDelta: ModelClient.AnswerDelta?) async throws -> (Data, Int) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = request.timeoutInterval
         configuration.httpShouldSetCookies = false
@@ -212,11 +223,15 @@ struct HTTPProvider {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw ModelError.invalidResponse }
-        guard (200...299).contains(response.statusCode) || response.statusCode == 400 else {
+        let errorResponse = [400, 429].contains(response.statusCode)
+        guard (200...299).contains(response.statusCode) || errorResponse else {
             return (Data(), response.statusCode)
         }
-        let limit = response.statusCode == 400 ? 65_536 : 8 * 1_024 * 1_024
+        let limit = errorResponse ? 65_536 : 8 * 1_024 * 1_024
         guard response.expectedContentLength <= limit else { throw ModelError.invalidResponse }
+        if let onDelta, !errorResponse, response.mimeType == "text/event-stream" {
+            return (try await ResponsesStream.read(bytes, limit: limit, onDelta: onDelta), response.statusCode)
+        }
         var data = Data()
         for try await byte in bytes {
             guard data.count < limit else { throw ModelError.invalidResponse }

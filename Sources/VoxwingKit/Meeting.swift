@@ -46,9 +46,11 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     public var track: AudioTrack
     public var overlap: Bool
     public var edited: Bool
+    /// Per-track request index for aligning anonymous speakers. Absent in older libraries.
+    public var modelClip: Int?
 
     public init(id: UUID = UUID(), speaker: String, start: Double, end: Double, text: String,
-                track: AudioTrack, overlap: Bool = false, edited: Bool = false) {
+                track: AudioTrack, overlap: Bool = false, edited: Bool = false, modelClip: Int? = nil) {
         self.id = id
         self.speaker = speaker
         self.start = start.isFinite ? max(0, start) : 0
@@ -57,6 +59,7 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
         self.track = track
         self.overlap = overlap
         self.edited = edited
+        self.modelClip = modelClip
     }
 }
 
@@ -249,10 +252,14 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func prepareForNewTranscript() {
-        if !utterances.isEmpty || !recap.isEmpty { previousTranscript = revision }
+        saveTranscriptRevision()
         recap = Recap()
         previousRecap = nil
         transcriptComplete = false
+    }
+
+    public mutating func saveTranscriptRevision() {
+        if !utterances.isEmpty || !recap.isEmpty { previousTranscript = revision }
     }
 
     public mutating func restoreTranscript() {

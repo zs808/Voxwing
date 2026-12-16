@@ -47,11 +47,12 @@ struct ConcurrentTranscriptTests {
         return Int(try #require(buffer.int16ChannelData?[0][0])) - 1
     }
 
-    @Test func twentyOneClipsCompleteOutOfOrderButKeepTheRecordingClock() async throws {
+    @Test(arguments: [ModelProvider.codex, .openAI])
+    func twentyOneClipsCompleteOutOfOrderButKeepTheRecordingClock(provider: ModelProvider) async throws {
         let (vault, note) = try fixture(clips: 21)
         defer { try? FileManager.default.removeItem(at: vault.root) }
         let calls = Mutex(Calls())
-        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "gpt-6.3-astra"),
+        let engine = NotebookIntelligence(config: .init(provider: provider, model: "gpt-6.3-astra", api: .responses),
             audioRequest: { _, _, url, _, delta in
                 let i = try Self.index(url)
                 calls.withLock { $0.begin(i, url) }

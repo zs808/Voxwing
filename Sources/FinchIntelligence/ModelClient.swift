@@ -63,7 +63,7 @@ public struct ModelDescriptor: Sendable, Identifiable, Hashable {
 /// Safe to display. Never forward provider payloads, subprocess output, local paths or keys.
 public enum ModelError: Error, LocalizedError, Equatable {
     case appleUnavailable, appleFailed, codexUnavailable, codexSignature, codexIsolation, codexLogin, codexFailed, codexModel
-    case missingModel, invalidKey, invalidEndpoint, audioUnsupported, invalidAudio, audioTooLarge
+    case missingModel, invalidKey, invalidEndpoint, audioUnsupported, invalidAudio, audioTooLarge, apiBalance
     case invalidLocalEndpoint, localModelUnavailable, localServerUnavailable, ollamaAudio
     case network, http(Int), timedOut, invalidResponse, incomplete, refused, noText, contextExceeded
 
@@ -79,6 +79,7 @@ public enum ModelError: Error, LocalizedError, Equatable {
         case .codexFailed: String(localized: "Codex could not complete this request. Check the CLI version, model ID and usage limits.")
         case .missingModel: String(localized: "Select a model or enter a model ID.")
         case .invalidKey: String(localized: "Enter a valid API key for this provider.")
+        case .apiBalance: String(localized: "Check the OpenAI API balance and spending limits for the organization that issued this key.")
         case .invalidEndpoint: String(localized: "Use an HTTPS API root without credentials, query or fragment. HTTP is allowed on loopback only.")
         case .invalidLocalEndpoint: String(localized: "Use a local server URL with 127.0.0.1, [::1] or localhost and no credentials, query or fragment.")
         case .localModelUnavailable: String(localized: "Choose an installed local chat model. Remote models cannot process local meetings.")
@@ -110,15 +111,17 @@ public struct ModelClient: Sendable {
     typealias SendRequest = @Sendable (URLRequest) async throws -> (Data, Int)
 
     let configuration: ModelConfiguration
-    let sendRequest: SendRequest
+    typealias Transport = @Sendable (URLRequest, AnswerDelta?) async throws -> (Data, Int)
+    let sendRequest: Transport
 
     public init(configuration: ModelConfiguration) {
-        self.init(configuration: configuration, sendRequest: HTTPProvider.send)
+        self.configuration = configuration
+        self.sendRequest = HTTPProvider.send
     }
 
     init(configuration: ModelConfiguration, sendRequest: @escaping SendRequest) {
         self.configuration = configuration
-        self.sendRequest = sendRequest
+        self.sendRequest = { request, _ in try await sendRequest(request) }
     }
 
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
@@ -169,7 +172,7 @@ public struct ModelClient: Sendable {
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)
-                    .generate(instructions: instructions, input: input, audioURL: audioURL)
+                    .generate(instructions: instructions, input: input, audioURL: audioURL, onDelta: onDelta)
             }
             let text = result.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw ModelError.noText }
@@ -192,7 +195,7 @@ public struct ModelClient: Sendable {
     }
 
     func requesting<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-        if configuration.provider == .codex {
+        if configuration.provider == .codex || configuration.provider == .openAI {
             return try await CodexSessionPool.shared.withSlot { try await self.timedRequest(operation) }
         }
         return try await timedRequest(operation)

@@ -52,7 +52,7 @@ public actor VoiceEngine {
             // a conversation. Sample every 0.5 s there, retaining the library's
             // 2 s stride and bounded work per minute for long recordings.
             var config = OfflineDiarizerConfig.default
-            if duration < 30 { config.segmentationStepRatio = 0.05 }
+            if duration < 90 { config.segmentationStepRatio = 0.05 }
             config.exposeChunkEmbeddings = true
             let manager = OfflineDiarizerManager(config: config)
             manager.initialize(models: try LocalDiarizer.load(directory))

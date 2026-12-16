@@ -1,6 +1,16 @@
 import FinchEngine
 import SwiftUI
 
+private struct MeetingActionLabel: View {
+    let text: String
+    let symbol: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Label(text, systemImage: symbol).foregroundStyle(scheme == .dark ? Color.white : Color.primary)
+    }
+}
+
 struct MeetingDetail: View {
     @Bindable var app: Workspace
     let note: Meeting
@@ -17,11 +27,13 @@ struct MeetingDetail: View {
                 Spacer(minLength: 0)
                 if live == nil && !(app.tab == .transcript && app.previews[note.id] != nil) {
                     if app.tab == .transcript && !note.tracks.isEmpty {
-                        Button(String(localized: "Transcribe"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
-                            .buttonStyle(.glass).disabled(busy)
+                        Button { app.sheet = .transcribe(note.id) } label: {
+                            MeetingActionLabel(text: String(localized: "Transcribe"), symbol: "waveform")
+                        }.buttonStyle(.glass).disabled(busy)
                     } else if app.tab != .ask {
-                        Button(String(localized: "Summarize"), systemImage: "sparkles") { app.sheet = .recap(note.id) }
-                            .buttonStyle(.glass).disabled(busy)
+                        Button { app.sheet = .recap(note.id) } label: {
+                            MeetingActionLabel(text: String(localized: "Summarize"), symbol: "sparkles")
+                        }.buttonStyle(.glass).disabled(busy)
                     }
                 }
             }.controlSize(.large).padding(.bottom, 15)
@@ -163,6 +175,9 @@ struct SummaryView: View {
                         SmallAction(title: String(localized: "Edit overview"), symbol: "pencil") { app.sheet = .editRecap(note.id) }.disabled(!editable)
                         SmallAction(title: String(localized: "Copy summary"), symbol: "doc.on.doc") { app.copy(note.summaryText) }.disabled(note.recap.isEmpty)
                     }
+                    if !note.utterances.isEmpty && note.recap.generatedBy == String(localized: "Local excerpts") {
+                        Hint(String(localized: "Local excerpts use keywords from the transcript. Choose Summarize to generate a model recap from the existing text."))
+                    }
                     if !note.recap.overview.isEmpty {
                         MentionText(app: app, note: note, text: note.recap.overview)
                             .font(.system(size: 15)).lineSpacing(5).padding(.top, -3)
@@ -178,9 +193,13 @@ struct SummaryView: View {
                     }
                     if !note.bookmarks.isEmpty { BookmarksView(app: app, note: note).padding(.top, 9) }
                     HStack {
-                        Button(String(localized: "Add an item"), systemImage: "plus") { app.sheet = .editItem(note.id, nil) }.disabled(!editable)
+                        Button { app.sheet = .editItem(note.id, nil) } label: {
+                            MeetingActionLabel(text: String(localized: "Add an item"), symbol: "plus")
+                        }.disabled(!editable)
                         Spacer()
-                        Button(String(localized: "Copy follow-up"), systemImage: "envelope") { app.copy(note.followUp) }.disabled(note.recap.isEmpty)
+                        Button { app.copy(note.followUp) } label: {
+                            MeetingActionLabel(text: String(localized: "Copy follow-up"), symbol: "envelope")
+                        }.disabled(note.recap.isEmpty)
                     }.buttonStyle(.glass).padding(.top, 9)
                 }.padding(.vertical, 18).padding(.horizontal, 2).frame(maxWidth: .infinity, alignment: .leading)
             }

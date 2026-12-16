@@ -63,13 +63,16 @@ public struct VoiceLine: Equatable, Sendable {
     public let speakerID: Int?
     /// True if multiple distinct speakers were active simultaneously during this interval.
     public let overlap: Bool
+    /// Present only when the provider assigned a speaker within this request.
+    public let modelClip: Int?
 
-    public init(start: Double, end: Double, text: String, speakerID: Int? = nil, overlap: Bool = false) {
+    public init(start: Double, end: Double, text: String, speakerID: Int? = nil, overlap: Bool = false, modelClip: Int? = nil) {
         self.start = start
         self.end = end
         self.text = text
         self.speakerID = speakerID
         self.overlap = overlap
+        self.modelClip = modelClip
     }
 }
 

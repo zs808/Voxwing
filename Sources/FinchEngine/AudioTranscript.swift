@@ -120,7 +120,7 @@ enum AudioTranscript {
             // when a response happens to use a reference code we never offered.
             if voices[who] == nil { voices[who] = clip * 5_001 + voices.count - referenceCount + 1 }
             return VoiceLine(start: range.lowerBound + part.start, end: min(range.upperBound, range.lowerBound + part.end),
-                             text: phrase, speakerID: voices[who])
+                             text: phrase, speakerID: voices[who], modelClip: who.isEmpty ? nil : clip)
         }
     }
 }

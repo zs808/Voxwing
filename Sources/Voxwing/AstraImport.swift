@@ -30,50 +30,132 @@ struct ReferencePicker: View {
 }
 
 struct ImportChoice {
-    var useAstra = false {
+    enum Source { case local, codex, openAI }
+    var source: Source = .local {
         didSet {
-            guard useAstra != oldValue else { return }
+            guard source != oldValue else { return }
             selected = []
+            apiRecap = false
             confirmed = false
         }
+    }
+    var apiRecap = false {
+        didSet { if apiRecap != oldValue { confirmed = false } }
     }
     var selected: Set<UUID> = [] {
         didSet { if selected != oldValue { confirmed = false } }
     }
     var separate = false
     var confirmed = false
-    var canImport: Bool { !useAstra || confirmed }
+    var usesAPI: Bool { source == .openAI || apiRecap }
+    var sendsData: Bool { source != .local || apiRecap }
+    var canImport: Bool { (source == .codex || selected.isEmpty) && (!sendsData || confirmed) }
+
+    /// Resolve both providers before copying or sending the recording. Never
+    /// switch a failed API request over to the user's ChatGPT allowance.
+    func plan(in settings: Preferences, contacts: [KnownVoice], speakersInstalled: Bool) throws -> ImportPlan? {
+        guard canImport else { throw IntelligenceFailure.privacy }
+        guard sendsData else { return nil }
+        var options = settings
+        if source == .codex {
+            options.writer = .codex
+            options.endpoint.model = "gpt-6.3-astra"
+        }
+        if source != .local { options.speakerSeparation = separate && speakersInstalled }
+        let choice = CaptureChoice(mode: source == .local ? .recap : .after,
+                                   writer: source == .codex ? .codex : .openAI,
+                                   confirmed: confirmed, referenceIDs: selected)
+        guard let primary = try choice.plan(in: options, localOnly: false, contacts: contacts)
+        else { throw IntelligenceFailure.privacy }
+        if source == .codex && apiRecap {
+            let summary = CaptureChoice(mode: .recap, writer: .openAI, confirmed: confirmed)
+            guard let api = try summary.plan(in: settings, localOnly: false) else { throw ModelError.missingModel }
+            return ImportPlan(primary: primary, recap: api.engine)
+        }
+        return ImportPlan(primary: primary, recap: primary.engine)
+    }
+}
+
+struct ImportPlan {
+    let primary: CapturePlan
+    let recap: NotebookIntelligence
 }
 
 struct ImportSheet: View {
     let app: Workspace
     let source: URL
     @State private var choice: ImportChoice
+    @State private var hasKey = false
+    @State private var key = ""
+    @State private var keyError: String?
 
-    init(app: Workspace, source: URL, useAstra: Bool = false) {
+    init(app: Workspace, source: URL, processing: ImportChoice.Source = .local) {
         self.app = app
         self.source = source
-        _choice = State(initialValue: ImportChoice(useAstra: useAstra, separate: app.installed.contains(.speakers)))
+        _choice = State(initialValue: ImportChoice(source: processing, separate: app.installed.contains(.speakers)))
+    }
+
+    private var apiSettings: Preferences {
+        var options = app.preferences
+        options.writer = .openAI
+        return options
+    }
+
+    private var localAvailable: Bool {
+        app.preferences.parakeet ? app.installed.contains(.parakeet) : app.speechStatus == .installed
+    }
+
+    private var ready: Bool {
+        guard choice.canImport, !app.screenLocked, !app.demo else { return false }
+        guard choice.usesAPI else { return true }
+        return hasKey && apiSettings.endpoint.model.nonEmpty != nil &&
+            (choice.source != .openAI || apiSettings.endpoint.transcriptionModel.nonEmpty != nil) &&
+            (choice.source != .local || localAvailable)
     }
 
     var body: some View {
         EditorSheet(title: String(localized: "Import files"), icon: "square.and.arrow.down",
-                    action: choice.useAstra ? String(localized: "Send and analyze") : String(localized: "Import"),
-                    enabled: choice.canImport && !app.screenLocked && !app.demo, width: 510,
+                    action: choice.sendsData ? String(localized: "Send and analyze") : String(localized: "Import"),
+                    enabled: ready, width: 510,
                     commit: { app.confirmImport(source, choice: choice) }) {
             Label(source.lastPathComponent, systemImage: "waveform")
                 .lineLimit(1).truncationMode(.middle).help(source.lastPathComponent)
-            Picker(String(localized: "Processing"), selection: $choice.useAstra) {
-                Text(String(localized: "On this Mac")).tag(false)
-                Text(verbatim: "Astra 6.3").tag(true)
+            Picker(String(localized: "Processing"), selection: $choice.source) {
+                Text(String(localized: "On this Mac")).tag(ImportChoice.Source.local)
+                Text(verbatim: "Codex · Astra 6.3").tag(ImportChoice.Source.codex)
+                Text(verbatim: "OpenAI API").tag(ImportChoice.Source.openAI)
             }.pickerStyle(.segmented).labelsHidden()
-            if choice.useAstra {
-                astraOptions
-            } else {
+            if choice.source == .local {
                 Label(localEngine, systemImage: "lock.shield").foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle(String(localized: "Analyze the full track locally for speakers"), isOn: $choice.separate)
+                    .disabled(!app.installed.contains(.speakers))
+                if choice.source == .codex && app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
+                    ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
+                }
+            }
+            if choice.source == .codex || (choice.source == .local && localAvailable) {
+                Toggle(String(localized: "Use OpenAI API for the recap only"), isOn: $choice.apiRecap)
+            }
+            if choice.sendsData {
+                Divider()
+                cloudOptions
             }
         }
+        .onChange(of: apiSettings.endpoint) { _, _ in choice.confirmed = false }
+        .onChange(of: localAvailable) { _, available in
+            if !available && choice.source == .local { choice.apiRecap = false }
+        }
+        .task(id: choice.usesAPI) {
+            hasKey = false
+            key = ""
+            keyError = nil
+            guard choice.usesAPI, !app.demo, !app.screenLocked else { return }
+            do { hasKey = try !SecureStore.readString(apiSettings.keyAccount).isEmpty }
+            catch { keyError = error.localizedDescription }
+        }
+        .onDisappear { key = "" }
         .onChange(of: app.knownVoices) { _, _ in choice.selected = []; choice.confirmed = false }
         .onChange(of: app.preferences.matchVoices) { _, _ in choice.selected = []; choice.confirmed = false }
     }
@@ -87,22 +169,60 @@ struct ImportSheet: View {
         return String(localized: "Save audio and choose an engine later")
     }
 
-    @ViewBuilder private var astraOptions: some View {
-        Toggle(String(localized: "Analyze the full track locally for speakers"), isOn: $choice.separate)
-            .disabled(!app.installed.contains(.speakers))
-        if app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
-            ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
+    private var consent: String {
+        switch choice.source {
+        case .local: String(localized: "I have permission to send the transcript to the OpenAI API.")
+        case .openAI: String(localized: "I have permission to send this recording and its transcript to the OpenAI API.")
+        case .codex: choice.apiRecap
+            ? String(localized: "I can send audio and selected samples to Codex and the transcript to the OpenAI API.")
+            : String(localized: "I have permission to send this recording and any selected samples to Codex.")
         }
-        Divider()
+    }
+
+    private var cloudOptions: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label(String(localized: "Cloud request · ") + Writer.codex.title, systemImage: "cloud").font(.headline)
-                Spacer()
-                Text(verbatim: "gpt-6.3-astra · xhigh").font(.caption.monospaced()).foregroundStyle(.secondary)
+            if choice.source == .codex {
+                modelLabel("Codex", model: "gpt-6.3-astra")
             }
-            Hint(String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply."))
-            Toggle(String(localized: "I have permission to send this recording and any selected samples to Codex."), isOn: $choice.confirmed)
+            if choice.usesAPI {
+                let endpoint = apiSettings.endpoint
+                if choice.source == .openAI, let speech = endpoint.speech {
+                    modelLabel(String(localized: "Speech model"), model: speech.model)
+                }
+                modelLabel("OpenAI API", model: endpoint.model)
+                if !hasKey { saveKeyRow }
+                Hint(choice.source == .openAI
+                     ? String(localized: "The API transcribes audio clips and summarizes the transcript. Voice references stay on this Mac. API charges may apply after credits run out.")
+                     : String(localized: "Only the transcript goes to the OpenAI API for the recap. API charges may apply after credits run out."))
+            } else {
+                Hint(String(localized: "Send audio in clips for transcription and speaker labels. The recap uses the transcript with speaker codes, without another audio upload. Usage charges may apply."))
+            }
+            Toggle(consent, isOn: $choice.confirmed)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func modelLabel(_ title: String, model: String) -> some View {
+        HStack {
+            Label(title, systemImage: "cloud").font(.headline)
+            Spacer()
+            Text(verbatim: model == "gpt-6.3-astra" ? "\(model) · xhigh" : model)
+                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).help(model)
+        }
+    }
+
+    @ViewBuilder private var saveKeyRow: some View {
+        HStack {
+            SecureField(String(localized: "OpenAI API key"), text: $key).textFieldStyle(.roundedBorder)
+            Button(String(localized: "Save to Keychain")) {
+                guard !app.demo, !app.screenLocked, !key.trimmed.isEmpty else { return }
+                do {
+                    try SecureStore.setString(key.trimmed, account: apiSettings.keyAccount)
+                    key = ""
+                    hasKey = true
+                } catch { keyError = error.localizedDescription }
+            }.buttonStyle(.bordered).disabled(key.trimmed.isEmpty || app.demo || app.screenLocked)
+        }
+        if let keyError { Hint(keyError) }
     }
 }

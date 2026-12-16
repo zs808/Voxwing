@@ -104,6 +104,31 @@ struct VoiceTimeline {
             start: item.start, end: item.end, text: item.text, speakerID: speaker?.key, overlap: overlap)
     }
 
+    /// Count the union of the model speaker's intervals. Silence, overlapping
+    /// voices and duplicate timestamps cannot increase the winning vote.
+    func dominantVoice(in phrases: [VoiceLine]) -> Int? {
+        var previousEnd = 0.0
+        var duration = 0.0
+        var votes: [Int: Double] = [:]
+        for phrase in phrases.sorted(by: { $0.start < $1.start }) where !phrase.overlap {
+            let start = max(phrase.start, previousEnd)
+            guard phrase.start.isFinite, phrase.end.isFinite, phrase.end > start else { continue }
+            previousEnd = phrase.end
+            duration += phrase.end - start
+            for span in intervals[firstEnding(after: start)...] {
+                guard span.start < phrase.end else { break }
+                if let id = span.solo {
+                    votes[id, default: 0] += min(span.end, phrase.end) - max(span.start, start)
+                }
+            }
+        }
+        let total = votes.values.reduce(0, +)
+        guard let best = votes.max(by: { $0.value < $1.value }),
+              best.value >= VoiceMatcher.minimumSoloSeconds,
+              best.value >= 0.8 * total, best.value >= 0.4 * duration else { return nil }
+        return best.key
+    }
+
     private func firstEnding(after time: Double) -> Int {
         var low = 0
         var high = intervals.count
@@ -127,7 +152,7 @@ extension VoiceLine {
             guard let last = result.last, last.speakerID == line.speakerID,
                 line.start >= last.start, line.start - last.end < 0.9,
                 line.end - last.start < 15, last.text.count < 150,
-                last.text.last.map({ !".?!…。？！".contains($0) }) == true
+                line.modelClip == last.modelClip, last.text.last.map({ !".?!…。？！".contains($0) }) == true
             else {
                 result.append(line)
                 continue
@@ -138,7 +163,7 @@ extension VoiceLine {
             let separator = adjacentHan || punctuation ? "" : " "
             result[result.count - 1] = VoiceLine(
                 start: last.start, end: max(last.end, line.end), text: last.text + separator + line.text,
-                speakerID: last.speakerID, overlap: last.overlap || line.overlap)
+                speakerID: last.speakerID, overlap: last.overlap || line.overlap, modelClip: last.modelClip)
         }
         return result
     }

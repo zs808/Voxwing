@@ -154,6 +154,13 @@ public struct NotebookIntelligence: Sendable {
         let instructions = """
         \(Self.rules)
         \(template) \(language)
+        Write a concise meeting record in natural prose. Explain the main issue, outcome and remaining obstacle
+        in the overview. Synthesize across speakers. Remove filler, repetition, false starts and small talk.
+        Use "decision" only for an explicit agreement or final choice, never a causal statement or a proposal.
+        For each "action", state the concrete deliverable. Include owner and due date only if explicitly assigned.
+        Use "question" only for material issues that still need an answer. Omit rhetorical or resolved questions.
+        Describe a risk's impact and any agreed mitigation. Preserve exact technical terms, amounts and constraints.
+        Do not infer identities from roles or merge speaker codes. Never repeat the overview as a list item.
         Return only JSON with this shape:
         {"overview":"A brief, concrete recap.","items":[{"kind":"action","body":"Send the map","owner":"p1","line":2,"due":"Friday"}]}
         Kinds: decision, action, question, topic, risk. Use only material points. An owner must be an existing
@@ -226,7 +233,13 @@ public struct NotebookIntelligence: Sendable {
         let chunks = Self.split(rows, maxCharacters: limit)
         if chunks.count == 1 {
             let allowed = Set(parts.flatMap(\.items).compactMap { $0.citation.flatMap { indices[$0] } })
-            let merged = try await part(instructions: instructions + "\nCombine all sections, preserving distinct commitments and deadlines.",
+            let merged = try await part(instructions: instructions + """
+
+                Combine all sections chronologically into one meeting record. Each item starts with its original
+                line number or ? if unavailable, then owner code, kind and details. Keep the original evidence
+                number. Remove duplicate items and resolved questions, reconcile later corrections, and preserve
+                distinct commitments and deadlines. Never invent a conclusion to resolve conflicting statements.
+                """,
                                         input: chunks[0], audio: nil, meeting: meeting, lines: allowed)
             if !merged.items.isEmpty { return merged }
             var withSources = merged

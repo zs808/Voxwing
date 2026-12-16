@@ -103,6 +103,28 @@ extension Workspace {
         knownVoices = updated
     }
 
+    func alignSpeakers(_ id: UUID) {
+        guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
+              installed.contains(.speakers), !note.tracks.isEmpty, !note.utterances.isEmpty else { return }
+        run(id, String(localized: "Aligning speakers on this Mac")) { [self] in
+            let merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault)
+            try Task.checkCancellation()
+            guard !screenLocked, installed.contains(.speakers), meeting(id) == note else { throw WorkflowError.edited }
+            guard !merges.isEmpty else {
+                notify(String(localized: "No clear cross-clip matches. The transcript is unchanged."))
+                return
+            }
+            change(id) { current in
+                current.saveTranscriptRevision()
+                for (source, target) in merges { current.mergeSpeaker(source, into: target) }
+            }
+            vectors[id] = nil
+            answers[id] = nil
+            answers[libraryChat] = nil
+            notify(String(format: String(localized: "Merged %@ speaker labels. Restore the previous transcript to undo."), "\(merges.count)"))
+        }
+    }
+
     func rematchVoices(_ id: UUID) {
         guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
               installed.contains(.speakers), preferences.matchVoices, !knownVoices.isEmpty else { return }

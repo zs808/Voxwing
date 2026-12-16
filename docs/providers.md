@@ -43,13 +43,17 @@ Only `127.0.0.1`, `localhost` and `[::1]` are accepted. Voxwing uses numeric loo
 
 Voxwing requests **xhigh** reasoning for GPT-6.3 Astra, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and switch from **On this Mac** to **Astra 6.3**. This path and the Codex Astra recording workflows can include up to six approved reference clips. Voxwing sends them in order before each applicable audio clip, excluding the personal microphone track in a call.
 
-Saved recordings and post-call transcription with Codex Astra can process up to five clips concurrently. All Codex requests share five slots across the app, including recaps and live requests. Quota and rate limits still apply. When streaming events are unavailable the preview updates when each clip finishes. Cancelling stops queued work and discards the temporary preview. Requests already sent may still count toward usage.
+Saved recordings and post-call transcription with Astra 6.3 through Codex or OpenAI Responses can process up to five clips concurrently. Codex and OpenAI API requests share five slots across the app, including recaps and live requests. Quota and rate limits still apply. Cancelling stops queued work and discards the temporary preview. Requests already sent may still count toward usage.
 
 During live Astra captioning, Voxwing defers local speaker analysis until recording stops. If every remote or in-room turn matches a selected reference, it reuses the live text and labels for the recap. An unresolved turn triggers a local pass over the saved audio with the speaker model. If that model is unavailable, check the warning and the original clip labels. Only the explicit full-pass option sends the tracks to the provider again. Late or failed captions can leave gaps, so review the transcript before deleting audio.
 
 The CLI manages its own sign-in. Voxwing uses its stdio app-server with an ephemeral, read-only session, no execution environments and no approved tools. It checks the binary signature and session properties and stops if isolation cannot be verified. Codex calls use your ChatGPT allowance. This integration depends on experimental app-server fields and macOS `sandbox-exec`. CLI changes can require a Voxwing update. The tested CLI version is `0.177.4`.
 
 ### OpenAI API
+
+The single-recording import sheet reads the OpenAI settings independently of the default provider. It defaults to `gpt-6.3-astra` with Responses and xhigh reasoning. With compression enabled, this path uses MP3 clips when available and falls back to WAV. Responses streaming previews are provisional until completion. A truncated stream fails without resending the clip. The recap reuses the transcript. The app never switches to Codex automatically when the API key fails or credits run out.
+
+Use a project key from the organization holding the [API credits](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing). The app does not know the remaining grant balance or enforce a spending cap. Paid credits may be used after a grant is exhausted. The app does not change data-sharing or billing settings.
 
 Select **OpenAI API**, save your key and choose **Responses** for `gpt-6.3-astra` if available. Use **Chat Completions** for models that accept nested `input_audio` parts. For a separate transcription service, enable **Use a separate transcription model**, enter `gpt-transcribe` and select **Text**. The main model can then be text-only. Check [audio input](https://developers.openai.com/api/docs/guides/audio/) and [transcription formats](https://developers.openai.com/api/docs/guides/speech-to-text/) for your model.
 

@@ -127,23 +127,14 @@ extension Workspace {
     func confirmImport(_ source: URL, choice: ImportChoice) {
         guard case .importRecording(let pending) = sheet, pending == source,
               !demo, !screenLocked, hasBooted, vault != nil, choice.canImport else { return }
-        if !choice.useAstra {
+        do {
+            let plan = try choice.plan(in: preferences, contacts: knownVoices, speakersInstalled: installed.contains(.speakers))
             sheet = nil
-            processImports([source])
-            return
-        }
-        let people = knownVoices.filter { choice.selected.contains($0.id) && $0.referenceMP3 != nil }
-        guard people.count == choice.selected.count, people.count <= 6,
-              preferences.matchVoices || people.isEmpty else { return }
-        var options = preferences
-        options.writer = .codex
-        options.endpoint.model = "gpt-6.3-astra"
-        options.speakerSeparation = choice.separate && installed.contains(.speakers)
-        sheet = nil
-        processImports([source], astra: options, references: people)
+            processImports([source], plan: plan)
+        } catch { report(error) }
     }
 
-    private func processImports(_ urls: [URL], astra: Preferences? = nil, references: [KnownVoice] = []) {
+    private func processImports(_ urls: [URL], plan: ImportPlan? = nil) {
         guard hasBooted, !screenLocked, let vault else { return }
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
@@ -160,8 +151,9 @@ extension Workspace {
             note.state = .interrupted
             guard insert(note) else { continue }
             let id = note.id
-            show(id, tab: astra == nil ? .summary : .transcript)
+            show(id, tab: plan == nil ? .summary : .transcript)
             run(id, String(localized: "Importing audio")) { [self] in
+                let references = plan?.primary.references ?? []
                 if !references.isEmpty { referenceJobs.insert(id) }
                 defer { referenceJobs.remove(id) }
                 let url = vault.audio(.imported, for: id)
@@ -183,18 +175,20 @@ extension Workspace {
                     throw error
                 }
                 try Task.checkCancellation()
-                if let astra {
-                    guard !demo, !screenLocked, let config = try astra.configuration() else { throw WorkflowError.unavailable }
+                if let plan {
+                    let options = plan.primary.options
+                    guard !demo, !screenLocked else { throw WorkflowError.unavailable }
                     guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.contains))
                     else { throw IntelligenceFailure.privacy }
-                    let engine = NotebookIntelligence(config: config, uploadKbps: astra.uploadKbps, references: references)
                     do {
-                        try await analyzeImport(id, options: astra, engine: engine, names: references.map(\.name))
+                        try await analyzeImport(id, options: options,
+                            engine: plan.primary.mode == .recap ? nil : plan.primary.engine,
+                            names: references.map(\.name), recapEngine: plan.recap)
                     } catch {
-                        if !Task.isCancelled { try await compressTracks(id, settings: astra) }
+                        if !Task.isCancelled { try await compressTracks(id, settings: options) }
                         throw error
                     }
-                    try await compressTracks(id, settings: astra)
+                    try await compressTracks(id, settings: options)
                     try cleanupAfterSuccess(id)
                 } else {
                     try await compressTracks(id, settings: preferences)
@@ -204,12 +198,18 @@ extension Workspace {
         }
     }
 
-    func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence, names: [String] = []) async throws {
+    func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence?,
+                       names: [String] = [], recapEngine: NotebookIntelligence) async throws {
         try Task.checkCancellation()
         guard !demo, !screenLocked, let vault, let note = meeting(id), !note.localOnly, note.origin == .imported,
               note.utterances.isEmpty, note.recap.isEmpty else { throw WorkflowError.unavailable }
-        let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
-                                              preview: startPreview(note, names: names), progress: progress(id))
+        let raw: TranscriptDraft
+        if let engine {
+            raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
+                preview: engine.supportsTranscriptPreview ? startPreview(note, names: names) : nil, progress: progress(id))
+        } else {
+            raw = try await localDraft(note, preferences: options, cues: [])
+        }
         try Task.checkCancellation()
         guard !screenLocked, let current = meeting(id), !current.localOnly, current.utterances.isEmpty,
               current.speakers == note.speakers, current.recap == note.recap else { throw WorkflowError.edited }
@@ -218,9 +218,9 @@ extension Workspace {
         let contacts = knownVoices
         let match = options.matchVoices && preferences.matchVoices
         var draft = raw
-        if options.speakerSeparation {
+        if engine != nil && options.speakerSeparation {
             draft = try await FileTranscriber(voices: voices).refine(raw.applying(to: note), vault: vault,
-                separateSpeakers: true, profiles: match ? contacts : [], progress: progress(id))
+                separateSpeakers: true, profiles: match ? contacts : [], wordTracks: raw.wordTracks, progress: progress(id))
             draft.warnings += raw.warnings
         }
         try Task.checkCancellation()
@@ -231,8 +231,9 @@ extension Workspace {
         guard let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
-        let recap = try await engine.summarize(saved, options: RecapOptions(mode: .transcript, language: options.language),
-                                               progress: progress(id))
+        let summary = RecapOptions(mode: .transcript, template: options.template, custom: options.instructions,
+                                   language: options.language)
+        let recap = try await recapEngine.summarize(saved, options: summary, progress: progress(id))
         try Task.checkCancellation()
         guard !screenLocked, let final = meeting(id), !final.localOnly, final.recap == saved.recap,
               final.utterances == saved.utterances, final.speakers == saved.speakers else { throw WorkflowError.edited }

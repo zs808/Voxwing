@@ -3,6 +3,21 @@ import Testing
 @testable import VoxwingKit
 
 @Suite struct ContentTests {
+    @Test func punctuationAloneDoesNotFloodTheLocalRecap() throws {
+        let rows = (1...335).map { "问题\($0)？" } + ["我负责跟进。"]
+        let note = try TextImport.parse(rows.joined(separator: "\n"), title: "Meeting", extension: "txt")
+        let result = LocalExtract.recap(for: note)
+        #expect(result.items.filter { $0.kind == .question }.count == 8)
+        #expect(result.items.last?.kind == .action && note.utterances.count == 336)
+    }
+
+    @Test func localDecisionsNeedAnExplicitCommitmentAndDoNotRepeatInOverview() throws {
+        let note = try TextImport.parse("这个参数决定显示范围。\n我们决定采用新方案。\n明天开始准备。", title: "会议", extension: "txt")
+        let recap = LocalExtract.recap(for: note)
+        #expect(recap.items.filter { $0.kind == .decision }.map(\.body) == ["我们决定采用新方案。"])
+        #expect(!recap.overview.contains("我们决定采用新方案"))
+    }
+
     @Test func localQuestionsUseOpenTasksAndSkipMatchesOnAuxiliaryWords() throws {
         var note = try TextImport.parse("Ari: I will test the build.\nBea: I will use a bicycle.\nAri: Who will monitor the weekend?", title: "Test", extension: "txt")
         note.recap = LocalExtract.recap(for: note)

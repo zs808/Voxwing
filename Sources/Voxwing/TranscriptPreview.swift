@@ -49,8 +49,8 @@ import SwiftUI
             } else {
                 if speakers[speaker] == nil { speakers[speaker] = speakers.count }
                 let localIndex = speakers[speaker] ?? 0
-                color = names.count + localIndex
-                label = String(format: String(localized: "Speaker %@"), "\(localIndex + 1)")
+                color = names.count + localIndex + clip.index
+                label = String(format: String(localized: "Clip %@ · Speaker %@"), "\(clip.index + 1)", "\(localIndex + 1)")
             }
             return Row(id: Row.ID(key: key, position: position), line: line, label: label, color: color)
         }
@@ -105,8 +105,10 @@ struct TranscriptPreviewView: View {
                             Button(ClockText.time(row.line.start)) { app.play(note, from: row.line.start) }
                                 .buttonStyle(.plain).font(.system(.caption, design: .monospaced))
                                 .help(String(localized: "Play from here"))
-                            Text(String(format: String(localized: "Clip %@"), "\(row.id.key.index + 1)"))
-                                .font(.caption)
+                            if (row.line.speakerID ?? 0) < 0 || (note.origin == .call && row.id.key.track == .microphone) {
+                                Text(String(format: String(localized: "Clip %@"), "\(row.id.key.index + 1)"))
+                                    .font(.caption)
+                            }
                         }.foregroundStyle(.secondary)
                         Text(row.line.text).font(.system(size: 15)).lineSpacing(4)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

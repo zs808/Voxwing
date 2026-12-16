@@ -86,7 +86,8 @@ extension NotebookIntelligence {
     public typealias Preview = @Sendable (TranscriptClip) -> Void
 
     public var supportsTranscriptPreview: Bool {
-        config.provider == .codex && config.model == "gpt-6.3-astra" && config.speech == nil
+        config.model == "gpt-6.3-astra" && config.speech == nil &&
+            (config.provider == .codex || (config.provider == .openAI && config.api == .responses))
     }
 
     func transcribeTrack(_ track: AudioTrack, url: URL, ranges: [Range<Double>], mine: Bool, scratch: URL,

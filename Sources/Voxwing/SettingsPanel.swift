@@ -125,9 +125,9 @@ private struct RecordingSettings: View {
                     Text(String(localized: "High · 48 kbps")).tag(48)
                 }
                 Toggle(String(localized: "Also keep uncompressed tracks"), isOn: $app.preferences.keepOriginal)
-                Hint(String(localized: "New tracks use AAC. Imported source files are unchanged. Codex receives MP3 when available, otherwise WAV."))
+                Hint(String(localized: "New tracks use AAC. Source files are unchanged. Astra 6.3 uses MP3 when available, otherwise WAV."))
                 if AudioCompression.lame == nil {
-                    Hint(String(localized: "Install LAME with Homebrew to enable MP3 for Codex."))
+                    Hint(String(localized: "Install LAME with Homebrew to enable MP3 for Astra 6.3."))
                 }
             }
         }

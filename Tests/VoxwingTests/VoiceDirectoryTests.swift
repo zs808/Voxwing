@@ -99,6 +99,32 @@ import Testing
         #expect(Set(labels).count == 4 && labels.allSatisfy { $0 > 0 })
     }
 
+    @Test func changingBillingOrPayloadRequiresNewConfirmation() throws {
+        var choice = ImportChoice(source: .codex, selected: [UUID()], confirmed: true)
+        choice.source = .openAI
+        #expect(choice.selected.isEmpty && !choice.confirmed && !choice.canImport && choice.usesAPI)
+        #expect(throws: IntelligenceFailure.privacy) {
+            _ = try choice.plan(in: Preferences(), contacts: [], speakersInstalled: true)
+        }
+        choice.confirmed = true
+        #expect(choice.canImport)
+        choice.selected = [UUID()]
+        choice.confirmed = true
+        #expect(!choice.canImport)
+        choice.source = .local
+        #expect(!choice.usesAPI && !choice.sendsData && choice.canImport)
+        choice.apiRecap = true
+        #expect(!choice.canImport && choice.usesAPI && choice.sendsData)
+        choice.confirmed = true
+        choice.source = .codex
+        #expect(!choice.confirmed && !choice.apiRecap)
+        var api = Preferences()
+        api.writer = .openAI
+        #expect(api.endpoint.model == "gpt-6.3-astra" && api.endpoint.api == .responses && api.uploadKbps == 32)
+        api.compressAudio = false
+        #expect(api.uploadKbps == nil)
+    }
+
     @Test func singleRecordingWaitsForAnImportChoiceBeforeStarting() throws {
         let app = try scratch()
         let vault = try #require(app.vault)
@@ -112,8 +138,8 @@ import Testing
         }
         #expect(pending == file)
         var choice = ImportChoice()
-        #expect(!choice.useAstra && choice.canImport)
-        choice.useAstra = true
+        #expect(choice.source == .local && choice.canImport)
+        choice.source = .codex
         #expect(!choice.canImport)
         app.confirmImport(file, choice: choice)
         #expect(app.meetings.isEmpty && app.jobs.isEmpty && app.sheet != nil)
@@ -123,11 +149,11 @@ import Testing
         choice.confirmed = true
         app.confirmImport(file, choice: choice)
         #expect(app.meetings.isEmpty && app.jobs.isEmpty && app.sheet != nil)
-        choice.useAstra = false
+        choice.source = .local
         #expect(choice.selected.isEmpty && !choice.confirmed && choice.canImport)
         app.confirmImport(vault.root.appending(path: "Other.mp4"), choice: choice)
         #expect(app.meetings.isEmpty)
-        choice.useAstra = true
+        choice.source = .codex
         #expect(!choice.canImport)
         app.sheet = nil
         choice.confirmed = true
@@ -234,16 +260,25 @@ import Testing
                 #expect(rules.contains("R1"))
                 return #"{"segments":[{"speaker":"R1","start":0,"end":1,"text":"Trial"}]}"#
             }
-            #expect(text.contains("Trial"))
+            Issue.record("Recap should use the selected API provider")
+            throw ModelError.invalidResponse
+        }
+        let summary = NotebookIntelligence(config: .init(provider: .openAI, model: "test-recap", api: .responses)) { rules, text, clip in
+            calls.withLock { $0.append(clip != nil) }
+            #expect(clip == nil && text.contains("Trial"))
+            #expect(!text.contains("Private Contact") && !text.contains("Private Dept"))
+            #expect(rules.contains("explicit agreement") && rules.contains("Test focus"))
             return #"{"overview":"Summary","items":[]}"#
         }
         var options = Preferences()
         options.audioClipSeconds = 30
-        try await app.analyzeImport(note.id, options: options, engine: engine)
+        options.template = .custom
+        options.instructions = "Test focus"
+        try await app.analyzeImport(note.id, options: options, engine: engine, recapEngine: summary)
         #expect(calls.withLock { $0 } == [true, true, false])
         let result = try #require(app.meeting(note.id))
         #expect(result.speakers.count == 1 && result.speakers.first?.suggestedName == person.name)
         #expect(result.utterances.map(\.start) == [0, 30])
-        #expect(result.recap.overview == "Summary")
+        #expect(result.recap.overview == "Summary" && result.recap.generatedBy == "test-recap")
     }
 }
