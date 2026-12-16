@@ -11,13 +11,13 @@ public enum VoiceError: LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .notInstalled(.speakers): "Install speaker recognition in Settings first."
-        case .notInstalled(.parakeet): "Install Parakeet in Settings first."
-        case .invalidAudio: "Choose a readable local audio file."
-        case .integrity: "The model files failed verification. Please reinstall the model."
-        case .busy: "This model is already in use. Try again when the current operation finishes."
-        case .unsafeDirectory: "The model folder looks unfamiliar. No files were replaced or removed."
-        case .download(let status): "The model server returned HTTP \(status). Try the download again."
+        case .notInstalled(.speakers): String(localized: "Install speaker recognition in Settings first.")
+        case .notInstalled(.parakeet): String(localized: "Install Parakeet in Settings first.")
+        case .invalidAudio: String(localized: "Choose a readable local audio file.")
+        case .integrity: String(localized: "The model files failed verification. Please reinstall the model.")
+        case .busy: String(localized: "This model is already in use. Try again when the current operation finishes.")
+        case .unsafeDirectory: String(localized: "The model folder looks unfamiliar. No files were replaced or removed.")
+        case .download(let status): String(format: String(localized: "The model server returned HTTP %@. Try the download again."), "\(status)")
         }
     }
 }

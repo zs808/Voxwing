@@ -123,7 +123,7 @@ extension Workspace {
         } catch {
             applications = []
             if panels.detectedID != nil { panels.dismissPrompt() }
-            detectionIssue = "Audio activity is unavailable. You can still start a recording manually."
+            detectionIssue = String(localized: "Audio activity is unavailable. You can still start a recording manually.")
         }
     }
 
@@ -144,7 +144,7 @@ extension Workspace {
                 let allowed = try await calendar.request()
                 preferences.calendar = allowed
                 if allowed { refreshEvents() }
-                else { notice = Notice(message: "Allow calendar access in System Settings to see upcoming meetings.") }
+                else { notice = Notice(message: String(localized: "Allow calendar access in System Settings to see upcoming meetings.")) }
             } catch { report(error) }
         }
     }

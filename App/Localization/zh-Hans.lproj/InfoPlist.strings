@@ -1,0 +1,4 @@
+"NSMicrophoneUsageDescription" = "录制通话中的声音或现场对话。你可以在每次录音时关闭麦克风。";
+"NSAudioCaptureUsageDescription" = "录制所选应用中通话对方的声音，或按你的选择录制 Mac 上所有音频。";
+"NSSpeechRecognitionUsageDescription" = "在本机识别语音，用于实时字幕和保存转写稿。";
+"NSCalendarsFullAccessUsageDescription" = "显示即将开始的会议、推荐标题并匹配参会者与说话人。Voxwing 仅读取日程。";

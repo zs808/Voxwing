@@ -32,7 +32,7 @@ final class LiveSpeech: Sendable {
             } catch is CancellationError {
                 return
             } catch {
-                events.emit(.warning("Live transcription stopped. \(error.localizedDescription) You can transcribe the saved audio later."))
+                events.emit(.warning(String(format: String(localized: "Live transcription stopped. %@ You can transcribe the saved audio later."), "\(error.localizedDescription)")))
             }
         }
     }
@@ -41,7 +41,7 @@ final class LiveSpeech: Sendable {
         let time = CMTime(value: frame, timescale: CMTimeScale(TrackWriter.rate))
         if case .dropped = input.yield(AnalyzerInput(buffer: block, bufferStartTime: time)) {
             input.finish()
-            events.emit(.warning("Live transcription fell behind on the \(source.rawValue) track. Transcribe the saved audio to recover the remaining speech."))
+            events.emit(.warning(String(format: String(localized: "Live transcription fell behind on the %@ track. Transcribe the saved audio to recover the remaining speech."), "\(source.rawValue)")))
         }
     }
 
@@ -62,7 +62,7 @@ final class LiveSpeech: Sendable {
         }
         if timedOut {
             worker.cancel()
-            events.emit(.warning("Live transcription timed out on the \(source.rawValue) track. Transcribe the saved audio to recover the final words."))
+            events.emit(.warning(String(format: String(localized: "Live transcription timed out on the %@ track. Transcribe the saved audio to recover the final words."), "\(source.rawValue)")))
         }
     }
 

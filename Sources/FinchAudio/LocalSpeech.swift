@@ -49,11 +49,11 @@ enum SpeechFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupported(let locale):
-            "On-device transcription is unavailable for \(locale). Choose a supported language."
+            String(format: String(localized: "On-device transcription is unavailable for %@. Choose a supported language."), "\(locale)")
         case .missingAsset(let locale):
-            "Download the \(locale) speech model before transcribing."
+            String(format: String(localized: "Download the %@ speech model before transcribing."), "\(locale)")
         case .emptyFile:
-            "The audio file contains no samples."
+            String(localized: "The audio file contains no samples.")
         }
     }
 }

@@ -36,6 +36,7 @@ public struct SpeechResponse: Sendable {
 
     public let text: String
     public let words: Bool
+    public let wordTimings: [Segment]
     public let segments: [Segment]
 
     init(_ body: [String: Any]) throws {
@@ -50,6 +51,12 @@ public struct SpeechResponse: Sendable {
         }
         let phrases = try parts("segments")
         let tokens = try parts("words")
+        // Keep sentence text as the default. Only substitute matching words for local attribution.
+        func joinedText(_ parts: [Segment]) -> String {
+            parts.map(\.text).joined().filter { !$0.isWhitespace }
+        }
+        wordTimings = !tokens.isEmpty && !phrases.contains { $0.speaker != nil }
+            && joinedText(tokens) == joinedText(phrases) ? tokens : []
         words = !tokens.isEmpty && (phrases.isEmpty ||
             (!phrases.contains { $0.speaker != nil } && tokens.contains { $0.speaker != nil }))
         segments = words ? tokens : phrases

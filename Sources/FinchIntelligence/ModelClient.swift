@@ -69,37 +69,37 @@ public enum ModelError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .appleUnavailable: "Apple Intelligence is unavailable. Check its settings and model download."
-        case .appleFailed: "Apple Intelligence could not complete this request."
-        case .codexUnavailable: "Install the Codex CLI or choose its executable in Settings."
-        case .codexSignature: "Choose an official Codex executable signed by OpenAI."
-        case .codexIsolation: "Codex could not start an isolated session. Update the CLI or choose another provider."
-        case .codexLogin: "Sign in to the Codex CLI with ChatGPT, then try again."
-        case .codexModel: "The signed-in Codex CLI did not list this model. Refresh the model list and choose a model."
-        case .codexFailed: "Codex could not complete this request. Check the CLI version, model ID and usage limits."
-        case .missingModel: "Select a model or enter a model ID."
-        case .invalidKey: "Enter a valid API key for this provider."
-        case .invalidEndpoint: "Use an HTTPS API root without credentials, query or fragment. HTTP is allowed on loopback only."
-        case .invalidLocalEndpoint: "Use a local server URL with 127.0.0.1, [::1] or localhost and no credentials, query or fragment."
-        case .localModelUnavailable: "Choose an installed local chat model. Remote models cannot process local meetings."
-        case .localServerUnavailable: "Start the local model server and check its URL and port."
-        case .ollamaAudio: "Use a WAV clip for Ollama audio input."
-        case .audioUnsupported: "This model needs a text transcript. Choose an audio model to send a recording."
-        case .invalidAudio: "Use a readable WAV or MP3 clip."
-        case .audioTooLarge: "Use an audio clip of 20 MiB or less."
-        case .network: "Could not connect to the model provider. Check the endpoint and network connection."
-        case .http(300...399): "The endpoint redirected the request. Enter the final API root directly."
-        case .http(401), .http(403): "The provider denied access. Check your API key and model access."
-        case .http(404): "The provider could not find this endpoint or model. Check the API type and model ID."
-        case .http(413): "The provider rejected the request size. Try a shorter clip."
-        case .http(429): "The provider's rate or usage limit was reached. Try again later."
-        case .http(let code): "The provider rejected the request (HTTP \(code)). Check the model, API type and input format."
-        case .timedOut: "The model request timed out. Try again with a shorter input."
-        case .invalidResponse: "The model provider returned an invalid response."
-        case .incomplete: "The model stopped before completing the request."
-        case .refused: "The model declined this request."
-        case .noText: "The model returned no text."
-        case .contextExceeded: "The input exceeds the model's context window. Try a shorter selection."
+        case .appleUnavailable: String(localized: "Apple Intelligence is unavailable. Check its settings and model download.")
+        case .appleFailed: String(localized: "Apple Intelligence could not complete this request.")
+        case .codexUnavailable: String(localized: "Install the Codex CLI or choose its executable in Settings.")
+        case .codexSignature: String(localized: "Choose an official Codex executable signed by OpenAI.")
+        case .codexIsolation: String(localized: "Codex could not start an isolated session. Update the CLI or choose another provider.")
+        case .codexLogin: String(localized: "Sign in to the Codex CLI with ChatGPT, then try again.")
+        case .codexModel: String(localized: "The signed-in Codex CLI did not list this model. Refresh the model list and choose a model.")
+        case .codexFailed: String(localized: "Codex could not complete this request. Check the CLI version, model ID and usage limits.")
+        case .missingModel: String(localized: "Select a model or enter a model ID.")
+        case .invalidKey: String(localized: "Enter a valid API key for this provider.")
+        case .invalidEndpoint: String(localized: "Use an HTTPS API root without credentials, query or fragment. HTTP is allowed on loopback only.")
+        case .invalidLocalEndpoint: String(localized: "Use a local server URL with 127.0.0.1, [::1] or localhost and no credentials, query or fragment.")
+        case .localModelUnavailable: String(localized: "Choose an installed local chat model. Remote models cannot process local meetings.")
+        case .localServerUnavailable: String(localized: "Start the local model server and check its URL and port.")
+        case .ollamaAudio: String(localized: "Use a WAV clip for Ollama audio input.")
+        case .audioUnsupported: String(localized: "This model needs a text transcript. Choose an audio model to send a recording.")
+        case .invalidAudio: String(localized: "Use a readable WAV or MP3 clip.")
+        case .audioTooLarge: String(localized: "Use an audio clip of 20 MiB or less.")
+        case .network: String(localized: "Could not connect to the model provider. Check the endpoint and network connection.")
+        case .http(300...399): String(localized: "The endpoint redirected the request. Enter the final API root directly.")
+        case .http(401), .http(403): String(localized: "The provider denied access. Check your API key and model access.")
+        case .http(404): String(localized: "The provider could not find this endpoint or model. Check the API type and model ID.")
+        case .http(413): String(localized: "The provider rejected the request size. Try a shorter clip.")
+        case .http(429): String(localized: "The provider's rate or usage limit was reached. Try again later.")
+        case .http(let code): String(format: String(localized: "The provider rejected the request (HTTP %@). Check the model, API type and input format."), "\(code)")
+        case .timedOut: String(localized: "The model request timed out. Try again with a shorter input.")
+        case .invalidResponse: String(localized: "The model provider returned an invalid response.")
+        case .incomplete: String(localized: "The model stopped before completing the request.")
+        case .refused: String(localized: "The model declined this request.")
+        case .noText: String(localized: "The model returned no text.")
+        case .contextExceeded: String(localized: "The input exceeds the model's context window. Try a shorter selection.")
         }
     }
 }
@@ -171,7 +171,7 @@ public struct ModelClient: Sendable {
             switch configuration.provider {
             case .apple:
                 guard Self.appleAvailable else { throw ModelError.appleUnavailable }
-                return [ModelDescriptor(id: "apple", name: "Apple Intelligence", supportsAudio: false)]
+                return [ModelDescriptor(id: "apple", name: String(localized: "Apple Intelligence"), supportsAudio: false)]
             case .codex:
                 return try await CodexProvider(configuration: configuration).models()
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:

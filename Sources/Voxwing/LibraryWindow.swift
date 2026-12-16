@@ -10,9 +10,9 @@ struct LibraryWindow: View {
         Group {
             if let error = app.launchFailure {
                 ContentUnavailableView {
-                    Label("Couldn’t open this library", systemImage: "lock.trianglebadge.exclamationmark")
+                    Label(String(localized: "Couldn’t open this library"), systemImage: "lock.trianglebadge.exclamationmark")
                 } description: { Text(error) } actions: {
-                    Button("Retry", action: app.bootstrap).buttonStyle(.glassProminent)
+                    Button(String(localized: "Retry"), action: app.bootstrap).buttonStyle(.glassProminent)
                 }
             } else {
                 NavigationSplitView {
@@ -67,24 +67,24 @@ struct LibraryWindow: View {
         ToolbarSpacer(.flexible)
         if let note = app.selected {
             ToolbarItemGroup {
-                Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.fill" : "pin") {
+                Button(note.pinned ? String(localized: "Unpin") : String(localized: "Pin"), systemImage: note.pinned ? "pin.fill" : "pin") {
                     app.change(note.id) { $0.pinned.toggle() }
-                }.help(note.pinned ? "Unpin meeting" : "Pin meeting")
-                Menu("Share", systemImage: "square.and.arrow.up") {
+                }.help(note.pinned ? String(localized: "Unpin meeting") : String(localized: "Pin meeting"))
+                Menu(String(localized: "Share"), systemImage: "square.and.arrow.up") {
                     ExportMenu(app: app, note: note)
-                }.help("Copy or export")
-                Menu("More", systemImage: "ellipsis") {
+                }.help(String(localized: "Copy or export"))
+                Menu(String(localized: "More"), systemImage: "ellipsis") {
                     MeetingMenu(app: app, note: note)
-                }.help("Meeting actions")
+                }.help(String(localized: "Meeting actions"))
             }
             ToolbarSpacer(.fixed)
         }
         ToolbarItemGroup {
-            Menu("New", systemImage: "square.and.pencil") {
-                Button("New Note", systemImage: "note.text", action: app.newNote)
-                Button("Import Files…", systemImage: "square.and.arrow.down", action: app.importPanel)
-                Button("Paste Transcript…", systemImage: "doc.on.clipboard") { app.sheet = .paste }
-            }.help("New note or import")
+            Menu(String(localized: "New"), systemImage: "square.and.pencil") {
+                Button(String(localized: "New Note"), systemImage: "note.text", action: app.newNote)
+                Button(String(localized: "Import Files…"), systemImage: "square.and.arrow.down", action: app.importPanel)
+                Button(String(localized: "Paste Transcript…"), systemImage: "doc.on.clipboard") { app.sheet = .paste }
+            }.help(String(localized: "New note or import"))
         }
         ToolbarSpacer(.fixed)
         ToolbarItem(placement: .primaryAction) {
@@ -94,10 +94,10 @@ struct LibraryWindow: View {
                 } label: {
                     Label(ClockText.time(live.elapsed), systemImage: live.phase == .paused ? "pause.fill" : "record.circle")
                         .monospacedDigit().foregroundStyle(.red)
-                }.help("Show recording")
+                }.help(String(localized: "Show recording"))
             } else {
-                Button("Record", systemImage: "record.circle") { app.setupRecording() }
-                    .labelStyle(.titleAndIcon).tint(.accentColor).buttonStyle(.glassProminent).help("Set up a recording (⇧⌘R)")
+                Button(String(localized: "Record"), systemImage: "record.circle") { app.setupRecording() }
+                    .labelStyle(.titleAndIcon).tint(.accentColor).buttonStyle(.glassProminent).help(String(localized: "Set up a recording (⇧⌘R)"))
             }
         }
     }
@@ -110,13 +110,13 @@ private extension View {
         let action = Binding<DestructiveAction?>(get: { (app.sheet != nil) == sheet ? app.confirmation : nil },
                                                 set: { if $0 == nil { app.confirmation = nil } })
         return self.alert(item: notice) { item in
-            Alert(title: Text("Voxwing"), message: Text(item.message), dismissButton: .default(Text("OK")))
+            Alert(title: Text("Voxwing"), message: Text(item.message), dismissButton: .default(Text(String(localized: "OK"))))
         }
         .confirmationDialog(action.wrappedValue?.title ?? "", isPresented: Binding(
             get: { action.wrappedValue != nil }, set: { if !$0 { action.wrappedValue = nil } }),
             titleVisibility: .visible, presenting: action.wrappedValue) { item in
-                Button("Confirm", role: .destructive) { app.destroy(item) }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Confirm"), role: .destructive) { app.destroy(item) }
+                Button(String(localized: "Cancel"), role: .cancel) {}
             }
     }
 }
@@ -130,12 +130,12 @@ struct LibrarySidebar: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search meetings", text: $app.query).textFieldStyle(.plain)
+                TextField(String(localized: "Search meetings"), text: $app.query).textFieldStyle(.plain)
                     .focused($searching).onSubmit {
                         if let first = app.visible.first { app.show(first.id) }
                     }
                 if !app.query.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { app.query = "" }
+                    Button(String(localized: "Clear"), systemImage: "xmark.circle.fill") { app.query = "" }
                         .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
                 } else {
                     Text("⌘F").font(.caption).foregroundStyle(.tertiary)
@@ -144,16 +144,16 @@ struct LibrarySidebar: View {
             .padding(.horizontal, 10).frame(height: 32)
             .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 10))
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background { Button("Search") { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
+            .background { Button(String(localized: "Search")) { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
             List(selection: $app.destination) {
                 Section {
-                    Label("Home", systemImage: "house").tag(Destination.library)
+                    Label(String(localized: "Home"), systemImage: "house").tag(Destination.library)
                     // A badge outside the tag can hide the selection value from macOS List.
-                    Label("Next steps", systemImage: "checklist")
+                    Label(String(localized: "Next steps"), systemImage: "checklist")
                         .badge(app.openActionCount)
                         .tag(Destination.tasks)
-                    Label("Upcoming", systemImage: "calendar").tag(Destination.calendar)
-                    Label("Ask Voxwing", systemImage: "sparkles").tag(Destination.ask)
+                    Label(String(localized: "Upcoming"), systemImage: "calendar").tag(Destination.calendar)
+                    Label(String(localized: "Ask Voxwing"), systemImage: "sparkles").tag(Destination.ask)
                 }.font(.body.weight(.medium))
                 Section {
                     if let tag = app.selectedTag {
@@ -166,26 +166,26 @@ struct LibrarySidebar: View {
                             .tag(Destination.meeting(note.id))
                     }
                     if visible.isEmpty {
-                        Text(app.query.isEmpty ? "No meetings here" : "No results")
+                        Text(app.query.isEmpty ? String(localized: "No meetings here") : String(localized: "No results"))
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } header: {
                     HStack {
-                        Text(app.filter == .recent ? "Meetings" : app.filter.rawValue)
+                        Text(app.filter == .recent ? String(localized: "Meetings") : NSLocalizedString(app.filter.rawValue, comment: ""))
                         Spacer()
-                        Menu("Filter", systemImage: app.filter == .recent && app.selectedTag == nil
+                        Menu(String(localized: "Filter"), systemImage: app.filter == .recent && app.selectedTag == nil
                              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
-                            Picker("Collection", selection: $app.filter) {
-                                ForEach(CollectionFilter.allCases) { Text($0.rawValue).tag($0) }
+                            Picker(String(localized: "Collection"), selection: $app.filter) {
+                                ForEach(CollectionFilter.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                             }.pickerStyle(.inline)
                             if !app.tags.isEmpty {
                                 Divider()
-                                Picker("Tag", selection: $app.selectedTag) {
-                                    Text("All tags").tag(String?.none)
+                                Picker(String(localized: "Tag"), selection: $app.selectedTag) {
+                                    Text(String(localized: "All tags")).tag(String?.none)
                                     ForEach(app.tags, id: \.self) { Text($0).tag(Optional($0)) }
                                 }
                             }
-                        }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter by collection or tag")
+                        }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(String(localized: "Filter by collection or tag"))
                     }
                 }
             }.listStyle(.sidebar)
@@ -193,7 +193,7 @@ struct LibrarySidebar: View {
                 BrandMark(size: 28)
                 Text("Voxwing").font(.headline)
                 Spacer()
-                SmallAction(title: "Settings", symbol: "gearshape") { app.sheet = .settings(.general) }
+                SmallAction(title: String(localized: "Settings"), symbol: "gearshape") { app.sheet = .settings(.general) }
             }.padding(.horizontal, 14).padding(.vertical, 10)
         }
     }
@@ -224,37 +224,37 @@ struct MeetingMenu: View {
     let app: Workspace
     let note: Meeting
     var body: some View {
-        Button("Meeting Details…", systemImage: "pencil") { app.sheet = .organize(note.id) }
-        Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") {
+        Button(String(localized: "Meeting Details…"), systemImage: "pencil") { app.sheet = .organize(note.id) }
+        Button(note.pinned ? String(localized: "Unpin") : String(localized: "Pin"), systemImage: note.pinned ? "pin.slash" : "pin") {
             app.change(note.id) { $0.pinned.toggle() }
         }
-        Button(note.archived ? "Move to Recent" : "Archive", systemImage: "archivebox") {
+        Button(note.archived ? String(localized: "Move to Recent") : String(localized: "Archive"), systemImage: "archivebox") {
             app.change(note.id) { $0.archived.toggle() }
         }.disabled(note.state == .recording)
         Divider()
         Group {
-            Button("Summarize…", systemImage: "sparkles") { app.sheet = .recap(note.id) }
+            Button(String(localized: "Summarize…"), systemImage: "sparkles") { app.sheet = .recap(note.id) }
             if !note.tracks.isEmpty {
-                Button("Transcribe…", systemImage: "waveform") { app.sheet = .transcribe(note.id) }
+                Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
             }
             if note.previousRecap != nil {
-                Button("Restore Previous Summary", systemImage: "arrow.uturn.backward") {
+                Button(String(localized: "Restore Previous Summary"), systemImage: "arrow.uturn.backward") {
                     app.change(note.id) { $0.restoreRecap() }
                 }
             }
             if note.previousTranscript != nil {
-                Button("Restore Previous Transcript and Summary", systemImage: "clock.arrow.circlepath") {
+                Button(String(localized: "Restore Previous Transcript and Summary"), systemImage: "clock.arrow.circlepath") {
                     app.restoreTranscript(note.id)
                 }
             }
         }.disabled(note.state == .recording || app.busy[note.id] != nil)
-        Menu("Copy and Export", systemImage: "square.and.arrow.up") { ExportMenu(app: app, note: note) }
+        Menu(String(localized: "Copy and Export"), systemImage: "square.and.arrow.up") { ExportMenu(app: app, note: note) }
         Divider()
         Group {
             if !note.tracks.isEmpty {
-                Button("Delete Audio…", systemImage: "waveform.slash", role: .destructive) { app.confirmation = .audio(note.id) }
+                Button(String(localized: "Delete Audio…"), systemImage: "waveform.slash", role: .destructive) { app.confirmation = .audio(note.id) }
             }
-            Button("Delete Meeting…", systemImage: "trash", role: .destructive) { app.confirmation = .note(note.id) }
+            Button(String(localized: "Delete Meeting…"), systemImage: "trash", role: .destructive) { app.confirmation = .note(note.id) }
         }.disabled(note.state == .recording || app.busy[note.id] != nil)
     }
 }
@@ -263,9 +263,9 @@ struct ExportMenu: View {
     let app: Workspace
     let note: Meeting
     var body: some View {
-        Button("Copy Summary", systemImage: "doc.on.doc") { app.copy(note.summaryText) }.disabled(note.recap.isEmpty)
-        Button("Copy Transcript", systemImage: "quote.bubble") { app.copy(note.export(.text)) }.disabled(note.utterances.isEmpty)
-        Button("Copy Follow-up Draft", systemImage: "envelope") { app.copy(note.followUp) }.disabled(note.recap.isEmpty)
+        Button(String(localized: "Copy Summary"), systemImage: "doc.on.doc") { app.copy(note.summaryText) }.disabled(note.recap.isEmpty)
+        Button(String(localized: "Copy Transcript"), systemImage: "quote.bubble") { app.copy(note.export(.text)) }.disabled(note.utterances.isEmpty)
+        Button(String(localized: "Copy Follow-up Draft"), systemImage: "envelope") { app.copy(note.followUp) }.disabled(note.recap.isEmpty)
         Divider()
         ForEach(ExportFormat.allCases) { format in
             Button(format.title + "…") { app.export(note, format: format) }
@@ -276,7 +276,7 @@ struct ExportMenu: View {
 
 extension Meeting {
     var followUp: String {
-        var lines = ["Subject: " + title + " — follow-up", "", "Here’s what we covered on " + startedAt.formatted(date: .abbreviated, time: .omitted) + ".", ""]
+        var lines = [String(localized: "Subject: ") + title + String(localized: " — follow-up"), "", String(localized: "Here’s what we covered on ") + startedAt.formatted(date: .abbreviated, time: .omitted) + ".", ""]
         if let text = recap.overview.nonEmpty { lines += [render(text), ""] }
         for kind in [ItemKind.decision, .action, .question] {
             let items = recap.items.filter { $0.kind == kind && !$0.done }

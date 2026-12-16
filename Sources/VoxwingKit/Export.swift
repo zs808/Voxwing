@@ -5,11 +5,11 @@ public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .markdown: "Meeting notes (Markdown)"
-        case .text: "Transcript (plain text)"
-        case .srt: "Subtitles (SRT)"
-        case .vtt: "Subtitles (WebVTT)"
-        case .json: "Meeting data (JSON)"
+        case .markdown: String(localized: "Meeting notes (Markdown)")
+        case .text: String(localized: "Transcript (plain text)")
+        case .srt: String(localized: "Subtitles (SRT)")
+        case .vtt: String(localized: "Subtitles (WebVTT)")
+        case .json: String(localized: "Meeting data (JSON)")
         }
     }
 }
@@ -39,13 +39,13 @@ extension Meeting {
             var sections = ["# " + title, [startedAt.formatted(), appName, ClockText.time(duration)]
                 .filter { !$0.isEmpty }.joined(separator: " · ")]
             if !recap.isEmpty { sections.append(summaryText) }
-            if !notes.isEmpty { sections.append("## Notes\n\n" + notes) }
+            if !notes.isEmpty { sections.append(String(localized: "## Notes\n\n") + notes) }
             if !bookmarks.isEmpty {
-                sections.append("## Bookmarks\n\n" + bookmarks.map {
+                sections.append(String(localized: "## Bookmarks\n\n") + bookmarks.map {
                     "- [\(ClockText.time($0.time))] \($0.text)"
                 }.joined(separator: "\n"))
             }
-            if !utterances.isEmpty { sections.append("## Transcript\n\n" + export(.text)) }
+            if !utterances.isEmpty { sections.append(String(localized: "## Transcript\n\n") + export(.text)) }
             return sections.joined(separator: "\n\n") + "\n"
         case .text:
             return utterances.map { "[\(ClockText.time($0.start))] \(label($0.speaker)): \($0.text)" }

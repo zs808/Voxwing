@@ -51,7 +51,7 @@ public struct NotebookVault: Sendable {
                 guard meeting.id == id else { throw CocoaError(.fileReadCorruptFile) }
                 if meeting.state == .recording {
                     meeting.state = .interrupted
-                    meeting.warn("Recording stopped unexpectedly. The available tracks and saved notes were recovered.")
+                    meeting.warn(String(localized: "Recording stopped unexpectedly. The available tracks and saved notes were recovered."))
                 }
                 meeting.tracks = AudioTrack.allCases.filter { fm.fileExists(atPath: audio($0, for: id).path) }
                 result.meetings.append(meeting)

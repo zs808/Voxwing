@@ -23,7 +23,7 @@ final class CoreAudioDevice: CaptureDevice {
         switch source {
         case .microphone:
             guard let input = try AudioHardwareSystem.shared.defaultInputDevice else {
-                throw RecordingError.unavailable(.microphone, "No input device is connected.")
+                throw RecordingError.unavailable(.microphone, String(localized: "No input device is connected."))
             }
             tap = nil
             device = input
@@ -31,7 +31,7 @@ final class CoreAudioDevice: CaptureDevice {
             // macOS prompts for audio capture on first use of the tap. There is no
             // public preflight for this grant. A screen recording grant is unnecessary.
             guard Bundle.main.object(forInfoDictionaryKey: "NSAudioCaptureUsageDescription") != nil else {
-                throw RecordingError.unavailable(.system, "Launch the installed app to request audio access.")
+                throw RecordingError.unavailable(.system, String(localized: "Launch the installed app to request audio access."))
             }
             let systemTap = try SystemTap(target: target)
             tap = systemTap
@@ -60,10 +60,10 @@ final class CoreAudioDevice: CaptureDevice {
 
     func checkHealth() throws {
         guard try device.isAlive, try inputRate() == sampleRate else {
-            throw RecordingError.unavailable(source, "The device disconnected or changed its audio format.")
+            throw RecordingError.unavailable(source, String(localized: "The device disconnected or changed its audio format."))
         }
         if source == .microphone, try AudioHardwareSystem.shared.defaultInputDevice?.id != device.id {
-            throw RecordingError.unavailable(source, "The selected input device changed during recording.")
+            throw RecordingError.unavailable(source, String(localized: "The selected input device changed during recording."))
         }
         try tap?.refresh()
     }
@@ -91,11 +91,11 @@ final class CoreAudioDevice: CaptureDevice {
         if let callback {
             if started {
                 do { try device.stop(IOProcID: callback) }
-                catch { warnings.append("Could not stop the \(source.rawValue) device. \(error.localizedDescription)") }
+                catch { warnings.append(String(format: String(localized: "Could not stop the %@ device. %@"), "\(source.rawValue)", "\(error.localizedDescription)")) }
                 started = false
             }
             let status = AudioDeviceDestroyIOProcID(device.id, callback)
-            if status != noErr { warnings.append("Could not release the \(source.rawValue) input (\(status)).") }
+            if status != noErr { warnings.append(String(format: String(localized: "Could not release the %@ input (%@)."), "\(source.rawValue)", "\(status)")) }
             self.callback = nil
         }
         warnings += tap?.close() ?? []

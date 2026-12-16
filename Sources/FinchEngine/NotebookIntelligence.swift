@@ -4,9 +4,9 @@ public enum Disclosure: String, Codable, CaseIterable, Sendable {
     case device, transcript, audio
     public var title: String {
         switch self {
-        case .device: "On this Mac"
-        case .transcript: "Transcript only"
-        case .audio: "Audio and transcript"
+        case .device: String(localized: "On this Mac")
+        case .transcript: String(localized: "Transcript only")
+        case .audio: String(localized: "Audio and transcript")
         }
     }
 }
@@ -60,10 +60,10 @@ public enum IntelligenceFailure: LocalizedError, Equatable {
     case privacy, noContent, noAudio, invalidSummary
     public var errorDescription: String? {
         switch self {
-        case .privacy: "This meeting cannot be sent with those privacy settings. Choose on-device processing."
-        case .noContent: "Add a transcript or include your notes first."
-        case .noAudio: "No recording is available. Use a transcript or import audio."
-        case .invalidSummary: "The model returned an unreadable recap. Your existing notes are unchanged."
+        case .privacy: String(localized: "This meeting cannot be sent with those privacy settings. Choose on-device processing.")
+        case .noContent: String(localized: "Add a transcript or include your notes first.")
+        case .noAudio: String(localized: "No recording is available. Use a transcript or import audio.")
+        case .invalidSummary: String(localized: "The model returned an unreadable recap. Your existing notes are unchanged.")
         }
     }
 }
@@ -82,7 +82,7 @@ public struct NotebookIntelligence: Sendable {
         }
     }
     private var engineName: String {
-        config.provider == .apple ? "Apple Intelligence" : (config.model.nonEmpty ?? "Codex")
+        config.provider == .apple ? String(localized: "Apple Intelligence") : (config.model.nonEmpty ?? "Codex")
     }
 
     public init(config: ModelConfiguration) {
@@ -139,33 +139,33 @@ public struct NotebookIntelligence: Sendable {
             defer { try? FileManager.default.removeItem(at: scratch) }
             for (i, range) in ranges.enumerated() {
                 try Task.checkCancellation()
-                await progress("Listening to clip \(i + 1) of \(ranges.count)")
+                await progress(String(format: String(localized: "Listening to clip %@ of %@"), "\(i + 1)", "\(ranges.count)"))
                 let clip = scratch.appending(path: "part-\(i).wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 try AudioFiles.mix(audio, start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
                 let lines = meeting.utterances.indices.filter { range.contains(meeting.utterances[$0].start) }
-                let context = lines.map { sources[$0] }.joined(separator: "\n")
+                let context = Self.recapChunks(lines.map { ($0 + 1, sources[$0]) }, maxCharacters: limit).first
                 let prompt = """
                 Use this audio clip starting at \(ClockText.time(range.lowerBound)). The transcript may have errors.
-                \(context.prefix(limit))
+                \(context?.text ?? "")
                 """
                 pieces.append(try await part(instructions: instructions, input: prompt, audio: clip, meeting: meeting,
-                                             lines: Set(lines.map { $0 + 1 })))
+                                             lines: context?.lines ?? []))
             }
         }
-        let text = Self.split((options.mode == .audio ? [] : sources) + noteLines, maxCharacters: limit)
+        let rows: [(Int?, String)] = options.mode == .audio ? [] : sources.enumerated().map { ($0.offset + 1, $0.element) }
+        let text = Self.recapChunks(rows + noteLines.map { (nil, $0) }, maxCharacters: limit)
         for (index, chunk) in text.enumerated() {
             try Task.checkCancellation()
-            await progress("Reviewing part \(index + 1) of \(text.count)")
-            let lines = chunk.split(separator: "\n").compactMap { Int($0.prefix { $0.isNumber }) }
-            pieces.append(try await part(instructions: instructions, input: chunk, audio: nil, meeting: meeting, lines: Set(lines)))
+            await progress(String(format: String(localized: "Reviewing part %@ of %@"), "\(index + 1)", "\(text.count)"))
+            pieces.append(try await part(instructions: instructions, input: chunk.text, audio: nil, meeting: meeting, lines: chunk.lines))
         }
         guard !pieces.isEmpty else { throw IntelligenceFailure.noContent }
         var result: Recap
         if pieces.count == 1 { result = pieces[0] }
         else {
             try Task.checkCancellation()
-            await progress("Bringing the discussion together")
+            await progress(String(localized: "Bringing the discussion together"))
             result = try await combine(pieces, meeting: meeting, instructions: instructions)
         }
         result.includesNotes = !noteLines.isEmpty
@@ -205,9 +205,20 @@ public struct NotebookIntelligence: Sendable {
                      generatedBy: engineName)
     }
 
-    private static func uniqueItems(_ parts: [Recap]) -> [RecapItem] {
-        var seen = Set<String>()
-        return parts.flatMap(\.items).filter { seen.insert($0.kind.rawValue + ($0.owner ?? "") + $0.body.normalized).inserted }
+    static func uniqueItems(_ parts: [Recap]) -> [RecapItem] {
+        struct Key: Hashable {
+            let kind: ItemKind
+            let owner: String?
+            let body: String
+            let due: String
+            let citation: UUID?
+            let done: Bool
+        }
+        var seen = Set<Key>()
+        return parts.flatMap(\.items).filter {
+            seen.insert(Key(kind: $0.kind, owner: $0.owner, body: $0.body.normalized,
+                            due: $0.due, citation: $0.citation, done: $0.done)).inserted
+        }
     }
 
     public func ask(_ question: String, about meetings: [Meeting], mode: Disclosure, includeNotes: Bool = false,
@@ -232,12 +243,12 @@ public struct NotebookIntelligence: Sendable {
             var answers: [String] = []
             for (index, part) in chunks.enumerated() {
                 try Task.checkCancellation()
-                await progress("Searching section \(index + 1) of \(chunks.count)")
+                await progress(String(format: String(localized: "Searching section %@ of %@"), "\(index + 1)", "\(chunks.count)"))
                 let result = try await generate(instructions + "\nExtract only relevant evidence, with citations. Reply NONE if absent.",
                                                 "Question: \(question)\nRecords:\n\(part)", nil)
                 if result.trimmed != "NONE" { answers.append(result) }
             }
-            guard !answers.isEmpty else { return "I couldn't find that in the selected meetings." }
+            guard !answers.isEmpty else { return String(localized: "I couldn't find that in the selected meetings.") }
             chunks = Self.split(answers, maxCharacters: limit - question.count)
         }
         if chunks.count > 1 { return chunks.joined(separator: "\n\n") }
@@ -246,30 +257,38 @@ public struct NotebookIntelligence: Sendable {
     }
 
     static func split(_ lines: [String], maxCharacters: Int) -> [String] {
+        recapChunks(lines.map { (nil, $0) }, maxCharacters: maxCharacters).map(\.text)
+    }
+
+    // Keep provenance separate from untrusted note and transcript content.
+    static func recapChunks(_ rows: [(Int?, String)], maxCharacters: Int) -> [(text: String, lines: Set<Int>)] {
         guard maxCharacters > 0 else { return [] }
-        var result: [String] = []
+        var result: [(String, Set<Int>)] = []
+        var ids = Set<Int>()
         var current = ""
         var count = 0
-        for line in lines where !line.isEmpty {
+        for (id, line) in rows where !line.isEmpty {
             let length = line.count
             if count > 0 && count + length + 1 > maxCharacters {
-                result.append(current)
+                result.append((current, ids))
+                ids.removeAll()
                 current = ""
                 count = 0
             }
             var tail = line[...]
             while tail.count > maxCharacters {
-                result.append(String(tail.prefix(maxCharacters)))
+                result.append((String(tail.prefix(maxCharacters)), Set([id].compactMap { $0 })))
                 tail = tail.dropFirst(maxCharacters)
             }
             if !current.isEmpty {
                 current.append("\n")
                 count += 1
             }
+            if let id { ids.insert(id) }
             current += tail
             count += tail.count
         }
-        if !current.isEmpty { result.append(current) }
+        if !current.isEmpty { result.append((current, ids)) }
         return result
     }
 }

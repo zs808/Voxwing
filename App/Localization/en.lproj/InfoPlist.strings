@@ -1,0 +1,4 @@
+"NSMicrophoneUsageDescription" = "Record your voice in a call or capture a conversation in the room. You can turn the microphone off for each recording.";
+"NSAudioCaptureUsageDescription" = "Record the other side of a call from the app you select or, if you choose, all Mac audio.";
+"NSSpeechRecognitionUsageDescription" = "Transcribe speech locally for live captions and the saved transcript.";
+"NSCalendarsFullAccessUsageDescription" = "Show upcoming meetings, suggest titles and match invitees with speakers. Voxwing only reads events.";

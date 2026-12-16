@@ -44,88 +44,88 @@ struct AnalysisSheet: View {
     }
 
     private var payload: String {
-        if transcribe { return "recorded audio from each track" }
+        if transcribe { return String(localized: "recorded audio from each track") }
         var values: [String] = []
-        if choice.mode == .audio { values.append("recorded audio") }
-        if !note.utterances.isEmpty { values.append("transcript with speaker codes") }
-        if choice.includeNotes && !note.notes.trimmed.isEmpty { values.append("my notes") }
+        if choice.mode == .audio { values.append(String(localized: "recorded audio")) }
+        if !note.utterances.isEmpty { values.append(String(localized: "transcript with speaker codes")) }
+        if choice.includeNotes && !note.notes.trimmed.isEmpty { values.append(String(localized: "my notes")) }
         return values.formatted(.list(type: .and))
     }
 
     var body: some View {
-        EditorSheet(title: transcribe ? "Transcribe audio" : "Summarize meeting", icon: transcribe ? "waveform" : "sparkles",
-                    action: transcribe ? "Transcribe" : "Summarize", enabled: valid, width: 510, commit: submit) {
+        EditorSheet(title: transcribe ? String(localized: "Transcribe audio") : String(localized: "Summarize meeting"), icon: transcribe ? "waveform" : "sparkles",
+                    action: transcribe ? String(localized: "Transcribe") : String(localized: "Summarize"), enabled: valid, width: 510, commit: submit) {
             if transcribe {
-                Picker("Engine", selection: $speech) {
-                    Text("On-device speech").tag(true)
-                    Text("Audio model").tag(false)
+                Picker(String(localized: "Engine"), selection: $speech) {
+                    Text(String(localized: "On-device speech")).tag(true)
+                    Text(String(localized: "Audio model")).tag(false)
                 }.pickerStyle(.segmented).labelsHidden()
             }
             if speech {
                 HStack {
-                    Label(app.preferences.parakeet ? "Parakeet multilingual" : "Apple Speech · \(app.preferences.locale)",
+                    Label(app.preferences.parakeet ? String(localized: "Parakeet multilingual") : String(format: String(localized: "Apple Speech · %@"), "\(app.preferences.locale)"),
                           systemImage: "waveform")
                     Spacer()
-                    Button("Speech settings…") { app.sheet = .settings(.models) }.buttonStyle(.link)
+                    Button(String(localized: "Speech settings…")) { app.sheet = .settings(.models) }.buttonStyle(.link)
                 }
                 if !speechReady {
-                    Text("This speech asset is unavailable. Use an audio model or choose an available language in Settings.")
+                    Text(String(localized: "This speech asset is unavailable. Use an audio model or choose an available language in Settings."))
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 ProviderPicker(writer: $choice.writer, localOnly: note.localOnly, audio: transcribe)
                 HStack {
                     if provider.supportsAudio {
-                        Text(selectedModel.nonEmpty ?? "Choose a model in Settings").lineLimit(1)
+                        Text(selectedModel.nonEmpty ?? String(localized: "Choose a model in Settings")).lineLimit(1)
                             .font(.system(.callout, design: .monospaced))
                     } else if provider == .apple && !ModelClient.appleAvailable {
-                        Text("Apple Intelligence is unavailable.").foregroundStyle(.orange)
+                        Text(String(localized: "Apple Intelligence is unavailable.")).foregroundStyle(.orange)
                     } else if provider == .extracts {
-                        Text("Extract key passages without a model.").foregroundStyle(.secondary)
+                        Text(String(localized: "Extract key passages without a model.")).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Set up…") { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
+                    Button(String(localized: "Set up…")) { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
                 }
                 if !transcribe && provider != .extracts {
-                    Picker("Template", selection: $choice.template) {
-                        ForEach(NoteTemplate.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(String(localized: "Template"), selection: $choice.template) {
+                        ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                     }
                     if provider.supportsAudio && !note.tracks.isEmpty {
-                        Toggle("Include audio with the transcript", isOn: $choice.attachAudio)
+                        Toggle(String(localized: "Include audio with the transcript"), isOn: $choice.attachAudio)
                         if choice.attachAudio && endpoint.speech != nil {
-                            Hint("Audio summaries go to the recap model. Use Transcribe to send audio to the separate speech model.")
+                            Hint(String(localized: "Audio summaries go to the recap model. Use Transcribe to send audio to the separate speech model."))
                         }
                     }
-                    if !note.notes.trimmed.isEmpty { Toggle("Include my notes", isOn: $choice.includeNotes) }
+                    if !note.notes.trimmed.isEmpty { Toggle(String(localized: "Include my notes"), isOn: $choice.includeNotes) }
                 }
             }
             Divider()
             if app.demo && (transcribe || provider != .extracts) {
-                Hint("The demo library uses local excerpts only.")
+                Hint(String(localized: "The demo library uses local excerpts only."))
             }
             if cloud {
                 VStack(alignment: .leading, spacing: 9) {
-                    Label("Cloud request · " + provider.title, systemImage: "cloud").font(.headline)
+                    Label(String(localized: "Cloud request · ") + provider.title, systemImage: "cloud").font(.headline)
                     if provider == .compatible { Text(endpoint.baseURL).font(.caption).lineLimit(2) }
-                    Text("The provider may retain data and charge for usage. Only share content you have permission to send.")
+                    Text(String(localized: "The provider may retain data and charge for usage. Only share content you have permission to send."))
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Toggle("Send \(payload) to \(provider.title).", isOn: $confirmed)
+                    Toggle(String(format: String(localized: "Send %@ to %@."), "\(payload)", "\(provider.title)"), isOn: $confirmed)
                         .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Label(provider == .localCompatible || provider == .ollama
-                      ? "Use only a trusted server that runs your model locally." : "Processed on this Mac.",
+                      ? String(localized: "Use only a trusted server that runs your model locally.") : String(localized: "Processed on this Mac."),
                       systemImage: "lock.shield").foregroundStyle(.secondary)
             }
             if needsReplacement {
-                Toggle("Replace the transcript, speakers and summary. Keep one previous version.", isOn: $replace)
+                Toggle(String(localized: "Replace the transcript, speakers and summary. Keep one previous version."), isOn: $replace)
                     .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
             } else if !transcribe && !note.recap.isEmpty {
-                Text("You can restore the previous summary from the meeting menu.")
+                Text(String(localized: "You can restore the previous summary from the meeting menu."))
                     .foregroundStyle(.secondary).font(.callout)
             }
             if !transcribe && note.utterances.isEmpty && choice.mode != .audio && note.notes.trimmed.isEmpty {
-                Text("Add notes, transcribe the audio, or choose a model that supports audio.")
+                Text(String(localized: "Add notes, transcribe the audio, or choose a model that supports audio."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

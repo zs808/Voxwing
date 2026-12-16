@@ -87,30 +87,30 @@ struct DetectionCard: View {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(meeting?.title ?? "Call detected").lineLimit(1).font(.headline)
+                    Text(meeting?.title ?? String(localized: "Call detected")).lineLimit(1).font(.headline)
                     if let deadline {
                         HStack(spacing: 3) {
-                            Text("Recording starts in")
+                            Text(String(localized: "Recording starts in"))
                             Text(deadline, style: .timer).monospacedDigit()
                         }.font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text(app.map { "\($0.name) is using your microphone" } ?? "Starts in less than a minute")
+                        Text(app.map { String(format: String(localized: "%@ is using your microphone"), "\($0.name)") } ?? String(localized: "Starts in less than a minute"))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer()
             }
-            Text("Make sure everyone agrees to recording.").font(.callout)
+            Text(String(localized: "Make sure everyone agrees to recording.")).font(.callout)
             HStack {
-                Button(deadline == nil ? "Dismiss" : "Cancel") {
+                Button(deadline == nil ? String(localized: "Dismiss") : String(localized: "Cancel")) {
                     if let app { owner.detector.dismiss(app.bundleID) }
                     owner.panels.dismissPrompt()
                 }.buttonStyle(.glass)
                 Spacer()
                 if let url = meeting?.joinURL, app == nil {
-                    Button("Join") { NSWorkspace.shared.open(url); owner.panels.dismissPrompt() }.buttonStyle(.glass)
+                    Button(String(localized: "Join")) { NSWorkspace.shared.open(url); owner.panels.dismissPrompt() }.buttonStyle(.glass)
                 }
-                Button("Set up recording") { owner.setupRecording(app: app, event: meeting) }
+                Button(String(localized: "Set up recording")) { owner.setupRecording(app: app, event: meeting) }
                     .buttonStyle(.glassProminent)
             }
         }
@@ -133,21 +133,21 @@ struct LivePill: View {
                         .foregroundStyle(live.phase == .paused ? Color.orange : .red)
                     Text(ClockText.time(live.elapsed)).font(.body.monospacedDigit().weight(.medium))
                 }
-            }.help("Show transcript")
+            }.help(String(localized: "Show transcript"))
             if let plan = live.plan, live.delivering {
-                Button("Stop provider requests", systemImage: plan.options.writer.isLocal ? "desktopcomputer" : "cloud.fill") {
+                Button(String(localized: "Stop provider requests"), systemImage: plan.options.writer.isLocal ? "desktopcomputer" : "cloud.fill") {
                     owner.stopDelivery(live)
-                }.foregroundStyle(.blue).help("Stop requests to " + plan.options.writer.title + " and keep recording locally")
+                }.foregroundStyle(.blue).help(String(localized: "Stop requests to ") + plan.options.writer.title + String(localized: " and keep recording locally"))
             }
             if live.microphone {
-                Button(live.micMuted ? "Unmute recording" : "Mute recording", systemImage: live.micMuted ? "mic.slash.fill" : "mic.fill",
+                Button(live.micMuted ? String(localized: "Unmute recording") : String(localized: "Mute recording"), systemImage: live.micMuted ? "mic.slash.fill" : "mic.fill",
                        action: owner.muteRecording).foregroundStyle(live.micMuted ? Color.orange : .primary)
             }
-            Button("Bookmark 30 seconds back", systemImage: "bookmark", action: owner.bookmarkRecent)
-            Button(live.phase == .paused ? "Resume" : "Pause", systemImage: live.phase == .paused ? "play.fill" : "pause.fill",
+            Button(String(localized: "Bookmark 30 seconds back"), systemImage: "bookmark", action: owner.bookmarkRecent)
+            Button(live.phase == .paused ? String(localized: "Resume") : String(localized: "Pause"), systemImage: live.phase == .paused ? "play.fill" : "pause.fill",
                    action: owner.pauseRecording)
-            Button("Stop", systemImage: "stop.circle.fill") { owner.stopRecording() }.foregroundStyle(.red).font(.title2)
-            Button("Hide controls", systemImage: "xmark", action: owner.panels.hideControls).foregroundStyle(.secondary)
+            Button(String(localized: "Stop"), systemImage: "stop.circle.fill") { owner.stopRecording() }.foregroundStyle(.red).font(.title2)
+            Button(String(localized: "Hide controls"), systemImage: "xmark", action: owner.panels.hideControls).foregroundStyle(.secondary)
         }
         .buttonStyle(.plain).labelStyle(.iconOnly)
         .padding(.horizontal, 17).padding(.vertical, 11)

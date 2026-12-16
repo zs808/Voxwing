@@ -50,16 +50,16 @@ private final class RecordingTrack {
         catch let error as RecordingError { throw error }
         catch { throw RecordingError.unavailable(source, error.localizedDescription) }
         if activelyRecording, now > lastPacket, now - lastPacket >= AVAudioTime.hostTime(forSeconds: 5) {
-            throw RecordingError.unavailable(source, "The device stopped delivering audio.")
+            throw RecordingError.unavailable(source, String(localized: "The device stopped delivering audio."))
         }
     }
 
     var silenceWarning: String {
         switch source {
         case .microphone:
-            "The microphone track contains only silence. Check your input device and microphone permission."
+            String(localized: "The microphone track contains only silence. Check your input device and microphone permission.")
         case .system:
-            "The system track contains only silence. Check playback and System Settings > Privacy & Security > Screen & System Audio Recording."
+            String(localized: "The system track contains only silence. Check playback and System Settings > Privacy & Security > Screen & System Audio Recording.")
         }
     }
 
@@ -68,7 +68,7 @@ private final class RecordingTrack {
         let limit: Int64 = writer.hasSignal ? 30 : 10
         guard writer.frames - lastSignal >= limit * Int64(TrackWriter.rate) else { return nil }
         if !writer.hasSignal { return silenceWarning }
-        return "The \(source.rawValue) track has recorded silence for 30 seconds. Check that the source is still playing or connected."
+        return String(format: String(localized: "The %@ track has recorded silence for 30 seconds. Check that the source is still playing or connected."), "\(source.rawValue)")
     }
 }
 
@@ -143,10 +143,10 @@ final class ActiveRecording {
         }
         let ring = track.device.ring
         if ring.receivedInvalidBuffer {
-            throw RecordingError.unavailable(track.source, "The hardware sent an unexpected audio format.")
+            throw RecordingError.unavailable(track.source, String(localized: "The hardware sent an unexpected audio format."))
         }
         if ring.didOverflow {
-            events.emit(.warning("A gap in the \(track.source.rawValue) audio was replaced with silence."))
+            events.emit(.warning(String(format: String(localized: "A gap in the %@ audio was replaced with silence."), "\(track.source.rawValue)")))
         }
         try ring.drain { samples, time in
             guard time >= track.enabledFrom else { return }
@@ -231,7 +231,7 @@ final class ActiveRecording {
             do { try writer.pad(to: end) }
             catch { events.emit(.warning(error.localizedDescription)) }
             do { try writer.close() }
-            catch { events.emit(.warning("Could not finish the \(track.source.rawValue) file. \(error.localizedDescription)")) }
+            catch { events.emit(.warning(String(format: String(localized: "Could not finish the %@ file. %@"), "\(track.source.rawValue)", "\(error.localizedDescription)"))) }
             track.clips?.flush()
             if let analyzer = track.analyzer { output.analyzers.append(analyzer) }
             if !writer.hasSignal { events.emit(.warning(track.silenceWarning)) }
@@ -241,7 +241,7 @@ final class ActiveRecording {
                 output.files[track.source] = writer.url
                 output.duration = max(output.duration, Double(file.length) / file.fileFormat.sampleRate)
             } catch {
-                events.emit(.warning("Could not recover the \(track.source.rawValue) track. \(error.localizedDescription)"))
+                events.emit(.warning(String(format: String(localized: "Could not recover the %@ track. %@"), "\(track.source.rawValue)", "\(error.localizedDescription)")))
             }
         }
         return output

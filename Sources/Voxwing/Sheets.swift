@@ -33,8 +33,8 @@ struct SheetView: View {
 
     private var missing: some View {
         VStack {
-            Text("This item is no longer available.")
-            Button("Close") { app.sheet = nil }
+            Text(String(localized: "This item is no longer available."))
+            Button(String(localized: "Close")) { app.sheet = nil }
         }.padding(24)
     }
 }
@@ -42,7 +42,7 @@ struct SheetView: View {
 struct EditorSheet<Content: View>: View {
     let title: String
     let icon: String
-    var action = "Save"
+    var action = String(localized: "Save")
     var enabled = true
     var width: CGFloat = 490
     var commit: () -> Void
@@ -56,7 +56,7 @@ struct EditorSheet<Content: View>: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                Button(String(localized: "Cancel")) { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 Button(action, action: commit).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
                     .disabled(!enabled)
             }.controlSize(.large)
@@ -86,16 +86,16 @@ private struct PasteSheet: View {
     @State private var format = "txt"
 
     var body: some View {
-        EditorSheet(title: "Paste a transcript", icon: "doc.on.clipboard", action: "Import",
+        EditorSheet(title: String(localized: "Paste a transcript"), icon: "doc.on.clipboard", action: String(localized: "Import"),
                     enabled: !text.trimmed.isEmpty, width: 540, commit: save) {
-            TextField("Meeting title", text: $title).textFieldStyle(.roundedBorder)
-            Picker("Format", selection: $format) {
-                Text("Plain text").tag("txt")
+            TextField(String(localized: "Meeting title"), text: $title).textFieldStyle(.roundedBorder)
+            Picker(String(localized: "Format"), selection: $format) {
+                Text(String(localized: "Plain text")).tag("txt")
                 Text("WebVTT").tag("vtt")
                 Text("SubRip").tag("srt")
             }.pickerStyle(.segmented).labelsHidden()
-            EditorBox(text: $text, hint: "Maya: I’ll send the build tomorrow.\nJules: Great, I’ll test it.", height: 224)
-            Text("Use one line per speaker. Plain text also accepts timestamps like [02:15].").foregroundStyle(.secondary)
+            EditorBox(text: $text, hint: String(localized: "Maya: I’ll send the build tomorrow.\nJules: Great, I’ll test it."), height: 224)
+            Text(String(localized: "Use one line per speaker. Plain text also accepts timestamps like [02:15].")).foregroundStyle(.secondary)
         }
     }
 
@@ -139,64 +139,64 @@ private struct CaptureSheet: View {
         return choice.mode != .recap || speechReady
     }
     private var sourceInfo: String {
-        if source == Self.room { return "Only the default microphone will be recorded." }
-        if source == Self.system { return "This captures all other Mac audio, including notifications and other conversations." }
-        if chosen == nil { return "The selected app is no longer available. Start audio in the app or choose another source." }
-        return "Voxwing will capture the whole app, including other tabs playing audio."
+        if source == Self.room { return String(localized: "Only the default microphone will be recorded.") }
+        if source == Self.system { return String(localized: "This captures all other Mac audio, including notifications and other conversations.") }
+        if chosen == nil { return String(localized: "The selected app is no longer available. Start audio in the app or choose another source.") }
+        return String(localized: "Voxwing will capture the whole app, including other tabs playing audio.")
     }
 
     var body: some View {
-        EditorSheet(title: "New recording", icon: "record.circle", action: "Start recording",
+        EditorSheet(title: String(localized: "New recording"), icon: "record.circle", action: String(localized: "Start recording"),
                     enabled: canStart, width: 534, commit: start) {
-            TextField("Meeting title (optional)", text: $title).textFieldStyle(.roundedBorder).controlSize(.large)
+            TextField(String(localized: "Meeting title (optional)"), text: $title).textFieldStyle(.roundedBorder).controlSize(.large)
             if !app.events.isEmpty {
-                Picker("Calendar", selection: $event) {
-                    Text("No event").tag(CalendarMeeting?.none)
+                Picker(String(localized: "Calendar"), selection: $event) {
+                    Text(String(localized: "No event")).tag(CalendarMeeting?.none)
                     ForEach(app.events) { e in Text(e.title).tag(Optional(e)) }
                 }.onChange(of: event) { before, after in
                     if title.isEmpty || title == before?.title { title = after?.title ?? "" }
                 }
             }
             VStack(alignment: .leading, spacing: 9) {
-                Picker("Source", selection: $source) {
-                    Label("In person · microphone only", systemImage: "mic").tag(Self.room)
-                    Label("All Mac audio", systemImage: "speaker.wave.2").tag(Self.system)
+                Picker(String(localized: "Source"), selection: $source) {
+                    Label(String(localized: "In person · microphone only"), systemImage: "mic").tag(Self.room)
+                    Label(String(localized: "All Mac audio"), systemImage: "speaker.wave.2").tag(Self.system)
                     if !app.applications.isEmpty {
                         Divider()
                         ForEach(app.applications) { audio in
-                            Text(audio.name + (audio.hasOutput ? " · playing" : "")).tag(audio.id)
+                            Text(audio.name + (audio.hasOutput ? String(localized: " · playing") : "")).tag(audio.id)
                         }
                     }
                     if chosen == nil && source != Self.room && source != Self.system {
-                        Text("Unavailable app").tag(source)
+                        Text(String(localized: "Unavailable app")).tag(source)
                     }
                 }
                 Text(sourceInfo).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if source != Self.room {
-                    Toggle("Also record my microphone", isOn: $mic).toggleStyle(.checkbox)
+                    Toggle(String(localized: "Also record my microphone"), isOn: $mic).toggleStyle(.checkbox)
                 }
             }
             Divider()
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Picker("Processing", selection: $choice.mode) {
-                        ForEach(CaptureMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker(String(localized: "Processing"), selection: $choice.mode) {
+                        ForEach(CaptureMode.allCases, id: \.self) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                     }
-                    Toggle("Private", isOn: $local).toggleStyle(.checkbox)
-                        .help("Block cloud requests and agent access for this meeting.")
+                    Toggle(String(localized: "Private"), isOn: $local).toggleStyle(.checkbox)
+                        .help(String(localized: "Block cloud requests and agent access for this meeting."))
                 }
                 if choice.mode == .device {
                     let live = app.preferences.liveCaptions && app.speechStatus == .installed
-                    Label(live ? "Live captions · \(app.preferences.locale)"
-                          : speechReady ? "Transcribe locally after recording" : "Save audio and choose an engine later",
+                    Label(live ? String(format: String(localized: "Live captions · %@"), "\(app.preferences.locale)")
+                          : speechReady ? String(localized: "Transcribe locally after recording") : String(localized: "Save audio and choose an engine later"),
                           systemImage: live ? "waveform" : "lock.shield")
-                    Text("No cloud requests. Private meetings also block later cloud processing and agent access.")
+                    Text(String(localized: "No cloud requests. Private meetings also block later cloud processing and agent access."))
                         .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
                 } else {
                     processing
                 }
             }
-            Toggle("Everyone has agreed to be recorded.", isOn: $consent).toggleStyle(.checkbox).fontWeight(.medium)
+            Toggle(String(localized: "Everyone has agreed to be recorded."), isOn: $consent).toggleStyle(.checkbox).fontWeight(.medium)
         }
         .onChange(of: local) { _, flag in
             if flag && !choice.writer.isLocal { choice.writer = .localCompatible; choice.mode = .device }
@@ -213,33 +213,33 @@ private struct CaptureSheet: View {
     @ViewBuilder private var processing: some View {
         HStack {
             ProviderPicker(writer: $choice.writer, localOnly: local, audio: true)
-            Text(endpoint.model.nonEmpty ?? "No model selected").font(.system(.caption, design: .monospaced))
+            Text(endpoint.model.nonEmpty ?? String(localized: "No model selected")).font(.system(.caption, design: .monospaced))
                 .lineLimit(1).truncationMode(.middle).help(endpoint.model)
-            Button("Set up…") { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
+            Button(String(localized: "Set up…")) { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
         }
         if choice.writer.editableEndpoint { Text(endpoint.baseURL).font(.caption).lineLimit(2) }
         if choice.mode != .recap, let speech = endpoint.speech {
-            Text("Speech model · " + (speech.model.nonEmpty ?? "Choose a model in Settings"))
+            Text(String(localized: "Speech model · ") + (speech.model.nonEmpty ?? String(localized: "Choose a model in Settings")))
                 .font(.caption).lineLimit(1).truncationMode(.middle)
         }
         if choice.mode == .live {
-            Toggle("Send the tracks again after recording to refine speech and speakers", isOn: $choice.refine)
+            Toggle(String(localized: "Send the tracks again after recording to refine speech and speakers"), isOn: $choice.refine)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
         }
         if choice.mode == .recap && !speechReady {
-            Text("No local speech engine is ready. Choose audio processing or enable speech in Settings.")
+            Text(String(localized: "No local speech engine is ready. Choose audio processing or enable speech in Settings."))
                 .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
         let payload = switch choice.mode {
-        case .live: "Short audio clips from each track as you speak, then the transcript for a recap."
-        case .after: "Each recorded track after you stop, then the transcript for a recap."
-        case .recap: "Only the transcript after you stop. Audio stays here."
+        case .live: String(localized: "Short audio clips from each track as you speak, then the transcript for a recap.")
+        case .after: String(localized: "Each recorded track after you stop, then the transcript for a recap.")
+        case .recap: String(localized: "Only the transcript after you stop. Audio stays here.")
         case .device: ""
         }
-        let terms = choice.writer.isLocal ? "Use a trusted local server." : "Usage limits, retention and charges may apply."
+        let terms = choice.writer.isLocal ? String(localized: "Use a trusted local server.") : String(localized: "Usage limits, retention and charges may apply.")
         Text(payload + " " + terms).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         if !choice.writer.isLocal {
-            Toggle("Allow these requests to \(choice.writer.title) for this recording.", isOn: $choice.confirmed)
+            Toggle(String(format: String(localized: "Allow these requests to %@ for this recording."), "\(choice.writer.title)"), isOn: $choice.confirmed)
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -279,23 +279,23 @@ struct OrganizeSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: "Meeting details", icon: "slider.horizontal.3", enabled: !title.trimmed.isEmpty, commit: save) {
+        EditorSheet(title: String(localized: "Meeting details"), icon: "slider.horizontal.3", enabled: !title.trimmed.isEmpty, commit: save) {
             VStack(alignment: .leading) {
-                Text("Title").font(.headline)
-                TextField("Meeting title", text: $title).textFieldStyle(.roundedBorder)
+                Text(String(localized: "Title")).font(.headline)
+                TextField(String(localized: "Meeting title"), text: $title).textFieldStyle(.roundedBorder)
             }
             VStack(alignment: .leading) {
-                Text("Tags").font(.headline)
-                TextField("Separate tags with commas", text: $tags).textFieldStyle(.roundedBorder)
+                Text(String(localized: "Tags")).font(.headline)
+                TextField(String(localized: "Separate tags with commas"), text: $tags).textFieldStyle(.roundedBorder)
             }
-            Toggle("Private meeting", isOn: $local).toggleStyle(.switch).onChange(of: local) { _, flag in if flag { share = false } }
-            Text("Block cloud requests and agent access for this meeting. Changing this can stop pending work. It can’t recall data already sent.")
+            Toggle(String(localized: "Private meeting"), isOn: $local).toggleStyle(.switch).onChange(of: local) { _, flag in if flag { share = false } }
+            Text(String(localized: "Block cloud requests and agent access for this meeting. Changing this can stop pending work. It can’t recall data already sent."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Allow local agents to read this meeting", isOn: $share)
+            Toggle(String(localized: "Allow local agents to read this meeting"), isOn: $share)
                 .toggleStyle(.switch).disabled(local || !app.preferences.agentAccess && !share)
             Text(app.preferences.agentAccess
-                 ? "When shared, local processes under your account can request this summary, transcript and notes."
-                 : "Agent access is off in Settings.").font(.callout).foregroundStyle(.secondary)
+                 ? String(localized: "When shared, local processes under your account can request this summary, transcript and notes.")
+                 : String(localized: "Agent access is off in Settings.")).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

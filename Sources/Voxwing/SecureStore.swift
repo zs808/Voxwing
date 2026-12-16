@@ -8,10 +8,10 @@ enum SecureStore {
         case missing, invalid, keychain(OSStatus)
         var errorDescription: String? {
             switch self {
-            case .missing: "The original library key is unavailable. Unlock your login keychain and retry. Existing notes were left untouched."
-            case .invalid: "The library key could not be read. Existing notes were left untouched."
+            case .missing: String(localized: "The original library key is unavailable. Unlock your login keychain and retry. Existing notes were left untouched.")
+            case .invalid: String(localized: "The library key could not be read. Existing notes were left untouched.")
             case .keychain(let status):
-                (SecCopyErrorMessageString(status, nil) as String?) ?? "The login keychain is unavailable (\(status))."
+                (SecCopyErrorMessageString(status, nil) as String?) ?? String(format: String(localized: "The login keychain is unavailable (%@)."), "\(status)")
             }
         }
     }
@@ -27,7 +27,7 @@ enum SecureStore {
             guard data.count == 32 else { throw Failure.invalid }
             return SymmetricKey(data: data)
         }
-        let folder = root.appending(path: "Meetings")
+        let folder = root.appending(path: String(localized: "Meetings"))
         let manager = FileManager.default
         if manager.fileExists(atPath: folder.path) {
             let entries = try manager.contentsOfDirectory(atPath: folder.path)

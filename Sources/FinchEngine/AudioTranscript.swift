@@ -1,16 +1,17 @@
 import Foundation
 
 extension NotebookIntelligence {
-    private func recognize(_ url: URL, range: Range<Double>, clip: Int) async throws -> [VoiceLine] {
+    private func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false) async throws -> (lines: [VoiceLine], words: Bool) {
         try Task.checkCancellation()
         if config.speech != nil {
             let result = try await ModelClient(configuration: config).transcribe(url)
             try Task.checkCancellation()
-            return try AudioTranscript.decode(result, range: range, clip: clip)
+            let lines = try AudioTranscript.decode(result, range: range, clip: clip, preserveWords: preserveWords)
+            return (lines, result.words || (preserveWords && !result.wordTimings.isEmpty))
         }
         let response = try await generate(AudioTranscript.instructions, "Transcribe this clip. Do not translate it.", url)
         try Task.checkCancellation()
-        return try AudioTranscript.decode(response, range: range, clip: clip)
+        return (try AudioTranscript.decode(response, range: range, clip: clip), false)
     }
 
     /// Clip-local speaker labels cannot be assumed to carry over to another
@@ -25,8 +26,8 @@ extension NotebookIntelligence {
         let url = scratch.appending(path: "clip.wav")
         try clip.wav.write(to: url, options: .withoutOverwriting)
         try Task.checkCancellation()
-        let lines = try await recognize(url, range: clip.start..<(clip.start + clip.duration), clip: 0)
-        return lines.map { SpeechSegment(source: clip.source, start: $0.start, end: $0.end, text: $0.text, isFinal: true) }
+        let batch = try await recognize(url, range: clip.start..<(clip.start + clip.duration), clip: 0)
+        return batch.lines.map { SpeechSegment(source: clip.source, start: $0.start, end: $0.end, text: $0.text, isFinal: true) }
     }
 
     /// Explicit, user-initiated transcription. A track and its sibling share an
@@ -38,6 +39,8 @@ extension NotebookIntelligence {
         let scratch = FileManager.default.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
         try NotebookVault.makePrivate(scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
+        var wordTracks = Set<AudioTrack>()
+        var gaps: [String] = []
         var tracks: [AudioTrack: [VoiceLine]] = [:]
         for track in note.tracks {
             let url = vault.audio(track, for: note.id)
@@ -47,19 +50,28 @@ extension NotebookIntelligence {
             let ranges = AudioFiles.ranges(duration: duration, maximum: maximum)
             for (i, range) in ranges.enumerated() {
                 try Task.checkCancellation()
-                await progress("Transcribing \(track.rawValue) audio · \(i + 1) of \(ranges.count)")
+                await progress(String(format: String(localized: "Transcribing %@ audio · %@ of %@"), NSLocalizedString(track.rawValue, comment: ""), "\(i + 1)", "\(ranges.count)"))
                 let clip = scratch.appending(path: UUID().uuidString + ".wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 try AudioFiles.mix([url], start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
-                var lines = try await recognize(clip, range: range, clip: i)
+                let batch = try await recognize(clip, range: range, clip: i, preserveWords: true)
+                if batch.words { wordTracks.insert(track) }
+                var lines = batch.lines
+                if lines.isEmpty {
+                    gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(range.lowerBound))")
+                }
                 if track == .microphone, note.origin == .call {
                     lines = lines.map { VoiceLine(start: $0.start, end: $0.end, text: $0.text, speakerID: 1) }
                 }
                 tracks[track, default: []].append(contentsOf: lines)
             }
         }
-        let draft = TranscriptAssembly.assemble(note, lines: tracks, identities: [:], profiles: [])
+        var draft = TranscriptAssembly.assemble(note, lines: tracks, identities: [:], profiles: [])
         guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
+        draft.wordTracks = wordTracks
+        if !gaps.isEmpty {
+            draft.warnings.append(String(localized: "No transcript for these clips. Audio retained for review: ") + gaps.prefix(12).joined(separator: ", "))
+        }
         return draft
     }
 }
@@ -85,13 +97,14 @@ enum AudioTranscript {
         return try lines(result.segments, range: range, clip: clip)
     }
 
-    static func decode(_ result: SpeechResponse, range: Range<Double>, clip: Int) throws -> [VoiceLine] {
+    static func decode(_ result: SpeechResponse, range: Range<Double>, clip: Int, preserveWords: Bool = false) throws -> [VoiceLine] {
         if result.segments.isEmpty {
             guard let text = result.text.nonEmpty else { return [] }
             return [VoiceLine(start: range.lowerBound, end: range.upperBound, text: text)]
         }
-        let parts = try lines(result.segments, range: range, clip: clip)
-        return result.words ? VoiceLine.grouped(parts) : parts
+        let segments = preserveWords && !result.wordTimings.isEmpty ? result.wordTimings : result.segments
+        let parts = try lines(segments, range: range, clip: clip)
+        return result.words && !preserveWords ? VoiceLine.grouped(parts) : parts
     }
 
     private static func lines(_ segments: [SpeechResponse.Segment], range: Range<Double>, clip: Int) throws -> [VoiceLine] {

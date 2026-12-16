@@ -87,7 +87,7 @@ extension Workspace {
                     }
                 } else { try await LocalSpeech.install(speech) }
                 await refreshModels()
-                notify("Available for use on this Mac.")
+                notify(String(localized: "Available for use on this Mac."))
             } catch {
                 report(error)
                 await refreshModels()
@@ -103,7 +103,7 @@ extension Workspace {
         panel.allowedContentTypes = [.audio, .movie, .plainText] + ["vtt", "srt", "md", "opus", "m4a", "webm"].compactMap {
             UTType(filenameExtension: $0)
         }
-        panel.prompt = "Import"
+        panel.prompt = String(localized: "Import")
         panel.begin { [weak self] response in
             if response == .OK { self?.importURLs(panel.urls) }
         }
@@ -127,7 +127,7 @@ extension Workspace {
             guard insert(note) else { continue }
             let id = note.id
             show(id)
-            run(id, "Importing audio") { [self] in
+            run(id, String(localized: "Importing audio")) { [self] in
                 let url = vault.audio(.imported, for: id)
                 do {
                     let length = try await AudioFiles.normalize(source, to: url)
@@ -138,7 +138,8 @@ extension Workspace {
                     }
                 } catch {
                     if meeting(id)?.notes.isEmpty == true {
-                        try? vault.erase(id)
+                        try vault.erase(id)
+                        clearPendingChanges(id)
                         try? index?.delete(id)
                         meetings.removeAll { $0.id == id }
                         if selectedID == id { destination = .library }
@@ -152,7 +153,7 @@ extension Workspace {
     }
 
     func importText(_ content: String, title: String, type: String = "txt") throws {
-        var note = try TextImport.parse(content, title: title.nonEmpty ?? "Pasted transcript", extension: type)
+        var note = try TextImport.parse(content, title: title.nonEmpty ?? String(localized: "Pasted transcript"), extension: type)
         note.recap = LocalExtract.recap(for: note)
         guard insert(note) else { return }
         show(note.id)
@@ -162,7 +163,7 @@ extension Workspace {
     }
 
     func run(_ id: UUID, _ label: String, operation: @escaping @MainActor () async throws -> Void) {
-        guard jobs[id] == nil else { notify("This meeting already has a task running."); return }
+        guard jobs[id] == nil else { notify(String(localized: "This meeting already has a task running.")); return }
         let jobID = UUID()
         jobIDs[id] = jobID
         busy[id] = label
@@ -186,7 +187,7 @@ extension Workspace {
 
     func cancel(_ id: UUID) {
         guard let job = jobs[id] else { return }
-        busy[id] = "Cancelling…"
+        busy[id] = String(localized: "Cancelling…")
         job.cancel()
     }
 
@@ -203,7 +204,7 @@ extension Workspace {
     func transcribe(_ id: UUID, with writer: Writer? = nil) {
         guard let note = meeting(id), note.state != .recording, let vault, !demo else { return }
         let snapshot = preferences
-        run(id, "Preparing transcript") { [self] in
+        run(id, String(localized: "Preparing transcript")) { [self] in
             let draft: TranscriptDraft
             if let writer {
                 var options = snapshot
@@ -211,7 +212,7 @@ extension Workspace {
                 guard let configuration = try options.configuration() else { return }
                 let raw = try await NotebookIntelligence(config: configuration).transcribe(
                     note, vault: vault, clipSize: Double(options.audioClipSeconds), progress: progress(id))
-                draft = try await refineModelDraft(raw.applying(to: note), settings: options, cues: [])
+                draft = try await refineModelDraft(note, draft: raw, settings: options, cues: [])
             } else {
                 draft = try await localDraft(note, preferences: snapshot, cues: [])
             }
@@ -220,7 +221,7 @@ extension Workspace {
                   current.recap == note.recap
             else { throw WorkflowError.edited }
             updateTranscript(id, draft, replacing: true)
-            notify("Transcript updated")
+            notify(String(localized: "Transcript updated"))
             try cleanupAfterSuccess(id)
         }
     }
@@ -254,7 +255,7 @@ extension Workspace {
         answers[id] = nil
         answers[libraryChat] = nil
         findText = ""
-        notify("Restored transcript and summary")
+        notify(String(localized: "Restored transcript and summary"))
     }
 
     /// A completed call can trigger local work. Remote analysis always requires
@@ -276,7 +277,7 @@ extension Workspace {
                 change(id) { $0.warn(error.localizedDescription) }
             }
         } else if note.utterances.isEmpty && !note.tracks.isEmpty {
-            change(id) { $0.warn("Audio saved. Choose Transcribe to use an audio model, or enable speech in Settings.") }
+            change(id) { $0.warn(String(localized: "Audio saved. Choose Transcribe to use an audio model, or enable speech in Settings.")) }
         }
     }
 
@@ -303,14 +304,14 @@ extension Workspace {
 
     func summarize(_ id: UUID, choice: AnalysisChoice) {
         let options = preferences
-        run(id, "Writing recap") { [self] in
+        run(id, String(localized: "Writing recap")) { [self] in
             try await generateRecap(id, choice: choice, preferences: options)
-            notify("Recap saved")
+            if !dirty.contains(id) { notify(String(localized: "Recap saved")) }
         }
     }
 
     func generateRecap(_ id: UUID, choice: AnalysisChoice, preferences settings: Preferences) async throws {
-        guard let note = meeting(id), note.state != .recording, let vault else { return }
+        guard let note = meeting(id), note.state != .recording, let vault else { throw WorkflowError.unavailable }
         if demo && choice.writer != .extracts { throw IntelligenceFailure.privacy }
         var config = settings
         config.writer = choice.writer
@@ -340,7 +341,7 @@ extension Workspace {
                   guard let current = meeting(candidate.id), current.state != .recording else { return false }
                   return writer.isLocal || !current.localOnly
               }) else { return }
-        run(id, "Looking through your meetings") { [self] in
+        run(id, String(localized: "Looking through your meetings")) { [self] in
             var config = settings
             config.writer = writer
             let response: String
@@ -354,7 +355,7 @@ extension Workspace {
                 response = matches.compactMap { meetingID, line -> String? in
                     guard let n = records.firstIndex(where: { $0.id == meetingID }) else { return nil }
                     return "[M\(n + 1) \(ClockText.time(line.start))] \(records[n].label(line.speaker)): \(line.text)"
-                }.joined(separator: "\n\n").nonEmpty ?? "No matching transcript passages. Try a name or a phrase from the call."
+                }.joined(separator: "\n\n").nonEmpty ?? String(localized: "No matching transcript passages. Try a name or a phrase from the call.")
             }
             try Task.checkCancellation()
             guard records.allSatisfy({ candidate in
@@ -370,8 +371,8 @@ extension Workspace {
         case edited, unavailable
         var errorDescription: String? {
             switch self {
-            case .edited: "This meeting changed while processing. Your edits have been preserved. Run the operation again."
-            case .unavailable: "Unlock your notebook first."
+            case .edited: String(localized: "This meeting changed while processing. Your edits have been preserved. Run the operation again.")
+            case .unavailable: String(localized: "Unlock your notebook first.")
             }
         }
     }

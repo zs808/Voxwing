@@ -7,11 +7,11 @@ final class ShortcutController {
     private var token: EventHandlerRef?
     private var action: ((UInt32) -> Void)?
     static let keys: [(UInt32, String, String)] = [
-        (UInt32(kVK_ANSI_V), "V", "Open Voxwing"),
-        (UInt32(kVK_ANSI_R), "R", "Set up or stop recording"),
-        (UInt32(kVK_ANSI_P), "P", "Pause or resume"),
-        (UInt32(kVK_ANSI_B), "B", "Bookmark the last 30 seconds"),
-        (UInt32(kVK_ANSI_M), "M", "Mute the recording microphone"),
+        (UInt32(kVK_ANSI_V), "V", String(localized: "Open Voxwing")),
+        (UInt32(kVK_ANSI_R), "R", String(localized: "Set up or stop recording")),
+        (UInt32(kVK_ANSI_P), "P", String(localized: "Pause or resume")),
+        (UInt32(kVK_ANSI_B), "B", String(localized: "Bookmark the last 30 seconds")),
+        (UInt32(kVK_ANSI_M), "M", String(localized: "Mute the recording microphone")),
     ]
 
     func start(_ action: @escaping (UInt32) -> Void) -> String? {
@@ -29,7 +29,7 @@ final class ShortcutController {
             MainActor.assumeIsolated { target.action?(id) }
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &token)
-        guard status == noErr else { return "Could not register the keyboard handler." }
+        guard status == noErr else { return String(localized: "Could not register the keyboard handler.") }
         var failures: [String] = []
         for (i, entry) in Self.keys.enumerated() {
             let key = EventHotKeyID(signature: 0x56585747, id: UInt32(i))
@@ -38,7 +38,7 @@ final class ShortcutController {
             if code == noErr, let ref { references.append(ref) }
             else { failures.append("⌃⌥" + entry.1) }
         }
-        return failures.isEmpty ? nil : "Unavailable shortcuts: " + failures.joined(separator: ", ")
+        return failures.isEmpty ? nil : String(localized: "Unavailable shortcuts: ") + failures.joined(separator: ", ")
     }
 
     func stop() {

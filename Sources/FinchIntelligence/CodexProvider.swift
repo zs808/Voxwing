@@ -9,6 +9,7 @@ struct CodexProvider {
         let candidates = [
             "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
             "/Applications/Codex.app/Contents/Resources/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
             "\(home)/.local/bin/codex", "\(home)/.npm-global/bin/codex", "\(home)/.bun/bin/codex",
         ]
         return candidates.lazy.compactMap(resolve).first(where: isOfficialBinary)

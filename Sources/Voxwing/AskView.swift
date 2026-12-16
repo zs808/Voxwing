@@ -22,31 +22,31 @@ struct AskView: View {
     }
     private var questions: [String] {
         if writer == .extracts {
-            if note?.origin == .sample { return ["Next steps", "Release date", "Who will test the build?"] }
-            return ["Next steps", "Decisions", "Open questions"]
+            if note?.origin == .sample { return [String(localized: "Next steps"), String(localized: "Release date"), String(localized: "Who will test the build?")] }
+            return [String(localized: "Next steps"), String(localized: "Decisions"), String(localized: "Open questions")]
         }
-        if note == nil { return ["Which decisions changed?", "What is still open?", "Prepare my next check-in."] }
-        return ["What did we decide?", "What did I agree to do?", "Draft a follow-up email."]
+        if note == nil { return [String(localized: "Which decisions changed?"), String(localized: "What is still open?"), String(localized: "Prepare my next check-in.")] }
+        return [String(localized: "What did we decide?"), String(localized: "What did I agree to do?"), String(localized: "Draft a follow-up email.")]
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if note == nil { Text("Ask Voxwing").font(.largeTitle.bold()) }
+            if note == nil { Text(String(localized: "Ask Voxwing")).font(.largeTitle.bold()) }
             HStack(spacing: 10) {
                 if note == nil {
-                    Button(selection.isEmpty ? "Select meetings" : "\(selection.count) selected", systemImage: "square.stack") {
+                    Button(selection.isEmpty ? String(localized: "Select meetings") : String(format: String(localized: "%@ selected"), "\(selection.count)"), systemImage: "square.stack") {
                         showMeetings.toggle()
                     }.popover(isPresented: $showMeetings, arrowEdge: .bottom) {
                         meetingPicker
                     }
                 }
                 ProviderPicker(writer: $writer, localOnly: note?.localOnly == true).labelsHidden().frame(maxWidth: 200)
-                if writer != .extracts { Toggle("Include notes", isOn: $notes).toggleStyle(.checkbox) }
+                if writer != .extracts { Toggle(String(localized: "Include notes"), isOn: $notes).toggleStyle(.checkbox) }
                 Spacer()
                 if !(app.answers[id] ?? []).isEmpty {
-                    SmallAction(title: "Clear answers", symbol: "trash") { app.answers[id] = nil }
+                    SmallAction(title: String(localized: "Clear answers"), symbol: "trash") { app.answers[id] = nil }
                 }
-                SmallAction(title: "Provider settings", symbol: "gearshape") { app.sheet = .settings(.intelligence) }
+                SmallAction(title: String(localized: "Provider settings"), symbol: "gearshape") { app.sheet = .settings(.intelligence) }
             }
             ScrollViewReader { reader in
                 ScrollView {
@@ -55,10 +55,10 @@ struct AskView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Image(systemName: writer == .extracts ? "text.magnifyingglass" : "sparkles")
                                     .font(.system(size: 30)).foregroundStyle(Wing.brand)
-                                Text(writer == .extracts ? "Find the exact words" : "Ask about the conversation").font(.title2.bold())
+                                Text(writer == .extracts ? String(localized: "Find the exact words") : String(localized: "Ask about the conversation")).font(.title2.bold())
                                 Text(writer == .extracts
-                                     ? "Search for related transcript passages, or choose a model above for written answers."
-                                     : "Answers use the selected meeting records. Check the timestamps before relying on them.")
+                                     ? String(localized: "Search for related transcript passages, or choose a model above for written answers.")
+                                     : String(localized: "Answers use the selected meeting records. Check the timestamps before relying on them."))
                                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                 FlowLayout {
                                     ForEach(questions, id: \.self) { text in
@@ -83,7 +83,7 @@ struct AskView: View {
                                 HStack {
                                     Text(answer.author).foregroundStyle(.secondary).font(.caption)
                                     Spacer()
-                                    SmallAction(title: "Copy answer", symbol: "doc.on.doc") { app.copy(answer.response) }
+                                    SmallAction(title: String(localized: "Copy answer"), symbol: "doc.on.doc") { app.copy(answer.response) }
                                 }
                             }.id(answer.id)
                         }
@@ -94,18 +94,18 @@ struct AskView: View {
             }
             if let status = app.busy[id], note == nil { JobStatus(app: app, id: id, text: status) }
             HStack(alignment: .bottom, spacing: 10) {
-                TextField(writer == .extracts ? "Search the transcript…" : "Ask a question…", text: $input, axis: .vertical)
+                TextField(writer == .extracts ? String(localized: "Search the transcript…") : String(localized: "Ask a question…"), text: $input, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...4).padding(.vertical, 6)
                     .onSubmit { submit() }
-                Button("Ask", systemImage: "arrow.up") { submit() }
+                Button(String(localized: "Ask"), systemImage: "arrow.up") { submit() }
                     .labelStyle(.iconOnly).buttonStyle(.glassProminent).buttonBorderShape(.circle)
                     .disabled(!canAsk).keyboardShortcut(.return, modifiers: .command)
             }
             .padding(10).padding(.leading, 6)
             .background(.background.secondary, in: .rect(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).stroke(.quaternary))
-            Text(note?.state == .recording ? "Questions are available once the recording finishes." :
-                 writer.isLocal ? "Local processing · Answers stay in this session." : "Cloud processing · You’ll confirm before sending. Private meetings are excluded.")
+            Text(note?.state == .recording ? String(localized: "Questions are available once the recording finishes.") :
+                 writer.isLocal ? String(localized: "Local processing · Answers stay in this session.") : String(localized: "Cloud processing · You’ll confirm before sending. Private meetings are excluded."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, note == nil ? 32 : 0).padding(.vertical, note == nil ? 26 : 14)
@@ -117,23 +117,23 @@ struct AskView: View {
                 initialized = true
             }
         }
-        .confirmationDialog("Send your question and \(pending.count) meeting(s) to \(writer.title)?",
+        .confirmationDialog(String(format: String(localized: "Send your question and %@ meeting(s) to %@?"), "\(pending.count)", "\(writer.title)"),
                             isPresented: $confirm, titleVisibility: .visible) {
-            Button("Send to \(writer.title)") { send(pending) }
-            Button("Cancel", role: .cancel) {}
+            Button(String(format: String(localized: "Send to %@"), "\(writer.title)")) { send(pending) }
+            Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
-            Text("This includes meeting titles, dates, summaries, speaker names, transcripts" + (notes ? " and your notes." : ".")
-                 + " No audio is sent. Provider terms and costs apply.")
+            Text(String(localized: "This includes meeting titles, dates, summaries, speaker names, transcripts") + (notes ? String(localized: " and your notes.") : ".")
+                 + String(localized: " No audio is sent. Provider terms and costs apply."))
         }
     }
 
     private var meetingPicker: some View {
         VStack(alignment: .leading) {
             HStack {
-                Text("Choose meetings").font(.headline)
+                Text(String(localized: "Choose meetings")).font(.headline)
                 Spacer()
-                Button("All recent") { choices = Set(available.filter { !$0.archived }.map(\.id)) }.buttonStyle(.link)
-                Button("None") { choices.removeAll() }.buttonStyle(.link)
+                Button(String(localized: "All recent")) { choices = Set(available.filter { !$0.archived }.map(\.id)) }.buttonStyle(.link)
+                Button(String(localized: "None")) { choices.removeAll() }.buttonStyle(.link)
             }
             Divider()
             ScrollView {
@@ -149,10 +149,10 @@ struct AskView: View {
                             }
                         }
                     }
-                    if available.isEmpty { Text("No eligible meetings").foregroundStyle(.secondary) }
+                    if available.isEmpty { Text(String(localized: "No eligible meetings")).foregroundStyle(.secondary) }
                 }
             }
-            Button("Done") { showMeetings = false }.frame(maxWidth: .infinity, alignment: .trailing)
+            Button(String(localized: "Done")) { showMeetings = false }.frame(maxWidth: .infinity, alignment: .trailing)
         }.padding(16).frame(width: 350, height: 320)
     }
 
@@ -216,7 +216,7 @@ private struct AnswerText: View {
                         Text(answer.response)
                         ForEach(answer.sources.keys.sorted(), id: \.self) { label in
                             if let source = answer.sources[label] {
-                                Button("Show transcript \(label)") { reveal(source) }
+                                Button(String(format: String(localized: "Show transcript %@"), "\(label)")) { reveal(source) }
                             }
                         }
                     }.accessibilityElement(children: .contain)
@@ -230,7 +230,7 @@ struct ProviderPicker: View {
     var localOnly = false
     var audio = false
     var body: some View {
-        Picker("Provider", selection: $writer) {
+        Picker(String(localized: "Provider"), selection: $writer) {
             ForEach(Writer.allCases.filter { $0.isLocal && (!audio || $0.supportsAudio) }) {
                 Label($0.title, systemImage: $0.symbol).tag($0)
             }

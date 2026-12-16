@@ -13,6 +13,7 @@ public struct TranscriptDraft: Sendable {
     public let speakers: [Speaker]
     public let utterances: [Utterance]
     public let enrollmentVectors: [String: [Float]]
+    public var wordTracks: Set<AudioTrack> = []
     public var warnings: [String] = []
 
     public func applying(to note: Meeting) -> Meeting {
@@ -50,7 +51,7 @@ enum TranscriptAssembly {
                     if let embedding = identity.embedding { vectors[id] = embedding }
                     if let match = profiles.first(where: { $0.id == identity.profileID }) {
                         result.speakers[result.speakers.endIndex - 1].suggestedName = match.name
-                        result.speakers[result.speakers.endIndex - 1].suggestionReason = "Similar to a voice you saved"
+                        result.speakers[result.speakers.endIndex - 1].suggestionReason = String(localized: "Similar to a voice you saved")
                     }
                 }
             }
@@ -89,10 +90,10 @@ enum TranscriptAssembly {
             let votes = signals[id] ?? [:]
             if let best = votes.max(by: { $0.value < $1.value }), best.value >= 3, best.value * 5 >= votes.values.reduce(0, +) * 4 {
                 note.speakers[i].suggestedName = best.key
-                note.speakers[i].suggestionReason = "The call app highlighted this speaker"
+                note.speakers[i].suggestionReason = String(localized: "The call app highlighted this speaker")
             } else if let hints = addresses[id], hints.count == 1 {
                 note.speakers[i].suggestedName = hints.first
-                note.speakers[i].suggestionReason = "Someone addressed this person just before they replied"
+                note.speakers[i].suggestionReason = String(localized: "Someone addressed this person just before they replied")
             }
         }
     }
@@ -114,7 +115,7 @@ public struct FileTranscriber: Sendable {
         separateSpeakers: Bool, profiles: [KnownVoice], cues: [SpeakerCue] = [],
         removeEcho: Bool = false, progress: NotebookIntelligence.Progress = { _ in }
     ) async throws -> TranscriptDraft {
-        try await assemble(note, vault: vault, engine: engine, settings: settings, separateSpeakers: separateSpeakers,
+        try await assemble(note, vault: vault, engine: engine, settings: settings, wordTracks: [], separateSpeakers: separateSpeakers,
                            profiles: profiles, cues: cues, removeEcho: removeEcho, progress: progress)
     }
 
@@ -122,14 +123,14 @@ public struct FileTranscriber: Sendable {
     /// per track can link speakers across otherwise independent audio requests.
     public func refine(
         _ note: Meeting, vault: NotebookVault, separateSpeakers: Bool, profiles: [KnownVoice],
-        cues: [SpeakerCue] = [], removeEcho: Bool = false, progress: NotebookIntelligence.Progress = { _ in }
+        cues: [SpeakerCue] = [], removeEcho: Bool = false, wordTracks: Set<AudioTrack> = [], progress: NotebookIntelligence.Progress = { _ in }
     ) async throws -> TranscriptDraft {
-        try await assemble(note, vault: vault, engine: nil, settings: SpeechSettings(), separateSpeakers: separateSpeakers,
+        try await assemble(note, vault: vault, engine: nil, settings: SpeechSettings(), wordTracks: wordTracks, separateSpeakers: separateSpeakers,
                            profiles: profiles, cues: cues, removeEcho: removeEcho, progress: progress)
     }
 
     private func assemble(
-        _ note: Meeting, vault: NotebookVault, engine: SpeechEngine?, settings: SpeechSettings,
+        _ note: Meeting, vault: NotebookVault, engine: SpeechEngine?, settings: SpeechSettings, wordTracks: Set<AudioTrack>,
         separateSpeakers: Bool, profiles: [KnownVoice], cues: [SpeakerCue], removeEcho: Bool,
         progress: NotebookIntelligence.Progress
     ) async throws -> TranscriptDraft {
@@ -141,11 +142,11 @@ public struct FileTranscriber: Sendable {
             try Task.checkCancellation()
             let file = vault.audio(track, for: note.id)
             let label = switch track {
-            case .imported: "recording"
-            case .system: "call audio"
-            case .microphone: "microphone"
+            case .imported: String(localized: "recording")
+            case .system: String(localized: "call audio")
+            case .microphone: String(localized: "microphone")
             }
-            if engine != nil { await progress("Transcribing \(label)") }
+            if engine != nil { await progress(String(format: String(localized: "Transcribing %@"), "\(label)")) }
             let text: [VoiceText]
             var original: [VoiceLine] = []
             switch engine {
@@ -164,17 +165,20 @@ public struct FileTranscriber: Sendable {
             }
             var analysis = VoiceAnalysis(speakers: [], turns: [])
             if separateSpeakers && !(track == .microphone && note.origin == .call) && !text.isEmpty {
-                await progress("Identifying voices in \(label)")
+                await progress(String(format: String(localized: "Identifying voices in %@"), "\(label)"))
                 do {
                     analysis = try await voices.diarize(file, profiles: profiles.map { VoiceProfile(id: $0.id, embedding: $0.vector) })
                 } catch {
                     try Task.checkCancellation()
-                    warnings.append("Speaker separation for \(label) was unavailable. \(error.localizedDescription)")
+                    warnings.append(String(format: String(localized: "Speaker separation for %@ was unavailable. %@"), "\(label)", "\(error.localizedDescription)"))
                 }
             }
             identities[track] = analysis.speakers
             let lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
-            all[track] = engine == .parakeet ? VoiceLine.grouped(lines) : lines
+            if engine != nil && text.isEmpty {
+                warnings.append(String(localized: "No transcript for this track. Audio retained for review: ") + label)
+            }
+            all[track] = engine == .parakeet || wordTracks.contains(track) ? VoiceLine.grouped(lines) : lines
         }
         if removeEcho, let mic = all[.microphone], let system = all[.system] {
             all[.microphone] = VoiceLine.removingEcho(microphone: mic, remote: system)

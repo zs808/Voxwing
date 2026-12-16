@@ -17,7 +17,7 @@ extension Meeting {
         if state == .interrupted { return "exclamationmark.triangle.fill" }
         if origin == .note { return "note.text" }
         if origin == .imported { return "doc.waveform" }
-        if origin == .room || appName == "In person" { return "person.2.fill" }
+        if origin == .room || appName == String(localized: "In person") { return "person.2.fill" }
         let lower = appName.lowercased()
         if lower.contains("slack") { return "headphones" }
         if lower.contains("face") { return "video.fill" }
@@ -29,7 +29,7 @@ extension Meeting {
         if state == .interrupted { return .orange }
         if origin == .note { return .orange }
         if origin == .imported { return .indigo }
-        if origin == .room || appName == "In person" { return .teal }
+        if origin == .room || appName == String(localized: "In person") { return .teal }
         if appName.lowercased().contains("slack") { return .purple }
         if appName.lowercased().contains("meet") { return .green }
         return .blue
@@ -38,17 +38,17 @@ extension Meeting {
     var displaySource: String {
         if !appName.isEmpty { return appName }
         return switch origin {
-        case .call: "Call"
-        case .room: "In person"
-        case .imported: "Imported"
-        case .note: "Note"
-        case .sample: "Example"
+        case .call: String(localized: "Call")
+        case .room: String(localized: "In person")
+        case .imported: String(localized: "Imported")
+        case .note: String(localized: "Note")
+        case .sample: String(localized: "Example")
         }
     }
 
     var shortDuration: String {
         if duration == 0 { return "" }
-        if duration < 60 { return "\(Int(duration)) sec" }
+        if duration < 60 { return String(format: String(localized: "%@ sec"), "\(Int(duration))") }
         return Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 }
@@ -122,7 +122,7 @@ struct SpeakerButton: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Name or merge \(speaker.label)")
+            .help(String(format: String(localized: "Name or merge %@"), "\(speaker.label)"))
             .disabled(note.state == .recording || app.busy[note.id] != nil)
         }
     }

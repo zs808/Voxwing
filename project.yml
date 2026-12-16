@@ -25,6 +25,7 @@ targets:
     platform: macOS
     sources:
       - path: Sources/Voxwing
+      - path: App/Localization
       - path: App/Assets.xcassets
       - path: App/PrivacyInfo.xcprivacy
       - path: App/Licenses

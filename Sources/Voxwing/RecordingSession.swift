@@ -49,10 +49,10 @@ final class LiveSession {
     var canControl: Bool { phase == .recording || phase == .paused }
     var status: String {
         switch phase {
-        case .starting: "Connecting…"
-        case .recording: "Recording"
-        case .paused: "Paused"
-        case .stopping: "Saving…"
+        case .starting: String(localized: "Connecting…")
+        case .recording: String(localized: "Recording")
+        case .paused: String(localized: "Paused")
+        case .stopping: String(localized: "Saving…")
         }
     }
 }
@@ -60,7 +60,7 @@ final class LiveSession {
 extension Workspace {
     func setupRecording(app: AudioApplication? = nil, event: CalendarMeeting? = nil) {
         if let session { show(session.id, tab: .transcript); activate(); return }
-        if demo { notify("Recording is disabled in the demo library."); return }
+        if demo { notify(String(localized: "Recording is disabled in the demo library.")); return }
         pendingCalendar = event ?? events.first { $0.start <= .now && $0.end > .now }
         pendingApp = app ?? applications.first { $0.hasInput && $0.hasOutput && $0.isCallApp }
         panels.dismissPrompt()
@@ -78,9 +78,9 @@ extension Workspace {
         if case .application(let app) = target { application = app }
         let room = target == .none
         let now = Date()
-        let fallback = (room ? "Conversation" : "Meeting") + " · " + now.formatted(date: .abbreviated, time: .shortened)
+        let fallback = (room ? String(localized: "Conversation") : String(localized: "Meeting")) + " · " + now.formatted(date: .abbreviated, time: .shortened)
         var record = Meeting(title: title.nonEmpty ?? event?.title ?? fallback, origin: room ? .room : .call,
-                             appName: application?.name ?? (room ? "In person" : "Mac audio"), startedAt: now)
+                             appName: application?.name ?? (room ? String(localized: "In person") : String(localized: "Mac audio")), startedAt: now)
         record.calendarTitle = event?.title
         record.invitees = event?.names ?? []
         record.state = .recording
@@ -210,12 +210,12 @@ extension Workspace {
                 note.tracks = files
                 for warning in result.warnings { note.warn(warning) }
                 note.state = analyze && !files.isEmpty ? .ready : .interrupted
-                if !analyze { note.warn("Your recording is saved. Transcribe it to finish processing.") }
+                if !analyze { note.warn(String(localized: "Your recording is saved. Transcribe it to finish processing.")) }
             }
             session = nil
             if selectedID == id { tab = .summary }
             if analyze {
-                run(id, "Finalizing the recording") { [self] in
+                run(id, String(localized: "Finalizing the recording")) { [self] in
                     defer { live.revoke() }
                     try await finishCapture(live)
                 }

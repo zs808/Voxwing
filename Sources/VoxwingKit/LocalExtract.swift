@@ -4,7 +4,9 @@ import Foundation
 /// Every proposed commitment, question and decision keeps its original source.
 public enum LocalExtract {
     public static func recap(for meeting: Meeting) -> Recap {
-        let eligible = meeting.utterances.filter { $0.text.trimmed.count > 6 }
+        let eligible = meeting.utterances.filter { line in
+            line.text.trimmed.count > 6 || line.text.unicodeScalars.contains { $0.properties.isIdeographic }
+        }
         var result: [RecapItem] = []
         var seen = Set<String>()
         for line in eligible {
@@ -14,11 +16,13 @@ public enum LocalExtract {
             let kind: ItemKind
             if sentence.hasSuffix("?") || sentence.hasSuffix("？") {
                 kind = .question
-            } else if key.contains(/\b(i'll|i will|i can take|i'm going to|let me|je vais|je m'occupe|je peux prendre|ich werde|voy a)\b/) {
+            } else if sentence.contains(/未决定|没[有]?决定|尚未确定|不决定|没有风险|无风险|不存在风险|不是我负责|我不负责|我不会|不用我来|别交给我/) {
+                continue
+            } else if sentence.contains(/我来|我负责|我会|交给我/) || key.contains(/\b(i'll|i will|i can take|i'm going to|let me|je vais|je m'occupe|je peux prendre|ich werde|voy a)\b/) {
                 kind = .action
-            } else if key.contains(/\b(decided|agreed|we chose|approved|we're going with|let's go with|on a decide|on valide|retenu|beschlossen|acordamos)\b/) {
+            } else if sentence.contains(/决定|确定采用|达成一致|一致同意/) || key.contains(/\b(decided|agreed|we chose|approved|we're going with|let's go with|on a decide|on valide|retenu|beschlossen|acordamos)\b/) {
                 kind = .decision
-            } else if key.contains(/\b(blocked|risk|blocker|risque|bloque|obstacle|problem|probl[eè]me)\b/) {
+            } else if sentence.contains(/风险|阻塞|受阻/) || key.contains(/\b(blocked|risk|blocker|risque|bloque|obstacle|problem|probl[eè]me)\b/) {
                 kind = .risk
             } else { continue }
             let body = String(sentence.prefix(550))
@@ -35,7 +39,7 @@ public enum LocalExtract {
         if result.isEmpty {
             result = examples.map { RecapItem(kind: .topic, body: String($0.text.prefix(550)), citation: $0.id) }
         }
-        var recap = Recap(overview: overview, items: result, generatedBy: "Local excerpts")
+        var recap = Recap(overview: overview, items: result, generatedBy: String(localized: "Local excerpts"))
         recap.includesNotes = summary.isEmpty && !overview.isEmpty
         return recap
     }
@@ -64,8 +68,17 @@ public enum LocalExtract {
         let stop: Set<String> = ["the", "and", "have", "what", "for", "are", "was", "did", "that", "can", "you",
                                  "who", "where", "why", "how", "when", "will", "would", "could", "should", "our",
                                  "les", "des", "sur", "qui", "que", "est"]
-        return Set(phrase.normalized.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let normalized = phrase.normalized
+        var terms = Set(normalized.split { !$0.isLetter && !$0.isNumber }.map(String.init)
             .filter { $0.count > 2 && !stop.contains($0) })
+        // Adjacent Han pairs also match inside longer unspaced sentences.
+        var previous: Unicode.Scalar?
+        for scalar in normalized.unicodeScalars {
+            guard scalar.properties.isIdeographic else { previous = nil; continue }
+            if let previous { terms.insert(String(previous) + String(scalar)) }
+            previous = scalar
+        }
+        return terms
     }
 }
 

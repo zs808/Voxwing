@@ -11,8 +11,8 @@ struct OverviewSheet: View {
         _text = State(initialValue: note.recap.overview)
     }
     var body: some View {
-        EditorSheet(title: "Edit overview", icon: "pencil", width: 510, commit: save) {
-            EditorBox(text: $text, hint: "What mattered most?", height: 190)
+        EditorSheet(title: String(localized: "Edit overview"), icon: "pencil", width: 510, commit: save) {
+            EditorBox(text: $text, hint: String(localized: "What mattered most?"), height: 190)
             MentionControl(note: note, text: $text)
         }
     }
@@ -21,7 +21,7 @@ struct OverviewSheet: View {
         app.change(note.id) { note in
             var value = note.recap
             value.overview = text.trimmed
-            value.generatedBy = "Edited"
+            value.generatedBy = String(localized: "Edited")
             note.replaceRecap(value)
         }
         app.sheet = nil
@@ -45,38 +45,38 @@ struct ItemSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: isNew ? "Add an item" : "Edit item", icon: item.kind.icon, enabled: !item.body.trimmed.isEmpty, commit: save) {
-            Picker("Section", selection: $item.kind) {
+        EditorSheet(title: isNew ? String(localized: "Add an item") : String(localized: "Edit item"), icon: item.kind.icon, enabled: !item.body.trimmed.isEmpty, commit: save) {
+            Picker(String(localized: "Section"), selection: $item.kind) {
                 ForEach(ItemKind.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
             }
-            EditorBox(text: $item.body, hint: "Write a decision, action or question", height: 90)
+            EditorBox(text: $item.body, hint: String(localized: "Write a decision, action or question"), height: 90)
             MentionControl(note: note, text: $item.body)
             if !note.speakers.isEmpty {
-                Picker("Owner", selection: $item.owner) {
-                    Text("No owner").tag(String?.none)
+                Picker(String(localized: "Owner"), selection: $item.owner) {
+                    Text(String(localized: "No owner")).tag(String?.none)
                     ForEach(note.speakers) { Text($0.label).tag(Optional($0.id)) }
                 }
             }
             if item.kind == .action {
                 HStack {
-                    TextField("Due (optional)", text: $item.due).textFieldStyle(.roundedBorder)
-                    Toggle("Completed", isOn: $item.done)
+                    TextField(String(localized: "Due (optional)"), text: $item.due).textFieldStyle(.roundedBorder)
+                    Toggle(String(localized: "Completed"), isOn: $item.done)
                 }
             }
             HStack {
                 if !note.utterances.isEmpty {
-                    Button(note.citation(item).map { "Source · " + ClockText.time($0.start) } ?? "Link transcript…",
+                    Button(note.citation(item).map { String(localized: "Source · ") + ClockText.time($0.start) } ?? String(localized: "Link transcript…"),
                            systemImage: "link") { sourcePicker = true }
                         .popover(isPresented: $sourcePicker) { sources }
                 }
                 Spacer()
                 if !isNew {
-                    Button("Delete item…", role: .destructive) { remove = true }
+                    Button(String(localized: "Delete item…"), role: .destructive) { remove = true }
                 }
             }
         }
-        .confirmationDialog("Delete this summary item?", isPresented: $remove, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
+        .confirmationDialog(String(localized: "Delete this summary item?"), isPresented: $remove, titleVisibility: .visible) {
+            Button(String(localized: "Delete"), role: .destructive) {
                 app.change(note.id) { note in
                     var next = note.recap
                     next.items.removeAll { $0.id == item.id }
@@ -89,10 +89,10 @@ struct ItemSheet: View {
 
     private var sources: some View {
         VStack {
-            TextField("Find a line", text: $filter).textFieldStyle(.roundedBorder)
+            TextField(String(localized: "Find a line"), text: $filter).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    Button("No source") { item.citation = nil; sourcePicker = false }.buttonStyle(.link)
+                    Button(String(localized: "No source")) { item.citation = nil; sourcePicker = false }.buttonStyle(.link)
                     ForEach(note.utterances.filter { filter.isEmpty || $0.text.localizedStandardContains(filter) }) { line in
                         Button {
                             item.citation = line.id
@@ -117,7 +117,7 @@ struct ItemSheet: View {
             var value = note.recap
             if let i = value.items.firstIndex(where: { $0.id == item.id }) { value.items[i] = item }
             else { value.items.append(item) }
-            value.generatedBy = "Edited"
+            value.generatedBy = String(localized: "Edited")
             note.replaceRecap(value)
         }
         app.sheet = nil
@@ -130,7 +130,7 @@ private struct MentionControl: View {
     var body: some View {
         if !note.speakers.isEmpty {
             HStack {
-                Menu("Mention a speaker") {
+                Menu(String(localized: "Mention a speaker")) {
                     ForEach(note.speakers) { who in
                         Button(who.label) {
                             if !text.isEmpty && text.last?.isWhitespace == false { text += " " }
@@ -138,7 +138,7 @@ private struct MentionControl: View {
                         }
                     }
                 }.fixedSize()
-                Text("Codes such as [[p1]] follow name changes.").font(.caption).foregroundStyle(.secondary)
+                Text(String(localized: "Codes such as [[p1]] follow name changes.")).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

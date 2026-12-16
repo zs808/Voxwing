@@ -7,9 +7,9 @@ enum TrackError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedFormat: "This audio format is unavailable. Check your audio device and try again."
-        case .invalidTime: "The recording clock was interrupted. The audio recorded so far has been saved."
-        case .conversionFailed: "The recorder could not convert audio from this device."
+        case .unsupportedFormat: String(localized: "This audio format is unavailable. Check your audio device and try again.")
+        case .invalidTime: String(localized: "The recording clock was interrupted. The audio recorded so far has been saved.")
+        case .conversionFailed: String(localized: "The recorder could not convert audio from this device.")
         }
     }
 }

@@ -46,21 +46,21 @@ enum RecordingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .alreadyUsed:
-            "This recording session was already used. Start a new recording."
+            String(localized: "This recording session was already used. Start a new recording.")
         case .noSource:
-            "Select a microphone, an app, or system audio to record."
+            String(localized: "Select a microphone, an app, or system audio to record.")
         case .microphoneDenied:
-            "Allow microphone access in System Settings > Privacy & Security > Microphone, then try again."
+            String(localized: "Allow microphone access in System Settings > Privacy & Security > Microphone, then try again.")
         case .lowDisk:
-            "Recording needs at least 100 MB of free space. Free up disk space and try again."
+            String(localized: "Recording needs at least 100 MB of free space. Free up disk space and try again.")
         case .cannotExcludeSelf:
-            "The recorder could not exclude its own audio. Choose a specific app or restart the recorder."
+            String(localized: "The recorder could not exclude its own audio. Choose a specific app or restart the recorder.")
         case .unavailable(.system, let reason):
-            "System audio is unavailable. \(reason) Check System Settings > Privacy & Security > Screen & System Audio Recording, then reopen the app."
+            String(format: String(localized: "System audio is unavailable. %@ Check System Settings > Privacy & Security > Screen & System Audio Recording, then reopen the app."), "\(reason)")
         case .unavailable(.microphone, let reason):
-            "The microphone is unavailable. \(reason) Check the input in System Settings > Sound and the microphone permission in Privacy & Security."
+            String(format: String(localized: "The microphone is unavailable. %@ Check the input in System Settings > Sound and the microphone permission in Privacy & Security."), "\(reason)")
         case .appUnavailable(let app):
-            "\(app) has no available audio process. Open the app and start playback before recording it."
+            String(format: String(localized: "%@ has no available audio process. Open the app and start playback before recording it."), "\(app)")
         }
     }
 }

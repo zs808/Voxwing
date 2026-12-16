@@ -23,7 +23,7 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
 
     public var label: String {
         if !name.isEmpty { return name }
-        return isMe ? "You" : "Speaker \(color + 1)"
+        return isMe ? String(localized: "You") : String(format: String(localized: "Speaker %@"), "\(color + 1)")
     }
     public var needsName: Bool { name.isEmpty && !isMe }
     public var token: String { "[[\(id)]]" }
@@ -76,11 +76,11 @@ public enum ItemKind: String, CaseIterable, Codable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .decision: "Decisions"
-        case .action: "Next steps"
-        case .question: "Open questions"
-        case .topic: "Highlights"
-        case .risk: "Risks"
+        case .decision: String(localized: "Decisions")
+        case .action: String(localized: "Next steps")
+        case .question: String(localized: "Open questions")
+        case .topic: String(localized: "Highlights")
+        case .risk: String(localized: "Risks")
         }
     }
 }
@@ -170,7 +170,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func speaker(_ id: String) -> Speaker? { speakers.first { $0.id == id } }
-    public func label(_ id: String) -> String { speaker(id)?.label ?? "Unknown" }
+    public func label(_ id: String) -> String { speaker(id)?.label ?? String(localized: "Unknown") }
     public func citation(_ item: RecapItem) -> Utterance? {
         guard let id = item.citation else { return nil }
         return utterances.first { $0.id == id }

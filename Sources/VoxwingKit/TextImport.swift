@@ -5,8 +5,8 @@ public enum TextImport {
         case noContent, tooLarge
         public var errorDescription: String? {
             switch self {
-            case .noContent: "No readable transcript found. Use UTF-8 text, WebVTT or SubRip subtitles."
-            case .tooLarge: "Please import a text file smaller than 16 MB."
+            case .noContent: String(localized: "No readable transcript found. Use UTF-8 text, WebVTT or SubRip subtitles.")
+            case .tooLarge: String(localized: "Please import a text file smaller than 16 MB.")
             }
         }
     }
@@ -24,7 +24,7 @@ public enum TextImport {
             if let voice = phrase.prefixMatch(of: /^<v(?:\.[^ >]+)? ([^>]+)>/) {
                 who = String(voice.1).trimmed
                 phrase = String(phrase[voice.range.upperBound...])
-            } else if let named = phrase.prefixMatch(of: /^([^:<>\n]{1,72}):\s+/) {
+            } else if let named = phrase.prefixMatch(of: /^([^:：<>\n]{1,72})(?:：\s*|:\s+)/) {
                 who = String(named.1).trimmed
                 phrase = String(phrase[named.range.upperBound...])
             }

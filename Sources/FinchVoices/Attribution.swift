@@ -123,12 +123,15 @@ extension VoiceLine {
             guard let last = result.last, last.speakerID == line.speakerID,
                 line.start >= last.start, line.start - last.end < 0.9,
                 line.end - last.start < 15, last.text.count < 150,
-                last.text.last.map({ !".?!…".contains($0) }) == true
+                last.text.last.map({ !".?!…。？！".contains($0) }) == true
             else {
                 result.append(line)
                 continue
             }
-            let separator = line.text.first.map { ",.!?:;…".contains($0) } == true ? "" : " "
+            let adjacentHan = last.text.unicodeScalars.last?.properties.isIdeographic == true
+                && line.text.unicodeScalars.first?.properties.isIdeographic == true
+            let punctuation = line.text.first.map { ",.!?:;…，。！？：；、）】”".contains($0) } == true
+            let separator = adjacentHan || punctuation ? "" : " "
             result[result.count - 1] = VoiceLine(
                 start: last.start, end: max(last.end, line.end), text: last.text + separator + line.text,
                 speakerID: last.speakerID, overlap: last.overlap || line.overlap)

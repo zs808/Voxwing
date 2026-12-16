@@ -31,19 +31,19 @@ struct TranscriptView: View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Find in transcript", text: $app.findText).textFieldStyle(.plain)
+                TextField(String(localized: "Find in transcript"), text: $app.findText).textFieldStyle(.plain)
                 if !app.findText.isEmpty {
-                    SmallAction(title: "Clear search", symbol: "xmark.circle.fill") { app.findText = "" }
+                    SmallAction(title: String(localized: "Clear search"), symbol: "xmark.circle.fill") { app.findText = "" }
                 }
                 if live != nil || app.player.playing {
-                    Toggle("Follow", isOn: $follow).toggleStyle(.checkbox)
+                    Toggle(String(localized: "Follow"), isOn: $follow).toggleStyle(.checkbox)
                 }
                 if !note.speakers.isEmpty {
-                    Picker("Filter speaker", selection: $speaker) {
-                        Text("All speakers").tag(String?.none)
+                    Picker(String(localized: "Filter speaker"), selection: $speaker) {
+                        Text(String(localized: "All speakers")).tag(String?.none)
                         ForEach(note.speakers) { Text($0.label).tag(Optional($0.id)) }
                     }.labelsHidden().frame(maxWidth: 150)
-                    SmallAction(title: "Copy transcript", symbol: "doc.on.doc") { app.copy(note.export(.text)) }
+                    SmallAction(title: String(localized: "Copy transcript"), symbol: "doc.on.doc") { app.copy(note.export(.text)) }
                 }
             }.padding(.vertical, 11)
             ScrollViewReader { reader in
@@ -52,15 +52,15 @@ struct TranscriptView: View {
                         if lines.isEmpty && live == nil {
                             if note.utterances.isEmpty && !note.tracks.isEmpty {
                                 ContentUnavailableView {
-                                    Label("Your audio is ready", systemImage: "waveform")
+                                    Label(String(localized: "Your audio is ready"), systemImage: "waveform")
                                 } description: {
-                                    Text("Choose a speech engine or an audio model to create a transcript.")
+                                    Text(String(localized: "Choose a speech engine or an audio model to create a transcript."))
                                 } actions: {
-                                    Button("Transcribe…") { app.sheet = .transcribe(note.id) }.buttonStyle(.glassProminent)
+                                    Button(String(localized: "Transcribe…")) { app.sheet = .transcribe(note.id) }.buttonStyle(.glassProminent)
                                         .disabled(app.busy[note.id] != nil)
                                 }.padding(.top, 40)
                             } else {
-                                ContentUnavailableView(note.utterances.isEmpty ? "No transcript" : "No results",
+                                ContentUnavailableView(note.utterances.isEmpty ? String(localized: "No transcript") : String(localized: "No results"),
                                                        systemImage: "text.magnifyingglass")
                             }
                         }
@@ -79,9 +79,9 @@ struct TranscriptView: View {
                                 }
                             }
                             if note.utterances.isEmpty && live.interim.isEmpty {
-                                Text(live.clips != nil && live.delivering ? "Captions arrive in short batches as you speak."
+                                Text(live.clips != nil && live.delivering ? String(localized: "Captions arrive in short batches as you speak.")
                                      : live.clips == nil && live.settings.liveCaptions && app.speechStatus == .installed
-                                     ? "Waiting for speech…" : "Audio is being saved on this Mac.")
+                                     ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
                                     .foregroundStyle(.secondary).padding(10)
                             }
                         }
@@ -134,14 +134,14 @@ private struct TranscriptLine: View {
                 SpeakerButton(note: note, id: line.speaker, app: app, compact: true)
                 Button(ClockText.time(line.start)) { app.play(note, from: line.start) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(.caption, design: .monospaced))
-                    .disabled(note.tracks.isEmpty).help("Play from here")
-                if line.overlap { Text("Overlap").foregroundStyle(.orange).font(.caption) }
-                if line.edited { Text("Edited").foregroundStyle(.tertiary).font(.caption) }
+                    .disabled(note.tracks.isEmpty).help(String(localized: "Play from here"))
+                if line.overlap { Text(String(localized: "Overlap")).foregroundStyle(.orange).font(.caption) }
+                if line.edited { Text(String(localized: "Edited")).foregroundStyle(.tertiary).font(.caption) }
                 Spacer()
-                SmallAction(title: "Bookmark", symbol: "bookmark") {
+                SmallAction(title: String(localized: "Bookmark"), symbol: "bookmark") {
                     app.addBookmark(note.id, at: line.start, text: String(line.text.prefix(60)))
                 }
-                SmallAction(title: "Edit words or speaker", symbol: "pencil") { app.sheet = .editLine(note.id, line.id) }
+                SmallAction(title: String(localized: "Edit words or speaker"), symbol: "pencil") { app.sheet = .editLine(note.id, line.id) }
                     .disabled(app.busy[note.id] != nil || note.state == .recording)
             }
             Text(line.text).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -150,10 +150,10 @@ private struct TranscriptLine: View {
                     in: .rect(cornerRadius: 12))
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("Copy") { app.copy(line.text) }
-            Button("Edit…") { app.sheet = .editLine(note.id, line.id) }
+            Button(String(localized: "Copy")) { app.copy(line.text) }
+            Button(String(localized: "Edit…")) { app.sheet = .editLine(note.id, line.id) }
                 .disabled(app.busy[note.id] != nil || note.state == .recording)
-            Button("Add to my notes") {
+            Button(String(localized: "Add to my notes")) {
                 app.change(note.id) { note in
                     if !note.notes.isEmpty { note.notes += "\n" }
                     note.notes += "[\(ClockText.time(line.start))] \(note.label(line.speaker)): \(line.text)"

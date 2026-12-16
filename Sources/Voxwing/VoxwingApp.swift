@@ -22,26 +22,26 @@ struct VoxwingApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Recording…") { app.setupRecording() }.keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("New Note") { app.activate(); app.newNote() }.keyboardShortcut("n")
-                Button("Import…") { app.importPanel() }.keyboardShortcut("o")
-                Button("Paste Transcript…") { app.present(.paste) }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(String(localized: "New Recording…")) { app.setupRecording() }.keyboardShortcut("r", modifiers: [.command, .shift])
+                Button(String(localized: "New Note")) { app.activate(); app.newNote() }.keyboardShortcut("n")
+                Button(String(localized: "Import…")) { app.importPanel() }.keyboardShortcut("o")
+                Button(String(localized: "Paste Transcript…")) { app.present(.paste) }.keyboardShortcut("v", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { app.present(.settings(.general)) }.keyboardShortcut(",")
+                Button(String(localized: "Settings…")) { app.present(.settings(.general)) }.keyboardShortcut(",")
             }
-            CommandMenu("Recording") {
-                Button(app.session?.phase == .paused ? "Resume" : "Pause") { app.pauseRecording() }
+            CommandMenu(String(localized: "Recording")) {
+                Button(app.session?.phase == .paused ? String(localized: "Resume") : String(localized: "Pause")) { app.pauseRecording() }
                     .keyboardShortcut("p", modifiers: [.command, .shift]).disabled(app.session?.canControl != true)
-                Button("Bookmark Last 30 Seconds") { app.bookmarkRecent() }
+                Button(String(localized: "Bookmark Last 30 Seconds")) { app.bookmarkRecent() }
                     .keyboardShortcut("b", modifiers: [.command, .shift]).disabled(app.session?.canControl != true)
-                Button("Mute or Unmute Microphone") { app.muteRecording() }.disabled(app.session?.microphone != true)
+                Button(String(localized: "Mute or Unmute Microphone")) { app.muteRecording() }.disabled(app.session?.microphone != true)
                 Divider()
-                Button("Stop Recording") { app.stopRecording() }.disabled(app.session == nil)
+                Button(String(localized: "Stop Recording")) { app.stopRecording() }.disabled(app.session == nil)
             }
             CommandGroup(replacing: .help) {
-                Link("Voxwing Help", destination: Product.repository)
-                Button("Show Example Meeting") { app.activate(); app.addExample() }
+                Link(String(localized: "Voxwing Help"), destination: Product.repository)
+                Button(String(localized: "Show Example Meeting")) { app.activate(); app.addExample() }
             }
         }
 
@@ -90,13 +90,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let owner, let session = owner.session else { return .terminateNow }
+        guard let owner else { return .terminateNow }
+        guard let session = owner.session else { return confirmSave(owner) ? .terminateNow : .terminateCancel }
         owner.stopRecording(analyze: false)
         Task {
             await session.ending?.value
-            sender.reply(toApplicationShouldTerminate: true)
+            sender.reply(toApplicationShouldTerminate: self.confirmSave(owner))
         }
         return .terminateLater
+    }
+
+    private func confirmSave(_ workspace: Workspace) -> Bool {
+        while !workspace.flushPendingChanges() {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Some changes could not be saved.")
+            alert.informativeText = String(localized: "Retry saving or cancel quitting to keep your changes.")
+            alert.addButton(withTitle: String(localized: "Retry"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            if alert.runModal() != .alertFirstButtonReturn { return false }
+        }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) { owner?.shutdown() }

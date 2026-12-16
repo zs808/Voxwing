@@ -20,8 +20,8 @@ struct MenuPanel: View {
                 BrandMark(size: 34)
                 Text("Voxwing").font(.title3.bold())
                 Spacer()
-                SmallAction(title: "Settings", symbol: "gearshape") { show { app.sheet = .settings(.general) } }
-                SmallAction(title: "Open library", symbol: "macwindow") { show {} }
+                SmallAction(title: String(localized: "Settings"), symbol: "gearshape") { show { app.sheet = .settings(.general) } }
+                SmallAction(title: String(localized: "Open library"), symbol: "macwindow") { show {} }
             }
             if let live = app.session {
                 LivePill(owner: app, live: live).disabled(!live.canControl)
@@ -30,12 +30,12 @@ struct MenuPanel: View {
                     Button {
                         show { app.setupRecording() }
                     } label: {
-                        Label("Record", systemImage: "record.circle").frame(maxWidth: .infinity)
+                        Label(String(localized: "Record"), systemImage: "record.circle").frame(maxWidth: .infinity)
                     }.buttonStyle(.glassProminent)
                     Button {
                         show { app.importPanel() }
                     } label: {
-                        Label("Import", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
+                        Label(String(localized: "Import"), systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
                     }.buttonStyle(.glass)
                 }.controlSize(.large)
             }
@@ -55,10 +55,10 @@ struct MenuPanel: View {
             if !app.meetings.isEmpty {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Find a meeting", text: $search).textFieldStyle(.plain)
+                    TextField(String(localized: "Find a meeting"), text: $search).textFieldStyle(.plain)
                         .onSubmit { if let first = recent.first { show { app.show(first.id) } } }
                     if !search.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle.fill") { search = "" }
+                        Button(String(localized: "Clear"), systemImage: "xmark.circle.fill") { search = "" }
                             .buttonStyle(.plain).labelStyle(.iconOnly)
                     }
                 }
@@ -72,19 +72,19 @@ struct MenuPanel: View {
                                 .background(hovered == note.id ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: 10))
                         }.buttonStyle(.plain).onHover { hovered = $0 ? note.id : nil }
                     }
-                    if recent.isEmpty { Text("No matching meetings").foregroundStyle(.secondary).padding(10) }
+                    if recent.isEmpty { Text(String(localized: "No matching meetings")).foregroundStyle(.secondary).padding(10) }
                 }.padding(.horizontal, -7)
             } else {
-                Button("Explore an example") { show { app.addExample() } }.buttonStyle(.link)
+                Button(String(localized: "Explore an example")) { show { app.addExample() } }.buttonStyle(.link)
             }
             Divider()
             HStack(spacing: 7) {
                 Circle().fill(app.preferences.finishedSetup && app.preferences.detectMeetings ? .green : .secondary)
                     .frame(width: 7, height: 7)
-                Text(app.preferences.finishedSetup && app.preferences.detectMeetings ? "Call detection on" : "Manual recording")
+                Text(app.preferences.finishedSetup && app.preferences.detectMeetings ? String(localized: "Call detection on") : String(localized: "Manual recording"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                Button(String(localized: "Quit")) { NSApplication.shared.terminate(nil) }.buttonStyle(.plain).foregroundStyle(.secondary)
             }
         }
         .padding(16).frame(width: 330)

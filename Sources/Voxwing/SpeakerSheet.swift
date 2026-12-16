@@ -34,12 +34,12 @@ struct SpeakerSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: speaker.label, icon: "person.crop.circle", action: merge == nil ? "Save" : "Merge…",
+        EditorSheet(title: speaker.label, icon: "person.crop.circle", action: merge == nil ? String(localized: "Save") : String(localized: "Merge…"),
                     enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty), commit: submit) {
             if let sample {
                 HStack(alignment: .top, spacing: 10) {
                     if !note.tracks.isEmpty {
-                        Button(playing && app.player.playing ? "Pause" : "Listen",
+                        Button(playing && app.player.playing ? String(localized: "Pause") : String(localized: "Listen"),
                                systemImage: playing && app.player.playing ? "pause.fill" : "play.fill") {
                             if playing && app.player.playing { app.player.pause(); playing = false }
                             else { app.play(note, from: sample.start, for: min(12, max(2, sample.end - sample.start))); playing = true }
@@ -56,20 +56,20 @@ struct SpeakerSheet: View {
                 if let guess = speaker.suggestedName {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Could this be \(guess)?").font(.headline)
+                            Text(String(format: String(localized: "Could this be %@?"), "\(guess)")).font(.headline)
                             if let reason = speaker.suggestionReason {
                                 Text(reason).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer()
-                        Button("Use name") { name = guess }.buttonStyle(.glass)
+                        Button(String(localized: "Use name")) { name = guess }.buttonStyle(.glass)
                     }
                 }
-                TextField(speaker.isMe ? "You" : "Speaker name", text: $name).textFieldStyle(.roundedBorder)
-                    .controlSize(.large).accessibilityLabel("Speaker name")
+                TextField(speaker.isMe ? String(localized: "You") : String(localized: "Speaker name"), text: $name).textFieldStyle(.roundedBorder)
+                    .controlSize(.large).accessibilityLabel(String(localized: "Speaker name"))
                 let choices = app.nameOptions(for: note)
                 if !choices.isEmpty {
-                    Menu("Choose a name") {
+                    Menu(String(localized: "Choose a name")) {
                         ForEach(choices, id: \.self) { person in
                             Button(person) { name = person }
                         }
@@ -77,30 +77,30 @@ struct SpeakerSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     if let vector, let saved = app.knownVoices.first(where: { $0.vector == vector }) {
-                        Text("This sample is already saved as \(saved.name). Edits here apply to this meeting only.")
+                        Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
                     } else if vector != nil && !app.voiceStorageError {
-                        Toggle("Remember this voice on this Mac", isOn: $remember).toggleStyle(.checkbox)
-                        Text("With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings.")
+                        Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
+                        Text(String(localized: "With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings."))
                     } else if preparing {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text("Checking saved audio on this Mac…")
-                            Button("Stop") { app.cancel(note.id) }.buttonStyle(.link)
+                            Text(String(localized: "Checking saved audio on this Mac…"))
+                            Button(String(localized: "Stop")) { app.cancel(note.id) }.buttonStyle(.link)
                         }
                     } else if !preparationMessage.isEmpty {
                         Text(preparationMessage)
                     } else if let track = savedTrack {
-                        Button("Prepare voice from saved audio") { prepare(track) }.buttonStyle(.link)
-                        Text("Check for a single voice in these lines. Nothing is saved until you choose to remember it.")
+                        Button(String(localized: "Prepare voice from saved audio")) { prepare(track) }.buttonStyle(.link)
+                        Text(String(localized: "Check for a single voice in these lines. Nothing is saved until you choose to remember it."))
                     } else {
-                        Text("This name updates the transcript, summary and tasks in this meeting. To remember a voice, use speaker separation on audio with enough solo speech.")
+                        Text(String(localized: "This name updates the transcript, summary and tasks in this meeting. To remember a voice, use speaker separation on audio with enough solo speech."))
                     }
                 }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if note.speakers.count > 1 {
                 Divider()
-                Picker("Same person as", selection: $merge) {
-                    Text("Keep separate").tag(String?.none)
+                Picker(String(localized: "Same person as"), selection: $merge) {
+                    Text(String(localized: "Keep separate")).tag(String?.none)
                     ForEach(note.speakers.filter { $0.id != speaker.id }) { person in
                         Text(person.label).tag(Optional(person.id))
                     }
@@ -111,22 +111,22 @@ struct SpeakerSheet: View {
             if playing { app.player.pause() }
             if preparing { app.cancel(note.id) }
         }
-        .confirmationDialog("Remember this voice as \(name.trimmed)?", isPresented: $confirmingProfile, titleVisibility: .visible) {
-            Button("Save voice and name") { save() }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(String(format: String(localized: "Remember this voice as %@?"), "\(name.trimmed)"), isPresented: $confirmingProfile, titleVisibility: .visible) {
+            Button(String(localized: "Save voice and name")) { save() }
+            Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
-            Text("Save a voice profile only with this person’s permission. It will be used to suggest their name in future meetings on this Mac.")
+            Text(String(localized: "Save a voice profile only with this person’s permission. It will be used to suggest their name in future meetings on this Mac."))
         }
-        .confirmationDialog("Combine these speakers throughout this meeting?", isPresented: $confirming, titleVisibility: .visible) {
+        .confirmationDialog(String(localized: "Combine these speakers throughout this meeting?"), isPresented: $confirming, titleVisibility: .visible) {
             if let merge {
-                Button("Merge into \(note.label(merge))", role: .destructive) {
+                Button(String(format: String(localized: "Merge into %@"), "\(note.label(merge))"), role: .destructive) {
                     app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
                     app.vectors[note.id]?[speaker.id] = nil
                     app.vectors[note.id]?[merge] = nil
                     app.sheet = nil
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Cancel"), role: .cancel) {}
         }
     }
 
@@ -141,7 +141,7 @@ struct SpeakerSheet: View {
         let selection = note.utterances.filter { $0.speaker == speaker.id && !$0.overlap }
             .map { VoiceText(start: $0.start, end: $0.end, text: "") }
         preparing = true
-        app.run(note.id, "Checking saved voice") {
+        app.run(note.id, String(localized: "Checking saved voice")) {
             defer { preparing = false }
             let result = try await app.voices.diarize(vault.audio(track, for: note.id))
             try Task.checkCancellation()
@@ -149,7 +149,7 @@ struct SpeakerSheet: View {
                   app.preferences.speakerSeparation else { return }
             prepared = result.enrollmentVector(for: selection)
             if prepared == nil {
-                preparationMessage = "Voxwing couldn’t isolate one consistent voice with three seconds of solo speech. You can still name this speaker."
+                preparationMessage = String(localized: "Voxwing couldn’t isolate one consistent voice with three seconds of solo speech. You can still name this speaker.")
             }
         }
     }
@@ -182,16 +182,16 @@ struct LineSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: "Edit transcript · " + ClockText.time(phrase.start), icon: "quote.bubble",
+        EditorSheet(title: String(localized: "Edit transcript · ") + ClockText.time(phrase.start), icon: "quote.bubble",
                     enabled: !text.trimmed.isEmpty, commit: save) {
-            Picker("Speaker", selection: $speaker) {
+            Picker(String(localized: "Speaker"), selection: $speaker) {
                 ForEach(note.speakers) { Text($0.label).tag($0.id) }
                 Divider()
-                Text("New speaker…").tag("")
+                Text(String(localized: "New speaker…")).tag("")
             }
-            if speaker.isEmpty { TextField("Name (optional)", text: $newName).textFieldStyle(.roundedBorder) }
-            EditorBox(text: $text, hint: "What was said?", height: 134)
-            Text("Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording.")
+            if speaker.isEmpty { TextField(String(localized: "Name (optional)"), text: $newName).textFieldStyle(.roundedBorder) }
+            EditorBox(text: $text, hint: String(localized: "What was said?"), height: 134)
+            Text(String(localized: "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

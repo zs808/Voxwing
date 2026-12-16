@@ -6,6 +6,30 @@ import Testing
 @testable import Voxwing
 
 struct PrivacyTests {
+    @MainActor @Test func incompleteTranscriptKeepsRecordingEvenAfterWarningDismissal() async throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        let vault = try #require(app.vault)
+        var note = Meeting(title: "Partial", origin: .imported)
+        note.tracks = [.imported]
+        let who = note.addSpeaker()
+        note.utterances = [Utterance(speaker: who, start: 0, end: 1, text: "第一段", track: .imported)]
+        #expect(app.insert(note))
+        let url = vault.audio(.imported, for: note.id)
+        try Data([1, 2, 3]).write(to: url)
+        app.preferences.lifetime = .onTranscript
+        var raw = try await app.refineModelDraft(note, settings: app.preferences, cues: [])
+        raw.warnings = ["Missing clip"]
+        let refined = try await app.refineModelDraft(note, draft: raw, settings: app.preferences, cues: [])
+        app.updateTranscript(note.id, refined, replacing: true)
+        #expect(app.meeting(note.id)?.transcriptComplete == false)
+        app.change(note.id) { $0.warnings = [] }
+        try app.cleanupAfterSuccess(note.id)
+        app.applyRetention()
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func aPowerOrSessionWakeCannotClearAScreenLock() {
         var gate = SessionGate()
         gate.receive(.init("com.apple.screenIsLocked"))
@@ -64,9 +88,11 @@ struct PrivacyTests {
         #expect(app.selected?.localOnly == true && app.selected?.shareWithAgents == false)
         #expect(app.failedRevocations.contains(note.id))
         #expect(app.notice?.message.contains("privacy change") == true)
+        #expect(!app.flushPendingChanges())
+        #expect(app.dirty.contains(note.id))
         try FileManager.default.removeItem(at: document)
         try FileManager.default.moveItem(at: backup, to: document)
-        #expect(app.persist(note.id))
+        #expect(app.flushPendingChanges())
         #expect(app.failedRevocations.isEmpty)
         #expect(try vault.load().meetings.first?.localOnly == true)
     }

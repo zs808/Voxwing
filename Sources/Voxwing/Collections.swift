@@ -9,26 +9,26 @@ struct AgendaView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text("Upcoming").font(.largeTitle.bold())
+                    Text(String(localized: "Upcoming")).font(.largeTitle.bold())
                     Spacer()
                     if app.preferences.calendar {
-                        Button("Refresh", systemImage: "arrow.clockwise", action: app.refreshEvents).buttonStyle(.glass)
+                        Button(String(localized: "Refresh"), systemImage: "arrow.clockwise", action: app.refreshEvents).buttonStyle(.glass)
                     }
                 }
                 if !app.preferences.calendar || !app.calendar.authorized {
                     ContentUnavailableView {
-                        Label("Connect Calendar", systemImage: "calendar.badge.plus")
+                        Label(String(localized: "Connect Calendar"), systemImage: "calendar.badge.plus")
                     } description: {
-                        Text("See meetings in the next 24 hours, join calls and use attendee names as suggestions. macOS asks for full access. Voxwing only reads events.")
+                        Text(String(localized: "See meetings in the next 24 hours, join calls and use attendee names as suggestions. macOS asks for full access. Voxwing only reads events."))
                             .frame(maxWidth: 360)
                     } actions: {
-                        Button("Connect Calendar…", action: app.enableCalendar).buttonStyle(.glassProminent).disabled(app.demo)
+                        Button(String(localized: "Connect Calendar…"), action: app.enableCalendar).buttonStyle(.glassProminent).disabled(app.demo)
                     }.padding(.top, 76)
                 } else if app.events.isEmpty {
-                    ContentUnavailableView("Nothing scheduled", systemImage: "calendar", description: Text("No meetings in the next 24 hours."))
+                    ContentUnavailableView(String(localized: "Nothing scheduled"), systemImage: "calendar", description: Text(String(localized: "No meetings in the next 24 hours.")))
                         .padding(.top, 76)
                 } else {
-                    Text("Next 24 hours").foregroundStyle(.secondary)
+                    Text(String(localized: "Next 24 hours")).foregroundStyle(.secondary)
                     ForEach(app.events) { EventRow(app: app, event: $0) }
                 }
             }.frame(maxWidth: 820, alignment: .leading).padding(32).frame(maxWidth: .infinity)
@@ -58,9 +58,9 @@ struct EventRow: View {
                 }
                 Spacer()
                 if let url = event.joinURL {
-                    Button("Join", systemImage: "video") { NSWorkspace.shared.open(url) }.buttonStyle(.glass)
+                    Button(String(localized: "Join"), systemImage: "video") { NSWorkspace.shared.open(url) }.buttonStyle(.glass)
                 }
-                Button("Record…") { app.setupRecording(event: event) }.buttonStyle(.glassProminent)
+                Button(String(localized: "Record…")) { app.setupRecording(event: event) }.buttonStyle(.glassProminent)
                     .disabled(app.session != nil)
             }
             if !event.names.isEmpty {
@@ -70,7 +70,7 @@ struct EventRow: View {
             if let prior = related {
                 Divider()
                 Button { app.show(prior.id) } label: {
-                    Label("Last meeting on \(prior.startedAt.formatted(date: .abbreviated, time: .omitted)) · \(prior.openActions.count) open tasks",
+                    Label(String(format: String(localized: "Last meeting on %@ · %@ open tasks"), "\(prior.startedAt.formatted(date: .abbreviated, time: .omitted))", "\(prior.openActions.count)"),
                           systemImage: "clock.arrow.circlepath")
                 }.buttonStyle(.link)
                 if let line = prior.recap.overview.nonEmpty { Text(prior.render(line)).lineLimit(3) }
@@ -112,17 +112,17 @@ struct FollowUps: View {
         let groups = FollowUpGroup.matching(app.meetings, completed: completed, mine: mine, filter: filter)
         VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Text("Next steps").font(.largeTitle.bold())
+                Text(String(localized: "Next steps")).font(.largeTitle.bold())
                 Spacer()
-                Picker("Status", selection: $completed) {
-                    Text("Open").tag(false)
-                    Text("Done").tag(true)
+                Picker(String(localized: "Status"), selection: $completed) {
+                    Text(String(localized: "Open")).tag(false)
+                    Text(String(localized: "Done")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 160)
             }
             HStack(spacing: 16) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter by person, meeting or task", text: $filter).textFieldStyle(.plain)
-                Toggle("Assigned to me", isOn: $mine).toggleStyle(.checkbox)
+                TextField(String(localized: "Filter by person, meeting or task"), text: $filter).textFieldStyle(.plain)
+                Toggle(String(localized: "Assigned to me"), isOn: $mine).toggleStyle(.checkbox)
             }
             Divider()
             ScrollView {
@@ -144,9 +144,9 @@ struct FollowUps: View {
                         }
                     }
                     if groups.isEmpty {
-                        ContentUnavailableView(completed ? "No completed tasks" : "No open tasks",
+                        ContentUnavailableView(completed ? String(localized: "No completed tasks") : String(localized: "No open tasks"),
                                                systemImage: "checkmark.circle",
-                                               description: Text("Tasks from unarchived meeting summaries appear here."))
+                                               description: Text(String(localized: "Tasks from unarchived meeting summaries appear here.")))
                             .padding(.top, 60)
                     }
                 }.padding(.bottom, 40)

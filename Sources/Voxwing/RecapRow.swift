@@ -19,7 +19,7 @@ struct MentionText: View {
                 tag.inlinePresentationIntent = .stronglyEmphasized
                 tag.link = URL(string: "voxwing-speaker://" + id)
                 result += tag
-            } else { result += AttributedString("Unknown") }
+            } else { result += AttributedString(String(localized: "Unknown")) }
             start = match.range.upperBound
         }
         result += AttributedString(String(text[start...]))
@@ -34,7 +34,7 @@ struct MentionText: View {
                         VStack {
                             Text(note.render(text))
                             ForEach(note.speakers.filter { text.contains($0.token) }) { speaker in
-                                Button("Name or merge \(speaker.label)") { app.sheet = .speaker(note.id, speaker.id) }
+                                Button(String(format: String(localized: "Name or merge %@"), "\(speaker.label)")) { app.sheet = .speaker(note.id, speaker.id) }
                                     .disabled(note.state == .recording || app.busy[note.id] != nil)
                             }
                         }.accessibilityElement(children: .contain)
@@ -62,7 +62,7 @@ struct RecapRow: View {
         let citation = note.citation(item)
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             if item.kind == .action {
-                Button(item.done ? "Reopen task" : "Complete task",
+                Button(item.done ? String(localized: "Reopen task") : String(localized: "Complete task"),
                        systemImage: item.done ? "checkmark.circle.fill" : "circle") {
                     app.change(note.id) { note in
                         guard let i = note.recap.items.firstIndex(where: { $0.id == item.id }) else { return }
@@ -91,17 +91,17 @@ struct RecapRow: View {
                     .foregroundStyle(.secondary).fixedSize()
                     .help(String(citation.text.prefix(220)))
             }
-            Button("Edit item", systemImage: "pencil") { app.sheet = .editItem(note.id, item.id) }
+            Button(String(localized: "Edit item"), systemImage: "pencil") { app.sheet = .editItem(note.id, item.id) }
                 .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(hovered ? .secondary : .quaternary)
-                .help("Edit item")
+                .help(String(localized: "Edit item"))
         }.frame(minHeight: 23).padding(.leading, 2).contentShape(Rectangle())
         .disabled(app.busy[note.id] != nil || note.state == .recording)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("Edit…") { app.sheet = .editItem(note.id, item.id) }
-            Button("Copy") { app.copy(note.render(item.body)) }
+            Button(String(localized: "Edit…")) { app.sheet = .editItem(note.id, item.id) }
+            Button(String(localized: "Copy")) { app.copy(note.render(item.body)) }
             if let citation {
-                Button("Show in transcript") { app.goToLine(citation, in: note) }
+                Button(String(localized: "Show in transcript")) { app.goToLine(citation, in: note) }
             }
         }
     }
@@ -116,25 +116,25 @@ struct Notepad: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Heading(text: "My notes", icon: "note.text", color: .orange)
+                Heading(text: String(localized: "My notes"), icon: "note.text", color: .orange)
                 Spacer()
-                Text("Saved on this Mac").font(.caption).foregroundStyle(.secondary)
-                SmallAction(title: "Copy notes", symbol: "doc.on.doc") { app.copy(note.notes) }.disabled(note.notes.isEmpty)
+                Text(String(localized: "Saved on this Mac")).font(.caption).foregroundStyle(.secondary)
+                SmallAction(title: String(localized: "Copy notes"), symbol: "doc.on.doc") { app.copy(note.notes) }.disabled(note.notes.isEmpty)
             }
             ZStack(alignment: .topLeading) {
                 if note.notes.isEmpty {
-                    Text("Add context, ideas or questions…").foregroundStyle(.tertiary).padding(.leading, 5)
+                    Text(String(localized: "Add context, ideas or questions…")).foregroundStyle(.tertiary).padding(.leading, 5)
                 }
                 TextEditor(text: Binding(get: { note.notes }, set: { value in
                     app.change(note.id, delayed: true) { $0.notes = value }
                 })).scrollContentBackground(.hidden).font(.system(size: 15)).lineSpacing(4)
-                    .accessibilityLabel("Meeting notes")
+                    .accessibilityLabel(String(localized: "Meeting notes"))
             }.frame(minHeight: 72)
             if live != nil || !note.tracks.isEmpty {
                 HStack {
-                    TextField("Bookmark this moment", text: $marker).textFieldStyle(.roundedBorder)
+                    TextField(String(localized: "Bookmark this moment"), text: $marker).textFieldStyle(.roundedBorder)
                         .onSubmit { bookmark() }
-                    Button("Add bookmark", systemImage: "bookmark", action: bookmark).buttonStyle(.glass)
+                    Button(String(localized: "Add bookmark"), systemImage: "bookmark", action: bookmark).buttonStyle(.glass)
                 }
             }
             if !note.bookmarks.isEmpty {
@@ -155,7 +155,7 @@ struct BookmarksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Heading(text: "Bookmarks", icon: "bookmark", color: .orange)
+            Heading(text: String(localized: "Bookmarks"), icon: "bookmark", color: .orange)
             ForEach(note.bookmarks.sorted { $0.time < $1.time }) { marker in
                 HStack(spacing: 10) {
                     Button(ClockText.time(marker.time)) {
@@ -166,12 +166,12 @@ struct BookmarksView: View {
                             app.revealLine = line.id
                         }
                     }.buttonStyle(.link).font(.body.monospacedDigit())
-                    TextField("Bookmark", text: Binding(get: { marker.text }, set: { value in
+                    TextField(String(localized: "Bookmark"), text: Binding(get: { marker.text }, set: { value in
                         app.change(note.id, delayed: true) { meeting in
                             if let i = meeting.bookmarks.firstIndex(where: { $0.id == marker.id }) { meeting.bookmarks[i].text = value }
                         }
                     })).textFieldStyle(.plain)
-                    SmallAction(title: "Remove bookmark", symbol: "xmark.circle") {
+                    SmallAction(title: String(localized: "Remove bookmark"), symbol: "xmark.circle") {
                         app.change(note.id) { $0.bookmarks.removeAll { $0.id == marker.id } }
                     }
                 }

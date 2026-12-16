@@ -13,20 +13,20 @@ struct HomeView: View {
                     HStack(spacing: 14) {
                         BrandMark(size: 68)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Your meetings").font(.largeTitle.bold())
+                            Text(String(localized: "Your meetings")).font(.largeTitle.bold())
                             Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                                 .font(.title3).foregroundStyle(.secondary)
                         }
                     }
                 }
                 HStack(spacing: 12) {
-                    startAction("Record", "record.circle", .red) { app.setupRecording() }
-                    startAction("Import files", "square.and.arrow.down", .blue) { app.importPanel() }
-                    startAction("Paste text", "doc.on.clipboard", .teal) { app.sheet = .paste }
-                    startAction("New note", "square.and.pencil", .orange) { app.newNote() }
+                    startAction(String(localized: "Record"), "record.circle", .red) { app.setupRecording() }
+                    startAction(String(localized: "Import files"), "square.and.arrow.down", .blue) { app.importPanel() }
+                    startAction(String(localized: "Paste text"), "doc.on.clipboard", .teal) { app.sheet = .paste }
+                    startAction(String(localized: "New note"), "square.and.pencil", .orange) { app.newNote() }
                 }
                 if let event = app.events.first {
-                    Heading(text: "Up next", icon: "calendar", color: .red)
+                    Heading(text: String(localized: "Up next"), icon: "calendar", color: .red)
                     EventRow(app: app, event: event)
                 }
                 if recent.isEmpty {
@@ -34,18 +34,18 @@ struct HomeView: View {
                         HStack(spacing: 14) {
                             Image(systemName: "person.2.wave.2").font(.largeTitle).foregroundStyle(Wing.brand)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text("Try a meeting").font(.headline)
-                                Text("Name a speaker, check a decision or finish a task in a short example.")
+                                Text(String(localized: "Try a meeting")).font(.headline)
+                                Text(String(localized: "Name a speaker, check a decision or finish a task in a short example."))
                                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
-                            Button("Open example", action: app.addExample).buttonStyle(.glass)
+                            Button(String(localized: "Open example"), action: app.addExample).buttonStyle(.glass)
                         }
                     }
-                    Text("You can also drop audio, movies, text or subtitles anywhere in this window.")
+                    Text(String(localized: "You can also drop audio, movies, text or subtitles anywhere in this window."))
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Heading(text: "Recent meetings", icon: "clock", color: .blue)
+                    Heading(text: String(localized: "Recent meetings"), icon: "clock", color: .blue)
                     VStack(spacing: 0) {
                         ForEach(recent) { note in
                             Button { app.show(note.id) } label: {
@@ -74,24 +74,24 @@ struct HomeView: View {
             HStack(spacing: 14) {
                 BrandMark(size: 82)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Welcome to Voxwing").font(.largeTitle.bold())
-                    Text("Keep the words, decisions and next steps from each call.")
+                    Text(String(localized: "Welcome to Voxwing")).font(.largeTitle.bold())
+                    Text(String(localized: "Keep the words, decisions and next steps from each call."))
                         .foregroundStyle(.secondary).font(.title3).fixedSize(horizontal: false, vertical: true)
                 }
             }
             SectionSurface(padding: 20) {
-                Toggle("Offer to record when a call starts", isOn: $app.preferences.detectMeetings)
+                Toggle(String(localized: "Offer to record when a call starts"), isOn: $app.preferences.detectMeetings)
                     .toggleStyle(.switch).font(.headline)
-                Text("Voxwing checks which apps use both input and output. It asks before recording. Get everyone’s permission first.")
+                Text(String(localized: "Voxwing checks which apps use both input and output. It asks before recording. Get everyone’s permission first."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
-                Label("Your library stays on this Mac", systemImage: "lock.shield").font(.headline)
-                Text("Start with local excerpts. If Apple speech is already available, you can get live captions too. AI providers and speech downloads are optional.")
+                Label(String(localized: "Your library stays on this Mac"), systemImage: "lock.shield").font(.headline)
+                Text(String(localized: "Start with local excerpts. If Apple speech is already available, you can get live captions too. AI providers and speech downloads are optional."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Choose a provider…") { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
+                    Button(String(localized: "Choose a provider…")) { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
                     Spacer()
-                    Button("Get started") { app.preferences.finishedSetup = true }
+                    Button(String(localized: "Get started")) { app.preferences.finishedSetup = true }
                         .buttonStyle(.glassProminent).controlSize(.large).keyboardShortcut(.defaultAction)
                 }.padding(.top, 4)
             }

@@ -62,7 +62,7 @@ extension Workspace {
                 }
             } catch {
                 guard let self, let live, live.delivering, !Task.isCancelled else { return }
-                self.stopDelivery(live, reason: error is CancellationError ? "Captioning paused for privacy." : error.localizedDescription)
+                self.stopDelivery(live, reason: error is CancellationError ? String(localized: "Captioning paused for privacy.") : error.localizedDescription)
             }
         }
     }
@@ -72,7 +72,7 @@ extension Workspace {
         live.revoke()
         change(live.id) { note in
             note.transcriptComplete = false
-            note.warn([reason, "Provider processing stopped. Audio stays saved here. Use Transcribe to finish later."]
+            note.warn([reason, String(localized: "Provider processing stopped. Audio stays saved here. Use Transcribe to finish later.")]
                 .filter { !$0.isEmpty }.joined(separator: " "))
         }
     }
@@ -96,7 +96,7 @@ extension Workspace {
         if plan.fullPass {
             let draft = try await plan.engine.transcribe(note, vault: vault, clipSize: Double(plan.options.audioClipSeconds),
                                                          progress: progress(id))
-            let refined = try await refineModelDraft(draft.applying(to: note), settings: plan.options, cues: live.cues)
+            let refined = try await refineModelDraft(note, draft: draft, settings: plan.options, cues: live.cues)
             try Task.checkCancellation()
             guard meeting(id)?.utterances == note.utterances, meeting(id)?.speakers == note.speakers else {
                 throw WorkflowError.edited
@@ -128,11 +128,13 @@ extension Workspace {
         try cleanupAfterSuccess(id)
     }
 
-    func refineModelDraft(_ note: Meeting, settings: Preferences, cues: [SpeakerCue]) async throws -> TranscriptDraft {
+    func refineModelDraft(_ note: Meeting, draft: TranscriptDraft? = nil, settings: Preferences, cues: [SpeakerCue]) async throws -> TranscriptDraft {
         guard let vault else { throw WorkflowError.unavailable }
-        return try await FileTranscriber(voices: voices).refine(
-            note, vault: vault, separateSpeakers: settings.speakerSeparation && preferences.speakerSeparation,
+        var result = try await FileTranscriber(voices: voices).refine(
+            draft?.applying(to: note) ?? note, vault: vault, separateSpeakers: settings.speakerSeparation && preferences.speakerSeparation,
             profiles: settings.matchVoices && preferences.matchVoices ? knownVoices : [], cues: cues,
-            removeEcho: settings.removeEcho, progress: progress(note.id))
+            removeEcho: settings.removeEcho, wordTracks: draft?.wordTracks ?? [], progress: progress(note.id))
+        result.warnings += draft?.warnings ?? []
+        return result
     }
 }

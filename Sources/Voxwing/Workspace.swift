@@ -48,11 +48,11 @@ enum DestructiveAction: Identifiable {
     var id: String { String(describing: self) }
     var title: String {
         switch self {
-        case .note: "Delete this meeting and its recording?"
-        case .audio: "Delete the saved audio? Your notes and transcript will stay."
-        case .voice: "Forget this voice? Existing speaker names will stay."
-        case .model: "Remove the downloaded model from this Mac?"
-        case .retention: "Apply this setting to saved recordings? Expired audio will be deleted permanently."
+        case .note: String(localized: "Delete this meeting and its recording?")
+        case .audio: String(localized: "Delete the saved audio? Your notes and transcript will stay.")
+        case .voice: String(localized: "Forget this voice? Existing speaker names will stay.")
+        case .model: String(localized: "Remove the downloaded model from this Mac?")
+        case .retention: String(localized: "Apply this setting to saved recordings? Expired audio will be deleted permanently.")
         }
     }
 }
@@ -71,7 +71,7 @@ final class Workspace {
             do { try preferences.save(to: vault) }
             catch {
                 if preferences.autoStart { preferences.autoStart = false }
-                notice = Notice(message: "Settings couldn’t be saved to your encrypted library. Check disk space and permissions before quitting.")
+                notice = Notice(message: String(localized: "Settings couldn’t be saved to your encrypted library. Check disk space and permissions before quitting."))
             }
             preferencesChanged(oldValue)
         }
@@ -196,12 +196,12 @@ final class Workspace {
             vault = storage
             meetings = demo ? Example.library() : read.meetings
             if !read.unreadable.isEmpty {
-                notice = Notice(message: "\(read.unreadable.count) saved meeting(s) could not be decrypted. The original files have been preserved.")
+                notice = Notice(message: String(format: String(localized: "%@ saved meeting(s) could not be decrypted. The original files have been preserved."), "\(read.unreadable.count)"))
             }
             do { knownVoices = try storage.loadVoices() }
             catch {
                 voiceStorageError = true
-                notice = Notice(message: "The voice library could not be read. Voice enrollment is disabled to protect existing profiles.")
+                notice = Notice(message: String(localized: "The voice library could not be read. Voice enrollment is disabled to protect existing profiles."))
             }
             index = try? LibraryIndex()
             for i in meetings.indices {
@@ -264,7 +264,7 @@ final class Workspace {
                 preferences.agentAccess = false
                 server.stop()
                 agentStatus = false
-                notice = Notice(message: "The privacy change is active in memory but couldn’t be saved. Agent access has stopped. Resolve the storage error and save the meeting before quitting.")
+                notice = Notice(message: String(localized: "The privacy change is active in memory but couldn’t be saved. Agent access has stopped. Resolve the storage error and save the meeting before quitting."))
             } else {
                 meetings[index].localOnly = note.localOnly
                 meetings[index].shareWithAgents = note.shareWithAgents
@@ -322,7 +322,7 @@ final class Workspace {
     }
 
     func newNote() {
-        let note = Meeting(title: "Untitled meeting", origin: .note)
+        let note = Meeting(title: String(localized: "Untitled meeting"), origin: .note)
         if insert(note) { show(note.id, tab: .notes) }
     }
 
@@ -336,9 +336,9 @@ final class Workspace {
     }
 
     func addBookmark(_ id: UUID, at time: Double, text: String = "") {
-        let marker = Bookmark(time: time, text: text.nonEmpty ?? "Moment at \(ClockText.time(time))")
+        let marker = Bookmark(time: time, text: text.nonEmpty ?? String(format: String(localized: "Moment at %@"), "\(ClockText.time(time))"))
         change(id) { $0.bookmarks.append(marker) }
-        notify("Saved a bookmark at \(ClockText.time(time))")
+        notify(String(format: String(localized: "Saved a bookmark at %@"), "\(ClockText.time(time))"))
     }
 
     /// Reuse a spelling by hand. Prior labels alone never identify a voice.
@@ -363,7 +363,7 @@ final class Workspace {
         try vault.saveVoices(updated)
         knownVoices = updated
         preferences.matchVoices = true
-        notify("Saved \(name)’s voice on this Mac.")
+        notify(String(format: String(localized: "Saved %@’s voice on this Mac."), "\(name)"))
     }
 
     func destroy(_ action: DestructiveAction) {
@@ -376,9 +376,7 @@ final class Workspace {
                 if player.meetingID == id { player.close() }
                 try vault.erase(id)
                 if meeting(id)?.shareWithAgents == true { server.disconnectClients() }
-                dirty.remove(id)
-                failedRevocations.remove(id)
-                autosaves.removeValue(forKey: id)?.cancel()
+                clearPendingChanges(id)
                 try? index?.delete(id)
                 if selectedID == id { destination = .library }
                 meetings.removeAll { $0.id == id }
@@ -438,7 +436,7 @@ final class Workspace {
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        notify("Copied to the clipboard")
+        notify(String(localized: "Copied to the clipboard"))
     }
 
     func export(_ note: Meeting, format: ExportFormat) {
@@ -451,9 +449,25 @@ final class Workspace {
                 let text = note.export(format)
                 guard !text.isEmpty else { throw IntelligenceFailure.noContent }
                 try text.write(to: url, atomically: true, encoding: .utf8)
-                self?.notify("Saved \(url.lastPathComponent)")
+                self?.notify(String(format: String(localized: "Saved %@"), "\(url.lastPathComponent)"))
             } catch { self?.report(error) }
         }
+    }
+
+    func clearPendingChanges(_ id: UUID) {
+        dirty.remove(id)
+        failedRevocations.remove(id)
+        autosaves.removeValue(forKey: id)?.cancel()
+    }
+
+    func flushPendingChanges() -> Bool {
+        let pending = dirty.union(autosaves.keys)
+        var saved = true
+        for id in pending where !persist(id) {
+            dirty.insert(id)
+            saved = false
+        }
+        return saved
     }
 
     func shutdown() {

@@ -8,14 +8,14 @@ enum Writer: String, Codable, CaseIterable, Identifiable {
     var isLocal: Bool { provider?.isLocal ?? true }
     var title: String {
         switch self {
-        case .extracts: "Local excerpts"
-        case .apple: "Apple Intelligence"
+        case .extracts: String(localized: "Local excerpts")
+        case .apple: String(localized: "Apple Intelligence")
         case .ollama: "Ollama"
-        case .localCompatible: "Local OpenAI-compatible"
+        case .localCompatible: String(localized: "Local OpenAI-compatible")
         case .codex: "Codex"
         case .openAI: "OpenAI API"
         case .openRouter: "OpenRouter"
-        case .compatible: "Custom API"
+        case .compatible: String(localized: "Custom API")
         }
     }
     var symbol: String {
@@ -85,7 +85,7 @@ struct Preferences: Codable, Equatable {
     var shortcuts = false
     var agentAccess = false
     var liveCaptions = true
-    var locale = "en-US"
+    var locale = Bundle.main.preferredLocalizations.first == "zh-Hans" ? "zh-CN" : "en-US"
     var phrases = ""
     var parakeet = false
     var speakerSeparation = false

@@ -41,7 +41,7 @@ public struct RecordedClip: Sendable {
 public enum ClipFailure: LocalizedError {
     case behind
     public var errorDescription: String? {
-        "Live audio requests fell behind. Your recording is safe. Transcribe the saved tracks to recover the rest."
+        String(localized: "Live audio requests fell behind. Your recording is safe. Transcribe the saved tracks to recover the rest.")
     }
 }
 

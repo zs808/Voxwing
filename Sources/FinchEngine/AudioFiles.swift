@@ -6,10 +6,10 @@ public enum AudioFiles {
         case noTrack, conversion, invalidLength, format
         public var errorDescription: String? {
             switch self {
-            case .noTrack: "No readable audio track was found in the selected file."
-            case .conversion: "The recording could not be decoded. Try a WAV, M4A, MP3 or MOV file."
-            case .invalidLength: "The clip has no playable audio."
-            case .format: "This track could not be mixed. Import the original file again."
+            case .noTrack: String(localized: "No readable audio track was found in the selected file.")
+            case .conversion: String(localized: "The recording could not be decoded. Try a WAV, M4A, MP3 or MOV file.")
+            case .invalidLength: String(localized: "The clip has no playable audio.")
+            case .format: String(localized: "This track could not be mixed. Import the original file again.")
             }
         }
     }

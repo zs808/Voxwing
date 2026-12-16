@@ -65,13 +65,13 @@ final class SystemTap {
         self.target = target
         selection = try TapSelection.resolve(target)
         guard let tap = try system.makeProcessTap(description: selection.configuration()) else {
-            throw RecordingError.unavailable(.system, "The audio tap could not be created.")
+            throw RecordingError.unavailable(.system, String(localized: "The audio tap could not be created."))
         }
         self.tap = tap
         do {
             let aggregate = Self.aggregateConfiguration(tapUID: try tap.uid)
             guard let device = try system.makeAggregateDevice(description: aggregate) else {
-                throw RecordingError.unavailable(.system, "The recording device could not be created.")
+                throw RecordingError.unavailable(.system, String(localized: "The recording device could not be created."))
             }
             self.device = device
         } catch {
@@ -120,9 +120,9 @@ final class SystemTap {
         closed = true
         var warnings: [String] = []
         do { try system.destroyAggregateDevice(device) }
-        catch { warnings.append("Could not remove the private recording device. \(error.localizedDescription)") }
+        catch { warnings.append(String(format: String(localized: "Could not remove the private recording device. %@"), "\(error.localizedDescription)")) }
         do { try system.destroyProcessTap(tap) }
-        catch { warnings.append("Could not release the private audio tap. \(error.localizedDescription)") }
+        catch { warnings.append(String(format: String(localized: "Could not release the private audio tap. %@"), "\(error.localizedDescription)")) }
         return warnings
     }
 
