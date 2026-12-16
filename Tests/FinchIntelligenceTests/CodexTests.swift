@@ -1,8 +1,61 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import FinchIntelligence
 
 struct CodexTests {
+    @Test func onlyDeltasFromTheCurrentPublicAnswerAreForwarded() throws {
+        func start(_ id: String, _ phase: String) -> [String: Any] {
+            let item = ["id": id, "type": "agentMessage", "phase": phase]
+            return ["method": "item/started", "params": ["threadId": "A", "turnId": "T", "item": item] as [String: Any]]
+        }
+        func delta(_ id: String, _ text: String, turn: String = "T", thread: String = "A") -> [String: Any] {
+            ["method": "item/agentMessage/delta", "params": ["threadId": thread, "turnId": turn, "itemId": id, "delta": text]]
+        }
+        let rpc = ScriptedCodex([privateThread, ["turn": ["id": "T"]]], events: [
+            delta("F", "no start"), start("C", "commentary"), delta("C", "commentary"),
+            start("F", "final_answer"), delta("F", "other turn", turn: "U"),
+            delta("F", "other thread", thread: "B"), delta("C", "other item"),
+            ["method": "item/reasoning/textDelta", "params": ["itemId": "F", "threadId": "A", "turnId": "T", "delta": "hidden"]],
+            delta("F", "你"), delta("F", "好"),
+            completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "你好。"]]),
+        ])
+        let stream = Mutex("")
+        let final = try rpc.session.generate(model: "gpt-6.3-astra", instructions: "Test", input: "Test", audio: nil) { part in
+            stream.withLock { $0 += part }
+        }
+        #expect(stream.withLock { $0 } == "你好")
+        #expect(final == "你好。")
+    }
+
+    @Test func queuedCancellationCannotStealACodexSlot() async throws {
+        let pool = CodexSessionPool()
+        let started = Mutex(0)
+        let tasks = (0..<5).map { _ in
+            Task { @Sendable in
+                try await pool.withSlot {
+                    started.withLock { $0 += 1 }
+                    try await Task.sleep(for: .seconds(10))
+                }
+            }
+        }
+        defer { for task in tasks { task.cancel() } }
+        for _ in 0..<300 where started.withLock({ $0 }) < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(started.withLock { $0 } == 5)
+        let cancelled = Task { try await pool.withSlot { Issue.record("Cancelled request was admitted") } }
+        for _ in 0..<300 where await pool.waitingCount < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await pool.waitingCount == 1)
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        #expect(await pool.waitingCount == 0)
+        let next = Task { try await pool.withSlot { 42 } }
+        for _ in 0..<300 where await pool.waitingCount < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await pool.waitingCount == 1)
+        tasks[0].cancel()
+        #expect(try await next.value == 42)
+        #expect(await pool.waitingCount == 0)
+    }
+
     @Test func signedInCLIDoesNotRequestCredentialsOrUseAPIBilling() throws {
         for mode in ["apikey", "chatgpt", "chatgptAuthTokens", "agentIdentity"] {
             let rpc = ScriptedCodex([[:], ["authMethod": mode]])

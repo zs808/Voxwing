@@ -175,6 +175,40 @@ import Testing
         #expect(app.sheet == nil && app.meetings.count == 3 && app.jobs.isEmpty)
     }
 
+    @Test func previewOrdersOverlappingRequestsAndNeverWritesProvisionalText() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        let note = Meeting(title: "Test", origin: .imported)
+        try #require(app.insert(note))
+        let later = TranscriptClip(track: .imported, index: 1,
+            lines: [VoiceLine(start: 31, end: 33, text: "Second", speakerID: -1)], isFinal: true)
+        let partial = TranscriptClip(track: .imported, index: 0,
+            lines: [VoiceLine(start: 1, end: 3, text: "Partial", speakerID: 1)], isFinal: false)
+        let complete = TranscriptClip(track: .imported, index: 0,
+            lines: [VoiceLine(start: 1, end: 3, text: "First", speakerID: 1)], isFinal: true)
+        app.run(note.id, "Test") {
+            let receive = try #require(app.startPreview(note, names: ["Alex"]))
+            receive(later)
+            receive(partial)
+            for _ in 0..<100 where app.previews[note.id]?.rows.count != 2 { await Task.yield() }
+            let preview = try #require(app.previews[note.id])
+            #expect(preview.rows.map(\.line.text) == ["Partial", "Second"])
+            #expect(preview.rows.last?.label == "Alex ?")
+            preview.accept(complete)
+            preview.accept(partial)
+            #expect(preview.rows.map(\.line.text) == ["First", "Second"])
+            #expect(app.meeting(note.id)?.utterances.isEmpty == true)
+            #expect(try vault.load().meetings.first?.utterances.isEmpty == true)
+            app.cancel(note.id)
+            receive(later)
+            await Task.yield()
+            #expect(app.previews[note.id] == nil)
+        }
+        await app.jobs[note.id]?.value
+        #expect(app.previews[note.id] == nil && app.busy[note.id] == nil)
+    }
+
     @Test func importSendsEachClipOnceAndSummarizesOnlyText() async throws {
         let app = try scratch()
         let vault = try #require(app.vault)

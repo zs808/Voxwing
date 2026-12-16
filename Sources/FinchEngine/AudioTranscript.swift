@@ -1,8 +1,8 @@
 import Foundation
 
 extension NotebookIntelligence {
-    private func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false,
-                           useReferences: Bool) async throws -> (lines: [VoiceLine], words: Bool) {
+    func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false,
+                   useReferences: Bool, onDelta: ModelClient.AnswerDelta? = nil) async throws -> (lines: [VoiceLine], words: Bool) {
         try Task.checkCancellation()
         if config.speech != nil {
             let result = try await ModelClient(configuration: config).transcribe(url)
@@ -10,7 +10,7 @@ extension NotebookIntelligence {
             let lines = try AudioTranscript.decode(result, range: range, clip: clip, preserveWords: preserveWords)
             return (lines, result.words || (preserveWords && !result.wordTimings.isEmpty))
         }
-        let response = try await requestTranscript(url, useReferences: useReferences)
+        let response = try await requestTranscript(url, useReferences: useReferences, onDelta: onDelta)
         try Task.checkCancellation()
         return (try AudioTranscript.decode(response, range: range, clip: clip, referenceCount: useReferences ? references.count : 0), false)
     }
@@ -39,7 +39,7 @@ extension NotebookIntelligence {
     /// Explicit, user-initiated transcription. A track and its sibling share an
     /// absolute clock but never share unverified speaker labels across requests.
     public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 180,
-                           progress: Progress = { _ in }) async throws -> TranscriptDraft {
+                           preview: Preview? = nil, progress: Progress = { _ in }) async throws -> TranscriptDraft {
         try authorize([note], mode: .audio)
         guard !note.tracks.isEmpty else { throw IntelligenceFailure.noAudio }
         let scratch = FileManager.default.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
@@ -54,23 +54,14 @@ extension NotebookIntelligence {
             let shortClips = config.provider == .ollama || config.speech?.output == .text
             let maximum = shortClips ? 30 : min(300, max(30, clipSize))
             let ranges = AudioFiles.ranges(duration: duration, maximum: maximum)
-            for (i, range) in ranges.enumerated() {
-                try Task.checkCancellation()
-                await progress(String(format: String(localized: "Transcribing %@ audio · %@ of %@"), NSLocalizedString(track.rawValue, comment: ""), "\(i + 1)", "\(ranges.count)"))
-                let clip = scratch.appending(path: UUID().uuidString + ".wav")
-                defer { try? FileManager.default.removeItem(at: clip) }
-                try AudioFiles.mix([url], start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
-                let batch = try await recognize(clip, range: range, clip: i, preserveWords: true,
-                                                useReferences: !(track == .microphone && note.origin == .call))
+            let batches = try await transcribeTrack(track, url: url, ranges: ranges,
+                mine: track == .microphone && note.origin == .call, scratch: scratch, preview: preview, progress: progress)
+            for batch in batches {
                 if batch.words { wordTracks.insert(track) }
-                var lines = batch.lines
-                if lines.isEmpty {
-                    gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(range.lowerBound))")
+                if batch.lines.isEmpty {
+                    gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(ranges[batch.index].lowerBound))")
                 }
-                if track == .microphone, note.origin == .call {
-                    lines = lines.map { VoiceLine(start: $0.start, end: $0.end, text: $0.text, speakerID: 1) }
-                }
-                tracks[track, default: []].append(contentsOf: lines)
+                tracks[track, default: []].append(contentsOf: batch.lines)
             }
         }
         let matches = references.enumerated().map { VoiceSpeaker(id: -($0.offset + 1), profileID: $0.element.id) }
@@ -116,8 +107,8 @@ enum AudioTranscript {
         return result.words && !preserveWords ? VoiceLine.grouped(parts) : parts
     }
 
-    private static func lines(_ segments: [SpeechResponse.Segment], range: Range<Double>, clip: Int,
-                              referenceCount: Int = 0) throws -> [VoiceLine] {
+    static func lines(_ segments: [SpeechResponse.Segment], range: Range<Double>, clip: Int,
+                      referenceCount: Int = 0) throws -> [VoiceLine] {
         var voices: [String: Int] = [:]
         for index in 0..<referenceCount { voices["R\(index + 1)"] = -(index + 1) }
         let length = range.upperBound - range.lowerBound

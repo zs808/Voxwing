@@ -247,7 +247,10 @@ extension Workspace {
                 if !analyze { note.warn(String(localized: "Your recording is saved. Transcribe it to finish processing.")) }
             }
             session = nil
-            if selectedID == id { tab = .summary }
+            if selectedID == id {
+                tab = analyze && live.plan?.fullPass == true && live.plan?.engine.supportsTranscriptPreview == true
+                    ? .transcript : .summary
+            }
             if analyze {
                 if live.plan?.references.isEmpty == false {
                     referenceJobs.insert(id)

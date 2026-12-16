@@ -49,6 +49,8 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 Choose **Import files** (Command-O) or drop one audio or video file into the library. **On this Mac** is selected by default. Choose **Astra 6.3** in the same sheet to review optional reference clips and full-track speaker analysis, then confirm and choose **Send and analyze**. Codex transcribes the recording and labels speakers. The recap uses transcript text. Full-track local analysis is selected by default when the speaker model is installed. Multiple files, text and subtitles still import directly on this Mac.
 
+For Codex Astra imports, the **Transcript** tab opens automatically. As complete timed phrases arrive, the preview places them at their recording times. You can search the preview or click a timestamp to listen. Gaps can fill in later as other clips finish. The counter shows completed clips on the current track. The final transcript can change wording and speaker labels.
+
 The speaker sheet shows whether a name came from an Astra reference or a local match. Local cosine similarity measures closeness between voice vectors. It does not express a probability of correct identification. When the two sources suggest conflicting names, Voxwing leaves the speaker for review.
 
 A name alone does not enroll anyone. Voice suggestions can be wrong, especially with crosstalk or poor audio. Check the original words. A clock beside a summary item links to the transcript line the model cited. It does not certify that the interpretation is correct.

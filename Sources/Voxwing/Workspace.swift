@@ -112,6 +112,7 @@ final class Workspace {
     }
     var voiceStorageError = false
     var busy: [UUID: String] = [:]
+    var previews: [UUID: TranscriptPreview] = [:]
     var jobIDs: [UUID: UUID] = [:]
     var progressText = ""
     var answers: [UUID: [Answer]] = [:]

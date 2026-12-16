@@ -671,7 +671,10 @@
 "Transcribe locally after recording" = "Transcribe locally after recording";
 "Transcribe" = "Transcribe";
 "Transcribe…" = "Transcribe…";
-"Transcribing %@ audio · %@ of %@" = "Transcribing %@ audio · %@ of %@";
+"Transcribing %@ · %@ of %@ complete" = "Transcribing %1$@ · %2$@ of %3$@ complete";
+"Transcript preview" = "Transcript preview";
+"Waiting for the first segment…" = "Waiting for the first segment…";
+"Clip %@" = "Clip %@";
 "Transcribing %@" = "Transcribing %@";
 "Transcript (plain text)" = "Transcript (plain text)";
 "Transcript after recording" = "Transcript after recording";

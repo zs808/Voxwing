@@ -61,16 +61,22 @@ struct PlaybackBar: View {
     let app: Workspace
     let note: Meeting
     @Bindable var player: Playback
+    @Environment(\.colorScheme) private var colorScheme
     @State private var scrubbing: Double?
     @State private var resume = false
 
     var body: some View {
+        let ink: Color = colorScheme == .dark ? .white : .black
         HStack(spacing: 9) {
-            Button(player.playing ? String(localized: "Pause") : String(localized: "Play"), systemImage: player.playing ? "pause.fill" : "play.fill") {
+            Button {
                 if player.playing { player.pause() } else { app.play(note) }
+            } label: {
+                Label(player.playing ? String(localized: "Pause") : String(localized: "Play"),
+                      systemImage: player.playing ? "pause.fill" : "play.fill")
+                    .foregroundStyle(ink)
             }.labelStyle(.iconOnly).buttonStyle(.glassProminent).buttonBorderShape(.circle).help(String(localized: "Play or pause"))
-            SmallAction(title: String(localized: "Back 10 seconds"), symbol: "gobackward.10", tint: .primary) { seek(player.time - 10) }
-            Text(ClockText.time(scrubbing ?? player.time)).font(.callout.monospacedDigit())
+            SmallAction(title: String(localized: "Back 10 seconds"), symbol: "gobackward.10", tint: ink) { seek(player.time - 10) }
+            Text(ClockText.time(scrubbing ?? player.time)).font(.callout.monospacedDigit()).foregroundStyle(ink)
             Slider(value: Binding(get: { min(max(0, scrubbing ?? player.time), duration) }, set: { scrubbing = $0 }),
                    in: 0...duration) { editing in
                 if editing {
@@ -82,8 +88,8 @@ struct PlaybackBar: View {
                     if resume { app.play(note, from: value) }
                 }
             }.accessibilityLabel(String(localized: "Playhead"))
-            Text(ClockText.time(duration)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            SmallAction(title: String(localized: "Forward 10 seconds"), symbol: "goforward.10", tint: .primary) { seek(player.time + 10) }
+            Text(ClockText.time(duration)).font(.callout.monospacedDigit()).foregroundStyle(ink.opacity(0.7))
+            SmallAction(title: String(localized: "Forward 10 seconds"), symbol: "goforward.10", tint: ink) { seek(player.time + 10) }
             Menu {
                 Picker(String(localized: "Speed"), selection: $player.rate) {
                     ForEach([Float(0.65), 0.8, 1, 1.25, 1.5, 1.75, 2], id: \.self) { value in
@@ -102,7 +108,9 @@ struct PlaybackBar: View {
                 }
             } label: { Text(player.rate.formatted() + "×").monospacedDigit() }
             .fixedSize().help(String(localized: "Speed and tracks"))
-            SmallAction(title: String(localized: "Bookmark playhead"), symbol: "bookmark") { app.addBookmark(note.id, at: player.time) }
+            SmallAction(title: String(localized: "Bookmark playhead"), symbol: "bookmark", tint: ink.opacity(0.75)) {
+                app.addBookmark(note.id, at: player.time)
+            }
         }.padding(.horizontal, 14).padding(.vertical, 9)
         .glassEffect(.regular, in: .capsule)
     }

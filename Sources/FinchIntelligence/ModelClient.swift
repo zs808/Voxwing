@@ -105,6 +105,8 @@ public enum ModelError: Error, LocalizedError, Equatable {
 }
 
 public struct ModelClient: Sendable {
+    public static let codexSessionLimit = 5
+    public typealias AnswerDelta = @Sendable (String) -> Void
     typealias SendRequest = @Sendable (URLRequest) async throws -> (Data, Int)
 
     let configuration: ModelConfiguration
@@ -122,7 +124,8 @@ public struct ModelClient: Sendable {
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
     public static var codexPath: String? { CodexProvider.executablePath }
 
-    public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = []) async throws -> String {
+    public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = [],
+                         onDelta: AnswerDelta? = nil) async throws -> String {
         try await requesting {
             guard references.isEmpty || (configuration.provider == .codex && configuration.model == "gpt-6.3-astra"
                 && audioURL != nil && references.count <= 6) else { throw ModelError.audioUnsupported }
@@ -162,7 +165,7 @@ public struct ModelClient: Sendable {
                               data.starts(with: "ID3".utf8) || (data[0] == 0xff && data[1] & 0xe0 == 0xe0)
                         else { throw ModelError.invalidAudio }
                         return AudioClip(format: "mp3", data: data)
-                    }
+                    }, onDelta: onDelta
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)
@@ -189,6 +192,13 @@ public struct ModelClient: Sendable {
     }
 
     func requesting<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        if configuration.provider == .codex {
+            return try await CodexSessionPool.shared.withSlot { try await self.timedRequest(operation) }
+        }
+        return try await timedRequest(operation)
+    }
+
+    private func timedRequest<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         try Task.checkCancellation()
         let timeout = configuration.timeout
         guard timeout.isFinite, timeout > 0, timeout < Double(UInt64.max / 1_000_000_000) else {

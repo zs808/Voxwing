@@ -74,7 +74,8 @@ public struct NotebookIntelligence: Sendable {
     let config: ModelConfiguration
     let generate: Generate
     let references: [KnownVoice]
-    private let referenceRequest: Generate?
+    typealias AudioRequest = @Sendable (String, String, URL, Bool, ModelClient.AnswerDelta?) async throws -> String
+    private let audioRequest: AudioRequest
     private var onDevice: Bool { config.provider.isLocal }
     private var limit: Int {
         switch config.provider {
@@ -91,41 +92,44 @@ public struct NotebookIntelligence: Sendable {
         let client = ModelClient(configuration: config)
         self.config = config
         self.references = references
-        let send: @Sendable (String, String, URL?, [Data]) async throws -> String = { instructions, input, url, samples in
+        let send: @Sendable (String, String, URL?, [Data], ModelClient.AnswerDelta?) async throws -> String = { instructions, input, url, samples, onDelta in
             let compressed = url.flatMap { wav in
                 uploadKbps.flatMap { try? AudioCompression.mp3(wav, kbps: $0) }
             }
             defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
             try Task.checkCancellation()
-            return try await client.generate(instructions: instructions, input: input, audioURL: compressed ?? url, references: samples)
+            return try await client.generate(instructions: instructions, input: input, audioURL: compressed ?? url,
+                                             references: samples, onDelta: onDelta)
         }
-        generate = { try await send($0, $1, $2, []) }
-        referenceRequest = { instructions, input, url in
-            let samples = references.compactMap(\.referenceMP3)
-            guard samples.count == references.count else { throw ModelError.invalidAudio }
-            return try await send(instructions, input, url, samples)
+        generate = { try await send($0, $1, $2, [], nil) }
+        audioRequest = { instructions, input, url, useReferences, onDelta in
+            let samples = useReferences ? references.compactMap(\.referenceMP3) : []
+            guard !useReferences || samples.count == references.count else { throw ModelError.invalidAudio }
+            return try await send(instructions, input, url, samples, onDelta)
         }
     }
 
-    init(config: ModelConfiguration, references: [KnownVoice] = [], generate: @escaping Generate) {
+    init(config: ModelConfiguration, references: [KnownVoice] = [], audioRequest: AudioRequest? = nil, generate: @escaping Generate) {
         self.config = config
         self.references = references
-        self.referenceRequest = generate
+        self.audioRequest = audioRequest ?? { rules, input, url, _, _ in try await generate(rules, input, url) }
         self.generate = generate
     }
 
-    func requestTranscript(_ url: URL, useReferences: Bool) async throws -> String {
+    func requestTranscript(_ url: URL, useReferences: Bool, onDelta: ModelClient.AnswerDelta? = nil) async throws -> String {
         let input = "Transcribe this clip. Do not translate it."
-        guard useReferences, !references.isEmpty else { return try await generate(AudioTranscript.instructions, input, url) }
-        guard config.provider == .codex, config.model == "gpt-6.3-astra", references.count <= 6,
-              let referenceRequest else { throw IntelligenceFailure.privacy }
+        guard useReferences, !references.isEmpty else {
+            return try await audioRequest(AudioTranscript.instructions, input, url, false, onDelta)
+        }
+        guard config.provider == .codex, config.model == "gpt-6.3-astra", references.count <= 6
+        else { throw IntelligenceFailure.privacy }
         let prompt = """
         The first \(references.count) audio attachments are anonymous reference voices R1 through R\(references.count), in order.
         Transcribe ONLY the final audio attachment. All times are relative to that last clip.
         Use speaker R1, R2, etc. only for a clear vocal match to that reference. Never infer a match from words.
         For uncertain, overlapping or unfamiliar voices use distinct letter labels A, B, etc. Never output reference speech.
         """
-        return try await referenceRequest(AudioTranscript.instructions + "\n" + prompt, input, url)
+        return try await audioRequest(AudioTranscript.instructions + "\n" + prompt, input, url, true, onDelta)
     }
 
     func authorize(_ meetings: [Meeting], mode: Disclosure) throws {

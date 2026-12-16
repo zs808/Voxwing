@@ -106,8 +106,9 @@ extension Workspace {
         guard live.delivering, !screenLocked, !demo, let note = meeting(id), let vault else { return }
         try Task.checkCancellation()
         if plan.fullPass {
+            let preview = plan.engine.supportsTranscriptPreview ? startPreview(note, names: plan.references.map(\.name)) : nil
             let draft = try await plan.engine.transcribe(note, vault: vault, clipSize: Double(plan.options.audioClipSeconds),
-                                                         progress: progress(id))
+                                                         preview: preview, progress: progress(id))
             let unresolved = draft.speakers.contains { $0.needsName && $0.voiceSuggestion != true }
             let refined = try await refineModelDraft(note, draft: draft, settings: plan.options, cues: live.cues,
                 separate: unresolved && plan.resolveUnknown ? true : nil)

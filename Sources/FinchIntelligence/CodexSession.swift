@@ -48,7 +48,8 @@ final class CodexSession {
         }
     }
 
-    func generate(model: String, instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = []) throws -> String {
+    func generate(model: String, instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
+                  onDelta: ModelClient.AnswerDelta? = nil) throws -> String {
         var start: Object = [
             "model": model, "modelProvider": "openai", "ephemeral": true,
             "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "read-only",
@@ -77,8 +78,28 @@ final class CodexSession {
         if model == "gpt-6.3-astra" { request["effort"] = "xhigh" }
         let response = try call("turn/start", request)
         guard let turnID = (response["turn"] as? Object)?["id"] as? String else { throw ModelError.codexFailed }
+        var answerID: String?
         while true {
             let message = try receive()
+            if let onDelta, let params = message["params"] as? Object,
+               params["threadId"] as? String == threadID, params["turnId"] as? String == turnID {
+                switch message["method"] as? String {
+                case "item/started":
+                    // Only pass deltas from the public answer for this exact turn.
+                    // Missing phases are allowed by older app-server versions.
+                    if let item = params["item"] as? Object, item["type"] as? String == "agentMessage",
+                       Self.isAnswer(item), let id = item["id"] as? String, !id.isEmpty {
+                        answerID = id
+                    } else { answerID = nil }
+                case "item/agentMessage/delta":
+                    if let answerID, params["itemId"] as? String == answerID, let delta = params["delta"] as? String {
+                        onDelta(delta)
+                    }
+                case "item/completed":
+                    if (params["item"] as? Object)?["id"] as? String == answerID { answerID = nil }
+                default: break
+                }
+            }
             guard message["method"] as? String == "turn/completed" else { continue }
             guard let params = message["params"] as? Object, params["threadId"] as? String == threadID,
                   let turn = params["turn"] as? Object, turn["id"] as? String == turnID else {
@@ -90,12 +111,21 @@ final class CodexSession {
             for item in items {
                 try validate(item)
                 guard item["type"] as? String == "agentMessage" else { continue }
-                if let phase = item["phase"] as? String, phase != "final_answer" { continue }
+                guard Self.isAnswer(item) else { continue }
                 answer = item["text"] as? String
             }
             guard let answer else { throw ModelError.noText }
             return answer
         }
+    }
+
+    private static func isAnswer(_ item: Object) -> Bool {
+        if let phase = item["phase"] as? String, phase != "final_answer" { return false }
+        if let moderation = item["moderation"] as? Object {
+            if moderation["moderated"] as? Bool == true { return false }
+            if let display = moderation["display"] as? Object, display["mode"] as? String != "show" { return false }
+        }
+        return true
     }
 
     private func call(_ method: String, _ params: Object) throws -> Object {

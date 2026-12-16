@@ -15,7 +15,7 @@ struct MeetingDetail: View {
                     ForEach(MeetingTab.allCases) { tab in Text(NSLocalizedString(tab.rawValue, comment: "")).tag(tab) }
                 }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
                 Spacer(minLength: 0)
-                if live == nil {
+                if live == nil && !(app.tab == .transcript && app.previews[note.id] != nil) {
                     if app.tab == .transcript && !note.tracks.isEmpty {
                         Button(String(localized: "Transcribe"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
                             .buttonStyle(.glass).disabled(busy)

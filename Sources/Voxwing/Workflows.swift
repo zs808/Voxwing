@@ -160,7 +160,7 @@ extension Workspace {
             note.state = .interrupted
             guard insert(note) else { continue }
             let id = note.id
-            show(id)
+            show(id, tab: astra == nil ? .summary : .transcript)
             run(id, String(localized: "Importing audio")) { [self] in
                 if !references.isEmpty { referenceJobs.insert(id) }
                 defer { referenceJobs.remove(id) }
@@ -189,7 +189,7 @@ extension Workspace {
                     else { throw IntelligenceFailure.privacy }
                     let engine = NotebookIntelligence(config: config, uploadKbps: astra.uploadKbps, references: references)
                     do {
-                        try await analyzeImport(id, options: astra, engine: engine)
+                        try await analyzeImport(id, options: astra, engine: engine, names: references.map(\.name))
                     } catch {
                         if !Task.isCancelled { try await compressTracks(id, settings: astra) }
                         throw error
@@ -204,11 +204,12 @@ extension Workspace {
         }
     }
 
-    func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence) async throws {
+    func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence, names: [String] = []) async throws {
         try Task.checkCancellation()
         guard !demo, !screenLocked, let vault, let note = meeting(id), !note.localOnly, note.origin == .imported,
               note.utterances.isEmpty, note.recap.isEmpty else { throw WorkflowError.unavailable }
-        let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds), progress: progress(id))
+        let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
+                                              preview: startPreview(note, names: names), progress: progress(id))
         try Task.checkCancellation()
         guard !screenLocked, let current = meeting(id), !current.localOnly, current.utterances.isEmpty,
               current.speakers == note.speakers, current.recap == note.recap else { throw WorkflowError.edited }
@@ -272,6 +273,7 @@ extension Workspace {
         jobs[id] = Task {
             defer {
                 if jobIDs[id] == jobID {
+                    previews[id] = nil
                     busy[id] = nil
                     jobs[id] = nil
                     jobIDs[id] = nil
@@ -288,6 +290,7 @@ extension Workspace {
     }
 
     func cancel(_ id: UUID) {
+        previews[id] = nil
         pendingVoiceSessions[id]?.revoke()
         guard let job = jobs[id] else { return }
         busy[id] = String(localized: "Cancelling…")
@@ -313,8 +316,9 @@ extension Workspace {
                 var options = snapshot
                 options.writer = writer
                 guard let configuration = try options.configuration() else { return }
-                let raw = try await NotebookIntelligence(config: configuration, uploadKbps: options.uploadKbps).transcribe(
-                    note, vault: vault, clipSize: Double(options.audioClipSeconds), progress: progress(id))
+                let engine = NotebookIntelligence(config: configuration, uploadKbps: options.uploadKbps)
+                let raw = try await engine.transcribe(note, vault: vault, clipSize: Double(options.audioClipSeconds),
+                    preview: engine.supportsTranscriptPreview ? startPreview(note) : nil, progress: progress(id))
                 draft = try await refineModelDraft(note, draft: raw, settings: options, cues: [])
             } else {
                 draft = try await localDraft(note, preferences: snapshot, cues: [])
@@ -339,6 +343,7 @@ extension Workspace {
     }
 
     func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true) {
+        previews[id] = nil
         vectors[id] = draft.enrollmentVectors
         change(id) { note in
             if replacing { note.prepareForNewTranscript() }

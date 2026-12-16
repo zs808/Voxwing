@@ -671,7 +671,10 @@
 "Transcribe locally after recording" = "录音结束后在本地转写";
 "Transcribe" = "转写";
 "Transcribe…" = "转写…";
-"Transcribing %@ audio · %@ of %@" = "正在转写%1$@音频 · %2$@/%3$@";
+"Transcribing %@ · %@ of %@ complete" = "正在转写%1$@ · 已完成 %2$@/%3$@";
+"Transcript preview" = "转写预览";
+"Waiting for the first segment…" = "正在等待第一句转写…";
+"Clip %@" = "第 %@ 段";
 "Transcribing %@" = "正在转写%@";
 "Transcript (plain text)" = "转写稿（纯文本）";
 "Transcript after recording" = "录音结束后发送转写稿";
