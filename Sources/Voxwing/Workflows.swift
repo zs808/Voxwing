@@ -183,7 +183,7 @@ extension Workspace {
                     do {
                         try await analyzeImport(id, options: options,
                             engine: plan.primary.mode == .recap ? nil : plan.primary.engine,
-                            names: references.map(\.name), recapEngine: plan.recap)
+                            names: references.map(\.name), recapEngine: plan.recap, alignment: plan.alignment)
                     } catch {
                         if !Task.isCancelled { try await compressTracks(id, settings: options) }
                         throw error
@@ -199,7 +199,8 @@ extension Workspace {
     }
 
     func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence?,
-                       names: [String] = [], recapEngine: NotebookIntelligence) async throws {
+                       names: [String] = [], recapEngine: NotebookIntelligence,
+                       alignment: SpeakerMergePlan? = nil) async throws {
         try Task.checkCancellation()
         guard !demo, !screenLocked, let vault, let note = meeting(id), !note.localOnly, note.origin == .imported,
               note.utterances.isEmpty, note.recap.isEmpty else { throw WorkflowError.unavailable }
@@ -213,21 +214,33 @@ extension Workspace {
         try Task.checkCancellation()
         guard !screenLocked, let current = meeting(id), !current.localOnly, current.utterances.isEmpty,
               current.speakers == note.speakers, current.recap == note.recap else { throw WorkflowError.edited }
-        // Keep a usable transcript even if local inference or summarization is interrupted.
+        // Commit the raw transcript before starting the one selected alignment method.
         updateTranscript(id, raw, complete: false)
         let contacts = knownVoices
-        let match = options.matchVoices && preferences.matchVoices
+        var match = false
         var draft = raw
-        if engine != nil && options.speakerSeparation {
+        var merges: [String: String] = [:]
+        switch alignment {
+        case .local:
+            guard installed.contains(.speakers) else { throw WorkflowError.edited }
+            match = options.matchVoices && preferences.matchVoices
             draft = try await FileTranscriber(voices: voices).refine(raw.applying(to: note), vault: vault,
                 separateSpeakers: true, profiles: match ? contacts : [], wordTracks: raw.wordTracks, progress: progress(id))
             draft.warnings += raw.warnings
+            guard installed.contains(.speakers) else { throw WorkflowError.edited }
+        case .astra(let selected):
+            merges = try await selected.alignRecording(raw.applying(to: note), vault: vault, progress: progress(id))
+        case nil: break
         }
         try Task.checkCancellation()
         guard !screenLocked, let latest = meeting(id), !latest.localOnly, latest.utterances == raw.utterances,
               latest.speakers == raw.speakers, latest.recap == note.recap,
               !match || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
         updateTranscript(id, draft)
+        if !merges.isEmpty {
+            change(id) { $0.applySpeakerMerges(merges) }
+            vectors[id] = nil
+        }
         guard let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }

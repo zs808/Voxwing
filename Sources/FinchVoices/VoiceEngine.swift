@@ -43,7 +43,7 @@ public actor VoiceEngine {
 
     /// Number voices independently for each file. No previous session is used
     /// for identification unless the caller passes its enrolled profiles.
-    public func diarize(_ file: URL, profiles: [VoiceProfile] = []) async throws -> VoiceAnalysis {
+    public func diarize(_ file: URL, profiles: [VoiceProfile] = [], speakerLimit: Int? = nil) async throws -> VoiceAnalysis {
         let directory = try beginReading(.speakers)
         defer { readers[.speakers, default: 0] -= 1 }
         let duration = try duration(of: file)
@@ -52,6 +52,7 @@ public actor VoiceEngine {
             // a conversation. Sample every 0.5 s there, retaining the library's
             // 2 s stride and bounded work per minute for long recordings.
             var config = OfflineDiarizerConfig.default
+            if let speakerLimit, speakerLimit > 0 { config = config.withSpeakers(max: speakerLimit) }
             if duration < 90 { config.segmentationStepRatio = 0.05 }
             config.exposeChunkEmbeddings = true
             let manager = OfflineDiarizerManager(config: config)

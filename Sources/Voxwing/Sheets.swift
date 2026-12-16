@@ -8,6 +8,8 @@ struct SheetView: View {
     @ViewBuilder var body: some View {
         switch item {
         case .importRecording(let url): ImportSheet(app: app, source: url)
+        case .mergeSpeakers(let id):
+            if let note = app.meeting(id) { SpeakerMergeSheet(app: app, note: note) } else { missing }
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .paste: PasteSheet(app: app)
         case .capture: CaptureSheet(app: app)
@@ -63,6 +65,7 @@ struct EditorSheet<Content: View>: View {
                 Button(action: commit) { buttonTitle(action, active: enabled) }
                     .buttonStyle(.glassProminent).keyboardShortcut(.defaultAction)
                     .disabled(!enabled)
+                    .opacity(!enabled && colorScheme == .light ? 0.58 : 1)
             }.controlSize(.large)
         }.padding(24).frame(width: width)
     }

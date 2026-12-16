@@ -103,21 +103,28 @@ extension Workspace {
         knownVoices = updated
     }
 
-    func alignSpeakers(_ id: UUID) {
+    func alignSpeakers(_ id: UUID, using plan: SpeakerMergePlan, speakerLimit: Int? = nil) {
         guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
-              installed.contains(.speakers), !note.tracks.isEmpty, !note.utterances.isEmpty else { return }
-        run(id, String(localized: "Aligning speakers on this Mac")) { [self] in
-            let merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault)
+              note.speakers.count > 1, !note.tracks.isEmpty, !note.utterances.isEmpty else { return }
+        run(id, plan.status) { [self] in
             try Task.checkCancellation()
-            guard !screenLocked, installed.contains(.speakers), meeting(id) == note else { throw WorkflowError.edited }
+            guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
+            let merges: [String: String]
+            switch plan {
+            case .local:
+                guard installed.contains(.speakers) else { throw WorkflowError.edited }
+                merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault, speakerLimit: speakerLimit)
+                guard installed.contains(.speakers) else { throw WorkflowError.edited }
+            case .astra(let engine):
+                merges = try await engine.alignRecording(note, vault: vault, speakerLimit: speakerLimit, progress: progress(id))
+            }
+            try Task.checkCancellation()
+            guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
             guard !merges.isEmpty else {
                 notify(String(localized: "No clear cross-clip matches. The transcript is unchanged."))
                 return
             }
-            change(id) { current in
-                current.saveTranscriptRevision()
-                for (source, target) in merges { current.mergeSpeaker(source, into: target) }
-            }
+            change(id) { $0.applySpeakerMerges(merges) }
             vectors[id] = nil
             answers[id] = nil
             answers[libraryChat] = nil

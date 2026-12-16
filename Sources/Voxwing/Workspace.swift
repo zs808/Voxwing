@@ -38,7 +38,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
-    case importRecording(URL)
+    case importRecording(URL), mergeSpeakers(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), paste, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }

@@ -41,7 +41,9 @@ A meeting marked **Private** is excluded from cloud and agent requests. Local AP
 
 Saving a reference does not select it for upload. Select contacts and confirm each import or recording separately. Changing the directory or turning off voice suggestions stops pending requests that use references. Local rematching uses the saved tracks on this Mac.
 
-Only the Codex route can receive selected reference clips. OpenAI API imports send audio clips and the transcript to the API after confirmation. Choosing API for the recap only sends the transcript with speaker codes to the API. Spoken names can appear in the words themselves. **Align speakers across clips on this Mac** uses saved audio locally without retranscribing, enrolling anyone or contacting a provider.
+Only the Codex route can receive selected contact reference clips. OpenAI API imports send audio clips and the transcript to the API after confirmation. Choosing API for the recap only sends the transcript with speaker codes to the API. Spoken names can appear in the words themselves.
+
+**More → Align speakers across clips…** defaults to **Local voice clustering**. It uses saved audio locally without retranscribing, enrolling anyone or contacting a provider. Private meetings allow only this method. Choosing **Astra 6.3** and confirming sends up to 3.1 seconds of audible speech per eligible anonymous label to the chosen provider. Some samples repeat across batches to compare returning speakers. The merge requests omit transcript text, contact references, names and meeting details. Speech itself may contain sensitive information. During a cloud import, optional Astra alignment uses the transcription provider and incurs additional requests. Transcription and recap have their own payloads.
 
 Speech and transcript content can contain names even when speakers are represented by codes. Manual edits to a summary become part of that summary. Check what is in your text before confirming. The separate speech endpoint and the main model can have different data policies.
 

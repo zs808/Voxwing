@@ -36,6 +36,7 @@ struct ImportChoice {
             guard source != oldValue else { return }
             selected = []
             apiRecap = false
+            if merge == .astra { merge = nil }
             confirmed = false
         }
     }
@@ -45,11 +46,19 @@ struct ImportChoice {
     var selected: Set<UUID> = [] {
         didSet { if selected != oldValue { confirmed = false } }
     }
-    var separate = false
+    var merge: SpeakerMergeMethod? {
+        didSet { if merge != oldValue { confirmed = false } }
+    }
     var confirmed = false
     var usesAPI: Bool { source == .openAI || apiRecap }
     var sendsData: Bool { source != .local || apiRecap }
-    var canImport: Bool { (source == .codex || selected.isEmpty) && (!sendsData || confirmed) }
+    var canImport: Bool {
+        (source == .codex || selected.isEmpty) && (source != .local || merge != .astra) && (!sendsData || confirmed)
+    }
+
+    func supportsAstra(_ endpoint: Endpoint) -> Bool {
+        source == .codex || (source == .openAI && endpoint.api == .responses && endpoint.model == "gpt-6.3-astra")
+    }
 
     /// Resolve both providers before copying or sending the recording. Never
     /// switch a failed API request over to the user's ChatGPT allowance.
@@ -61,24 +70,35 @@ struct ImportChoice {
             options.writer = .codex
             options.endpoint.model = "gpt-6.3-astra"
         }
-        if source != .local { options.speakerSeparation = separate && speakersInstalled }
+        if source == .openAI { options.writer = .openAI }
+        if source != .local {
+            guard merge != .local || speakersInstalled else { throw Workspace.WorkflowError.edited }
+            guard merge != .astra || supportsAstra(options.endpoint) else { throw ModelError.audioUnsupported }
+            options.speakerSeparation = merge == .local
+        }
         let choice = CaptureChoice(mode: source == .local ? .recap : .after,
                                    writer: source == .codex ? .codex : .openAI,
                                    confirmed: confirmed, referenceIDs: selected)
         guard let primary = try choice.plan(in: options, localOnly: false, contacts: contacts)
         else { throw IntelligenceFailure.privacy }
+        let alignment: SpeakerMergePlan? = switch (source, merge) {
+        case (.local, _), (_, nil): nil
+        case (_, .local): .local
+        case (_, .astra): .astra(primary.engine)
+        }
         if source == .codex && apiRecap {
             let summary = CaptureChoice(mode: .recap, writer: .openAI, confirmed: confirmed)
             guard let api = try summary.plan(in: settings, localOnly: false) else { throw ModelError.missingModel }
-            return ImportPlan(primary: primary, recap: api.engine)
+            return ImportPlan(primary: primary, recap: api.engine, alignment: alignment)
         }
-        return ImportPlan(primary: primary, recap: primary.engine)
+        return ImportPlan(primary: primary, recap: primary.engine, alignment: alignment)
     }
 }
 
 struct ImportPlan {
     let primary: CapturePlan
     let recap: NotebookIntelligence
+    let alignment: SpeakerMergePlan?
 }
 
 struct ImportSheet: View {
@@ -89,10 +109,10 @@ struct ImportSheet: View {
     @State private var key = ""
     @State private var keyError: String?
 
-    init(app: Workspace, source: URL, processing: ImportChoice.Source = .local) {
+    init(app: Workspace, source: URL, processing: ImportChoice.Source = .local, merge: SpeakerMergeMethod? = nil) {
         self.app = app
         self.source = source
-        _choice = State(initialValue: ImportChoice(source: processing, separate: app.installed.contains(.speakers)))
+        _choice = State(initialValue: ImportChoice(source: processing, merge: merge ?? (app.installed.contains(.speakers) ? .local : nil)))
     }
 
     private var apiSettings: Preferences {
@@ -107,6 +127,8 @@ struct ImportSheet: View {
 
     private var ready: Bool {
         guard choice.canImport, !app.screenLocked, !app.demo else { return false }
+        if choice.source != .local && choice.merge == .local && !app.installed.contains(.speakers) { return false }
+        if choice.merge == .astra && !choice.supportsAstra(apiSettings.endpoint) { return false }
         guard choice.usesAPI else { return true }
         return hasKey && apiSettings.endpoint.model.nonEmpty != nil &&
             (choice.source != .openAI || apiSettings.endpoint.transcriptionModel.nonEmpty != nil) &&
@@ -129,8 +151,19 @@ struct ImportSheet: View {
                 Label(localEngine, systemImage: "lock.shield").foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Toggle(String(localized: "Analyze the full track locally for speakers"), isOn: $choice.separate)
-                    .disabled(!app.installed.contains(.speakers))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(String(localized: "Align speakers across clips")).font(.callout.weight(.medium))
+                    Picker(String(localized: "Merge method"), selection: $choice.merge) {
+                        Text(String(localized: "Skip merging")).tag(SpeakerMergeMethod?.none)
+                        Text(String(localized: "Local voice clustering")).tag(Optional(SpeakerMergeMethod.local))
+                            .disabled(!app.installed.contains(.speakers))
+                        Text(verbatim: "Astra 6.3").tag(Optional(SpeakerMergeMethod.astra))
+                            .disabled(!choice.supportsAstra(apiSettings.endpoint))
+                    }.pickerStyle(.segmented).labelsHidden()
+                    if choice.merge == .astra {
+                        Hint(String(localized: "For merging, Astra compares short voice samples in extra requests to the transcription provider. Local clustering stays off."))
+                    }
+                }
                 if choice.source == .codex && app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
                     ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
                 }

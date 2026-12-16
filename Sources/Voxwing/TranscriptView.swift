@@ -52,6 +52,18 @@ struct TranscriptView: View {
             if let preview {
                 TranscriptPreviewView(app: app, note: note, preview: preview)
             } else {
+                if let changes = note.speakerChanges {
+                    HStack(spacing: 8) {
+                        Text(String(format: String(localized: "Speaker labels %@ → %@ · Turns reassigned %@"),
+                                    changes.before.formatted(), note.speakers.count.formatted(), changes.changed.formatted()))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Button(String(format: String(localized: "First change · %@"), ClockText.time(changes.first.start))) {
+                            app.findText = ""
+                            app.revealLine = changes.first.id
+                        }.buttonStyle(.link).fixedSize()
+                    }.font(.callout).padding(.bottom, 9)
+                }
                 transcript
             }
         }

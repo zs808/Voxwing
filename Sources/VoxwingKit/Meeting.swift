@@ -197,6 +197,30 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         speakers[i].voiceSuggestion = nil
     }
 
+    public mutating func applySpeakerMerges(_ merges: [String: String]) {
+        guard !merges.isEmpty else { return }
+        saveTranscriptRevision()
+        for (source, target) in merges { mergeSpeaker(source, into: target) }
+    }
+
+    /// Derive the visible change from the undo copy, including for older recordings.
+    public var speakerChanges: (before: Int, changed: Int, first: Utterance)? {
+        guard let old = previousTranscript, old.speakers.count > speakers.count,
+              old.utterances.count == utterances.count else { return nil }
+        var first: Utterance?
+        var count = 0
+        for (prior, current) in zip(old.utterances, utterances) {
+            guard prior.id == current.id, prior.text == current.text,
+                  prior.start == current.start, prior.end == current.end else { return nil }
+            if prior.speaker != current.speaker {
+                if first == nil { first = current }
+                count += 1
+            }
+        }
+        guard let first else { return nil }
+        return (old.speakers.count, count, first)
+    }
+
     public mutating func mergeSpeaker(_ source: String, into destination: String) {
         guard source != destination, let old = speaker(source), let new = speaker(destination) else { return }
         func replace(_ recap: inout Recap) {

@@ -2,11 +2,11 @@ import Foundation
 
 extension FileTranscriber {
     /// Reuse a saved transcript. The only inference is on-device diarization.
-    public func alignRecording(_ note: Meeting, vault: NotebookVault) async throws -> [String: String] {
+    public func alignRecording(_ note: Meeting, vault: NotebookVault, speakerLimit: Int? = nil) async throws -> [String: String] {
         var merges: [String: String] = [:]
         for track in note.tracks where !(track == .microphone && note.origin == .call) {
             try Task.checkCancellation()
-            let analysis = try await voices.diarize(vault.audio(track, for: note.id))
+            let analysis = try await voices.diarize(vault.audio(track, for: note.id), speakerLimit: speakerLimit)
             merges.merge(Self.merges(in: note, track: track, analysis: analysis)) { first, _ in first }
         }
         return merges

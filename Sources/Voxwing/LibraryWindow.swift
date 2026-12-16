@@ -237,9 +237,9 @@ struct MeetingMenu: View {
             if !note.tracks.isEmpty {
                 Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
                 if !note.utterances.isEmpty {
-                    Button(String(localized: "Align speakers across clips on this Mac"), systemImage: "person.2") {
-                        app.alignSpeakers(note.id)
-                    }.disabled(app.demo || !app.installed.contains(.speakers) || note.speakers.count < 2)
+                    Button(String(localized: "Align speakers across clips…"), systemImage: "person.2") {
+                        app.sheet = .mergeSpeakers(note.id)
+                    }.disabled(app.demo || note.speakers.count < 2)
                     Button(String(localized: "Match saved voices again"), systemImage: "person.wave.2") {
                         app.rematchVoices(note.id)
                     }.disabled(!app.preferences.matchVoices || !app.installed.contains(.speakers) ||
