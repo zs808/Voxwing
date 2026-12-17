@@ -52,14 +52,45 @@ struct MentionText: View {
     }
 }
 
+// The variable-height section headers and rows in a LazyVStack could keep
+// re-estimating each other's positions on macOS. Let List reuse native rows.
+struct RecapList<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        List {
+            content
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 5, leading: 2, bottom: 5, trailing: 2))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+extension Meeting {
+    // Keep only the lines used by these rows, with the same first-match
+    // semantics as citation(_:). Don't rescan the transcript on every hover.
+    func citedLines(for items: [RecapItem]) -> [UUID: Utterance] {
+        var remaining = Set(items.compactMap(\.citation))
+        guard !remaining.isEmpty else { return [:] }
+        var result: [UUID: Utterance] = [:]
+        for line in utterances where remaining.remove(line.id) != nil {
+            result[line.id] = line
+            if remaining.isEmpty { break }
+        }
+        return result
+    }
+}
+
 struct RecapRow: View {
     let app: Workspace
     let note: Meeting
     let item: RecapItem
+    let citation: Utterance?
     @State private var hovered = false
 
     var body: some View {
-        let citation = note.citation(item)
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             if item.kind == .action {
                 Button(item.done ? String(localized: "Reopen task") : String(localized: "Complete task"),
@@ -72,8 +103,8 @@ struct RecapRow: View {
                 .buttonStyle(.plain).labelStyle(.iconOnly).font(.system(size: 16))
                 .foregroundStyle(item.done ? Color.teal : .secondary)
             } else {
-                Image(systemName: "circle.fill").font(.system(size: 5)).foregroundStyle(item.kind.tint)
-                    .frame(width: 16).alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                Text("•").font(.system(size: 16, weight: .bold)).foregroundStyle(item.kind.tint)
+                    .frame(width: 16).accessibilityHidden(true)
             }
             if let owner = item.owner { SpeakerButton(note: note, id: owner, app: app, compact: true) }
             MentionText(app: app, note: note, text: item.body)

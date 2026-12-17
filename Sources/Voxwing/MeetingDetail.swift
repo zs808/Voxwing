@@ -219,8 +219,9 @@ struct SummaryView: View {
             }
         } else {
             let groups = Dictionary(grouping: note.recap.items, by: \.kind)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+            let citations = note.citedLines(for: note.recap.items)
+            RecapList {
+                Group {
                     HStack {
                         Heading(text: String(localized: "Overview"), icon: "text.alignleft", color: .blue)
                         Spacer()
@@ -241,10 +242,9 @@ struct SummaryView: View {
                     }
                     ForEach(ItemKind.allCases) { kind in
                         if let group = groups[kind] {
-                            Section {
-                                ForEach(group) { item in RecapRow(app: app, note: note, item: item) }
-                            } header: {
-                                Heading(text: kind.title, icon: kind.icon, color: kind.tint).padding(.top, 9)
+                            Heading(text: kind.title, icon: kind.icon, color: kind.tint).padding(.top, 9)
+                            ForEach(group) { item in
+                                RecapRow(app: app, note: note, item: item, citation: item.citation.flatMap { citations[$0] })
                             }
                         }
                     }
@@ -258,8 +258,8 @@ struct SummaryView: View {
                             MeetingActionLabel(text: String(localized: "Copy follow-up"), symbol: "envelope")
                         }.disabled(note.recap.isEmpty)
                     }.buttonStyle(.glass).padding(.top, 9)
-                }.padding(.vertical, 18).padding(.horizontal, 2).frame(maxWidth: .infinity, alignment: .leading)
-            }
+                }
+            }.contentMargins(.vertical, 18, for: .scrollContent)
         }
     }
 

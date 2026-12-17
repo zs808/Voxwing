@@ -125,22 +125,22 @@ struct FollowUps: View {
                 Toggle(String(localized: "Assigned to me"), isOn: $mine).toggleStyle(.checkbox)
             }
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+            RecapList {
+                Group {
                     ForEach(groups) { group in
                         let note = group.note
-                        Section {
-                            ForEach(group.items) { RecapRow(app: app, note: note, item: $0) }
-                        } header: {
-                            Button { app.show(note.id) } label: {
-                                HStack {
-                                    SourceBadge(note: note, size: 25)
-                                    Text(note.title).font(.headline)
-                                    Image(systemName: "chevron.right").foregroundStyle(.secondary).imageScale(.small)
-                                    Spacer()
-                                    Text(note.startedAt, style: .date).font(.callout).foregroundStyle(.secondary)
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain).padding(.top, group.id == groups.first?.id ? 0 : 15)
+                        let citations = note.citedLines(for: group.items)
+                        Button { app.show(note.id) } label: {
+                            HStack {
+                                SourceBadge(note: note, size: 25)
+                                Text(note.title).font(.headline)
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary).imageScale(.small)
+                                Spacer()
+                                Text(note.startedAt, style: .date).font(.callout).foregroundStyle(.secondary)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.top, group.id == groups.first?.id ? 0 : 15)
+                        ForEach(group.items) { item in
+                            RecapRow(app: app, note: note, item: item, citation: item.citation.flatMap { citations[$0] })
                         }
                     }
                     if groups.isEmpty {
@@ -149,8 +149,8 @@ struct FollowUps: View {
                                                description: Text(String(localized: "Tasks from unarchived meeting summaries appear here.")))
                             .padding(.top, 60)
                     }
-                }.padding(.bottom, 40)
-            }
+                }
+            }.contentMargins(.bottom, 40, for: .scrollContent)
         }
         .padding(.horizontal, 32).padding(.top, 26).frame(maxWidth: 880)
     }

@@ -26,7 +26,7 @@ struct TranscriptView: View {
     @State private var pointed: UUID?
 
     var body: some View {
-        // Keep filtering outside the scroll reader, which observes playback and live captions.
+        // Keep filtering outside the scroll reader and interim caption updates.
         let preview = app.previews[note.id]
         VStack(spacing: 0) {
             HStack(spacing: 9) {
@@ -110,33 +110,23 @@ struct TranscriptView: View {
                             .id(line.id)
                     }
                     if let live {
-                        ForEach(AudioSource.allCases, id: \.self) { source in
-                            if let interim = live.interim[source], !interim.isEmpty {
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Image(systemName: source == .microphone ? "mic.fill" : "speaker.wave.2.fill")
-                                        .foregroundStyle(.tint)
-                                    Text(interim).font(.system(size: 15)).foregroundStyle(.secondary)
-                                }.padding(12)
-                            }
-                        }
-                        if note.utterances.isEmpty && live.interim.isEmpty {
-                            Text(live.clips != nil && live.delivering ? String(localized: "Captions arrive in short batches as you speak.")
-                                 : live.clips == nil && live.settings.liveCaptions
-                                     && live.settings.workflow.liveEngine == .device && app.speechStatus == .installed
-                                 ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
-                                .foregroundStyle(.secondary).padding(10)
-                        }
+                        LiveCaptionTail(app: app, live: live, empty: note.utterances.isEmpty)
                     }
                     Color.clear.frame(height: 8).id("end")
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
+            // A partial recognition result can change many times without adding
+            // a line. Let the scroll view follow height changes, not every word.
+            .defaultScrollAnchor(follow && live != nil ? .bottom : nil, for: .sizeChanges)
             .onAppear { focus(reader) }
             .onChange(of: app.revealLine) { _, _ in focus(reader) }
             .onChange(of: note.utterances.last?.id) { _, _ in
                 if follow && live != nil { reader.scrollTo("end") }
             }
-            .onChange(of: live?.interim) { _, _ in if follow { reader.scrollTo("end") } }
-            .onChange(of: Int(app.player.time)) { _, t in
+            .onChange(of: follow) { _, enabled in
+                if enabled && live != nil { reader.scrollTo("end") }
+            }
+            .onChange(of: app.player.second) { _, t in
                 guard follow, app.player.playing, app.player.meetingID == note.id else { return }
                 if let line = lines.last(where: { $0.start <= Double(t) && Double(t) < $0.end }), line.id != pointed {
                     pointed = line.id
@@ -156,6 +146,33 @@ struct TranscriptView: View {
                 reader.scrollTo(id, anchor: .center)
             }
         } else if follow && live != nil { reader.scrollTo("end") }
+    }
+}
+
+private struct LiveCaptionTail: View {
+    let app: Workspace
+    let live: LiveSession
+    let empty: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(AudioSource.allCases, id: \.self) { source in
+                if let interim = live.interim[source] {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Image(systemName: source == .microphone ? "mic.fill" : "speaker.wave.2.fill")
+                            .foregroundStyle(.tint)
+                        Text(interim).font(.system(size: 15)).foregroundStyle(.secondary)
+                    }.padding(12)
+                }
+            }
+            if empty && live.interim.isEmpty {
+                Text(live.clips != nil && live.delivering ? String(localized: "Captions arrive in short batches as you speak.")
+                     : live.clips == nil && live.settings.liveCaptions
+                         && live.settings.workflow.liveEngine == .device && app.speechStatus == .installed
+                     ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
+                    .foregroundStyle(.secondary).padding(10)
+            }
+        }
     }
 }
 

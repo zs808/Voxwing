@@ -18,10 +18,13 @@ final class LiveSession {
     let recorder = MeetingRecorder()
     var phase: Phase = .starting
     var micMuted = false
-    var elapsed: Double = 0
-    var micLevel: Float = 0
-    var callLevel: Float = 0
-    var interim: [AudioSource: String] = [:]
+    // Bookmarks, speaker cues and the final save need the full sample time.
+    // Observing that clock in a toolbar would invalidate the window at meter rate.
+    @ObservationIgnored private(set) var elapsed: Double = 0
+    private(set) var clockText = ClockText.time(0)
+    private(set) var micLevel: Float = 0
+    private(set) var callLevel: Float = 0
+    private(set) var interim: [AudioSource: String] = [:]
     var speakerIDs: [AudioSource: String] = [:]
     var referenceSpeakers: [UUID: String] = [:]
     var nextModelClip = 0
@@ -45,6 +48,20 @@ final class LiveSession {
         self.plan = plan
         self.delivering = plan != nil
         self.clips = plan?.mode == .live ? LiveClipQueue() : nil
+    }
+
+    func updateLevels(elapsed: Double, microphone: Float, system: Float) {
+        if elapsed.rounded(.down) != self.elapsed.rounded(.down) {
+            clockText = ClockText.time(elapsed)
+        }
+        self.elapsed = elapsed
+        if micLevel != microphone { micLevel = microphone }
+        if callLevel != system { callLevel = system }
+    }
+
+    func updateInterim(_ text: String?, for source: AudioSource) {
+        guard interim[source] != text else { return }
+        interim[source] = text
     }
 
     func revoke() {
@@ -185,16 +202,10 @@ extension Workspace {
     func receive(_ event: RecordingEvent, in live: LiveSession) {
         switch event {
         case .levels(let elapsed, let microphone, let system):
-            live.elapsed = elapsed
-            live.micLevel = microphone
-            live.callLevel = system
+            live.updateLevels(elapsed: elapsed, microphone: microphone, system: system)
         case .transcript(let line):
-            if !line.isFinal {
-                live.interim[line.source] = line.text
-                return
-            }
-            live.interim[line.source] = nil
-            guard !line.text.trimmed.isEmpty else { return }
+            live.updateInterim(line.isFinal || line.text.isEmpty ? nil : line.text, for: line.source)
+            guard line.isFinal, !line.text.trimmed.isEmpty else { return }
             change(live.id, delayed: true) { note in
                 let mic = line.source == .microphone
                 let speaker = live.speakerIDs[line.source] ?? note.addSpeaker(isMe: mic && !live.room)

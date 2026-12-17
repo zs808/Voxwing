@@ -10,7 +10,7 @@ struct MenuPanel: View {
     private var recent: [Meeting] {
         let term = search.trimmed
         if term.isEmpty { return Array(app.meetings.filter { !$0.archived }.prefix(4)) }
-        let matches = Set((try? app.index?.search(term)) ?? [])
+        let matches = Set(app.searchIndex(term) ?? [])
         return Array(app.meetings.filter { matches.contains($0.id) || $0.title.localizedStandardContains(term) }.prefix(5))
     }
 

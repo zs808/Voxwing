@@ -7,7 +7,12 @@ final class Playback {
     private(set) var meetingID: UUID?
     private(set) var playing = false
     private(set) var enhanced = false
-    private(set) var time: Double = 0
+    private(set) var time: Double = 0 {
+        didSet {
+            if time.rounded(.down) != oldValue.rounded(.down) { second = Int(time) }
+        }
+    }
+    private(set) var second = 0
     var rate: Float = 1 { didSet { players.values.forEach { $0.rate = rate } } }
     var muted: Set<AudioTrack> = [] {
         didSet { for (track, player) in players { player.volume = muted.contains(track) ? 0 : 1 } }

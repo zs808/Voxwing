@@ -92,7 +92,7 @@ struct LibraryWindow: View {
                 Button {
                     app.show(live.id, tab: .transcript)
                 } label: {
-                    Label(ClockText.time(live.elapsed), systemImage: live.phase == .paused ? "pause.fill" : "record.circle")
+                    Label(live.clockText, systemImage: live.phase == .paused ? "pause.fill" : "record.circle")
                         .monospacedDigit().foregroundStyle(.red)
                 }.help(String(localized: "Show recording"))
             } else {

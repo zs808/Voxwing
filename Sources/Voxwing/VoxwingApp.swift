@@ -49,7 +49,7 @@ struct VoxwingApp: App {
             MenuPanel(app: app).preferredColorScheme(app.preferences.theme.scheme)
         } label: {
             if let live = app.session {
-                Label(ClockText.time(live.elapsed), systemImage: live.phase == .paused ? "pause.circle" : "record.circle.fill")
+                Label(live.clockText, systemImage: live.phase == .paused ? "pause.circle" : "record.circle.fill")
             } else {
                 Label("Voxwing", systemImage: "bird.fill")
             }

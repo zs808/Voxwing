@@ -151,6 +151,8 @@ final class Workspace {
     let calendar = MeetingCalendar()
     let libraryChat = UUID()
     @ObservationIgnored var index: LibraryIndex?
+    @ObservationIgnored private var pendingRecordingIndex: Set<UUID> = []
+    private var recordingSaveRevision = 0
     @ObservationIgnored var vault: NotebookVault?
     @ObservationIgnored var vectors: [UUID: [String: [Float]]] = [:]
     @ObservationIgnored var autosaves: [UUID: Task<Void, Never>] = [:]
@@ -205,11 +207,28 @@ final class Workspace {
             }
         }
         if query.trimmed.isEmpty { return eligible }
-        if let result = try? index?.search(query) {
+        if let result = searchIndex(query) {
             let lookup = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, $0) })
             return result.compactMap { lookup[$0] }
         }
         return eligible.filter { ($0.title + " " + $0.export(.markdown)).localizedStandardContains(query) }
+    }
+
+    // Autosaving an active recording must not tokenize and rewrite the whole
+    // growing transcript on every caption. Both search surfaces catch up on
+    // demand. Saving the finished or interrupted meeting also updates the index.
+    func searchIndex(_ term: String) -> [UUID]? {
+        guard let index else { return nil }
+        // Refresh an already open search only after autosave coalesces edits.
+        // Consuming the pending IDs below must not invalidate the view again.
+        _ = recordingSaveRevision
+        do {
+            for id in pendingRecordingIndex {
+                if let note = meeting(id) { try index.update(note) }
+            }
+            pendingRecordingIndex.removeAll()
+            return try index.search(term)
+        } catch { return nil }
     }
 
     func bootstrap() {
@@ -347,7 +366,13 @@ final class Workspace {
             try vault.save(note)
             dirty.remove(id)
             failedRevocations.remove(id)
-            do { try index?.update(note) } catch { index = nil }
+            if note.state == .recording {
+                pendingRecordingIndex.insert(id)
+                recordingSaveRevision &+= 1
+            } else {
+                pendingRecordingIndex.remove(id)
+                do { try index?.update(note) } catch { index = nil }
+            }
             return true
         } catch { dirty.insert(id); report(error); return false }
     }
@@ -422,6 +447,7 @@ final class Workspace {
                 try vault.erase(id)
                 if meeting(id)?.shareWithAgents == true { server.disconnectClients() }
                 clearPendingChanges(id)
+                pendingRecordingIndex.remove(id)
                 try? index?.delete(id)
                 if selectedID == id { destination = .library }
                 meetings.removeAll { $0.id == id }

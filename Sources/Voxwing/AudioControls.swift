@@ -4,6 +4,7 @@ import SwiftUI
 struct CaptureControls: View {
     let app: Workspace
     let live: LiveSession
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 8) {
@@ -26,12 +27,9 @@ struct CaptureControls: View {
             Circle().fill(live.phase == .paused ? .orange : .red).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(live.status).font(.caption).foregroundStyle(.secondary)
-                Text(ClockText.time(live.elapsed)).font(.body.monospacedDigit().weight(.medium))
+                Text(live.clockText).font(.body.monospacedDigit().weight(.medium))
             }
-            VStack(spacing: 3) {
-                if live.microphone { meter(String(localized: "Mic"), level: live.micLevel, color: .blue) }
-                if !live.room { meter(String(localized: "Call"), level: live.callLevel, color: .teal) }
-            }
+            CaptureMeters(live: live)
             Spacer()
             Group {
                 if live.microphone {
@@ -43,14 +41,27 @@ struct CaptureControls: View {
                 SmallAction(title: live.phase == .paused ? String(localized: "Resume") : String(localized: "Pause"),
                             symbol: live.phase == .paused ? "play.fill" : "pause.fill", tint: .primary, perform: app.pauseRecording)
             }.disabled(!live.canControl)
-            Button(String(localized: "Stop"), systemImage: "stop.fill") { app.stopRecording() }
-                .buttonStyle(.glassProminent).tint(.red).disabled(live.phase == .stopping)
+            Button { app.stopRecording() } label: {
+                Label(String(localized: "Stop"), systemImage: "stop.fill")
+                    .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+            }.buttonStyle(.glassProminent).tint(.red).disabled(live.phase == .stopping)
+        }
+    }
+}
+
+private struct CaptureMeters: View {
+    let live: LiveSession
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if live.microphone { meter(String(localized: "Mic"), level: live.micLevel, color: .blue) }
+            if !live.room { meter(String(localized: "Call"), level: live.callLevel, color: .teal) }
         }
     }
 
     private func meter(_ name: String, level: Float, color: Color) -> some View {
         HStack {
-            Text(name).font(.caption2).foregroundStyle(.secondary).frame(width: 22)
+            Text(name).font(.caption2).foregroundStyle(.secondary).fixedSize().frame(minWidth: 34)
             ProgressView(value: Double(min(max(level * 4, 0), 1))).progressViewStyle(.linear)
                 .tint(color).frame(maxWidth: 105).accessibilityLabel(name + String(localized: " input"))
         }

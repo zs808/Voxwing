@@ -131,7 +131,7 @@ struct LivePill: View {
                 HStack(spacing: 7) {
                     Image(systemName: live.phase == .paused ? "pause.fill" : "waveform")
                         .foregroundStyle(live.phase == .paused ? Color.orange : .red)
-                    Text(ClockText.time(live.elapsed)).font(.body.monospacedDigit().weight(.medium))
+                    Text(live.clockText).font(.body.monospacedDigit().weight(.medium))
                 }
             }.help(String(localized: "Show transcript"))
             if let plan = live.plan, live.delivering {
