@@ -29,6 +29,8 @@ extension NotebookIntelligence {
             let samples = VoiceExcerpt.candidates(in: note, track: track)
             guard samples.count > 1 else { continue }
             if let clip = samples.first?.clips.first, samples.allSatisfy({ $0.clips == [clip] }) { continue }
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { rendered.cleanUp() }
             var anchors: [VoiceExcerpt] = []
             var start = 0
             var batchNumber = 0
@@ -47,7 +49,7 @@ extension NotebookIntelligence {
                 let clip = scratch.appending(path: "samples.wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 await progress(String(localized: "Extracting audio") + " · " + detail)
-                try VoiceExcerpt.write(batch, from: vault.audio(track, for: note.id, enhanced: enhanced), to: clip)
+                try VoiceExcerpt.write(batch, from: rendered.url, to: clip)
                 try Task.checkCancellation()
                 let hint = speakerLimit.map {
                     "\nThe user reports at most \($0) speakers in the entire meeting. Some may be absent here. Keep uncertain slots separate with ?."

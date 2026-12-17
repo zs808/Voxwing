@@ -180,6 +180,7 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
     let complete: Bool?
     fileprivate var previousRecapTitle: Meeting.SavedTitle?
     var speakerBreakdown: SpeakerMergeBreakdown?
+    fileprivate var missingPieces: [Bool]?
 }
 
 public struct Meeting: Identifiable, Codable, Equatable, Sendable {
@@ -225,6 +226,10 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
     public var state: MeetingState = .ready
     public var tracks: [AudioTrack] = []
+    public var recordingEdit: RecordingEdit?
+    public var splitSuggestion: SplitSuggestion?
+    public var continuationOf: UUID?
+    public var captureAppID: String?
     public var audioQuality: [String: TrackQuality]?
 
     public struct TrackQuality: Codable, Equatable, Sendable {
@@ -371,6 +376,10 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     mutating func removeHistoryForExport() {
+        recordingEdit = nil
+        splitSuggestion = nil
+        captureAppID = nil
+        continuationOf = nil
         previousRecap = nil
         previousTranscript = nil
         previousRecapTitle = nil
@@ -416,6 +425,11 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         previousRecap = nil
         previousRecapTitle = nil
         transcriptComplete = false
+        splitSuggestion = nil
+        if var edit = recordingEdit {
+            for index in edit.pieces.indices { edit.pieces[index].needsText = false }
+            recordingEdit = edit
+        }
     }
 
     public mutating func saveTranscriptRevision() {
@@ -432,11 +446,17 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         previousRecap = old.previousRecap
         previousRecapTitle = old.previousRecapTitle
         transcriptComplete = old.complete
+        splitSuggestion = nil
+        if var edit = recordingEdit, let missing = old.missingPieces, missing.count == edit.pieces.count {
+            for index in edit.pieces.indices { edit.pieces[index].needsText = missing[index] }
+            recordingEdit = edit
+        }
     }
 
     private var revision: TranscriptRevision {
         TranscriptRevision(speakers: speakers, utterances: utterances, recap: recap,
-                           previousRecap: previousRecap, complete: transcriptComplete, previousRecapTitle: previousRecapTitle)
+                           previousRecap: previousRecap, complete: transcriptComplete, previousRecapTitle: previousRecapTitle,
+                           missingPieces: recordingEdit?.pieces.map(\.needsText))
     }
 
     public mutating func warn(_ warning: String) {

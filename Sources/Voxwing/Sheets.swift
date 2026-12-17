@@ -15,6 +15,11 @@ struct SheetView: View {
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .importTranscript: TranscriptImportSheet(app: app)
         case .capture: CaptureSheet(app: app)
+        case .resume(let id):
+            if let note = app.meeting(id) { CaptureSheet(app: app, continuing: note) } else { missing }
+        case .joinRecordings(let ids): JoinSheet(app: app, ids: ids)
+        case .splitRecording(let id, let time):
+            if let note = app.meeting(id) { SplitSheet(app: app, note: note, time: time) } else { missing }
         case .speaker(let id, let who):
             if let note = app.meeting(id), let speaker = note.speaker(who) {
                 SpeakerSheet(app: app, note: note, speaker: speaker)
@@ -108,11 +113,17 @@ private struct CaptureSheet: View {
     private static let room = "#room"
     private static let system = "#mac"
 
-    init(app: Workspace) {
+    let previous: Meeting?
+
+    init(app: Workspace, continuing previous: Meeting? = nil) {
         self.app = app
-        _source = State(initialValue: app.pendingApp?.id ?? Self.room)
+        self.previous = previous
+        let fallback = previous?.origin == .call ? (previous?.captureAppID ?? Self.system) : Self.room
+        _source = State(initialValue: previous?.origin == .room ? Self.room : app.pendingApp?.id ?? fallback)
+        _mic = State(initialValue: previous?.tracks.contains(.microphone) ?? true)
+        _local = State(initialValue: previous?.localOnly == true)
         _event = State(initialValue: app.pendingCalendar)
-        _title = State(initialValue: app.pendingCalendar?.title ?? "")
+        _title = State(initialValue: previous?.title ?? app.pendingCalendar?.title ?? "")
         let prefs = app.preferences
         let flow = prefs.workflow
         var initial = CaptureChoice(writer: prefs.writer.supportsAudio ? prefs.writer : .codex)
@@ -124,7 +135,7 @@ private struct CaptureSheet: View {
             initial.mode = .after
             initial.writer = provider
         }
-        _choice = State(initialValue: initial)
+        _choice = State(initialValue: previous?.localOnly == true ? CaptureChoice() : initial)
     }
 
     private var workflow: ProcessingWorkflow { app.preferences.workflow }
@@ -158,8 +169,11 @@ private struct CaptureSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: String(localized: "New recording"), icon: "record.circle", action: String(localized: "Start recording"),
+        EditorSheet(title: previous == nil ? String(localized: "New recording") : String(localized: "Continue this meeting"), icon: "record.circle", action: String(localized: "Start recording"),
                     enabled: canStart, width: 534, commit: start) {
+            if previous != nil {
+                Hint(String(localized: "Your new recording will be joined to the previous one. Processing applies to both parts."))
+            }
             TextField(String(localized: "Meeting title (optional)"), text: $title).textFieldStyle(.roundedBorder).controlSize(.large)
             if !app.events.isEmpty {
                 Picker(String(localized: "Calendar"), selection: $event) {
@@ -200,7 +214,7 @@ private struct CaptureSheet: View {
                             }
                         }
                     }
-                    Toggle(String(localized: "Private"), isOn: $local).toggleStyle(.checkbox)
+                    Toggle(String(localized: "Private"), isOn: $local).toggleStyle(.checkbox).disabled(previous?.localOnly == true)
                         .help(String(localized: "Block cloud requests and agent access for this meeting."))
                 }
                 if choice.mode == .device {
@@ -310,8 +324,8 @@ private struct CaptureSheet: View {
         var request = choice
         request.compareAstra = compareWithModel
         app.startRecording(target: target, microphone: source == Self.room || mic, title: title, event: event,
-                           localOnly: local, followCall: app.preferences.detectMeetings && app.preferences.finishedSetup
-                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: request)
+                           localOnly: local || previous?.localOnly == true, followCall: app.preferences.detectMeetings && app.preferences.finishedSetup
+                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: request, continuing: previous?.id)
     }
 }
 

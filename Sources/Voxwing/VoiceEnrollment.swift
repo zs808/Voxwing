@@ -47,7 +47,7 @@ struct EnrollmentBatch: Sendable {
             if saveReference && !note.localOnly {
                 for sample in samples {
                     let clip = sample.excerpt
-                    reference = try? AudioCompression.reference(from: vault.audio(clip.track, for: note.id, enhanced: enhanced),
+                    reference = try? AudioFiles.reference(note, track: clip.track, vault: vault, enhanced: enhanced,
                                                                start: clip.range.lowerBound, duration: clip.duration)
                     if reference != nil { break }
                 }

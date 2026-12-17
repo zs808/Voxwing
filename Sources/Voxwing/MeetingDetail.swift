@@ -36,6 +36,9 @@ struct MeetingDetail: View {
             if let message = app.busy[note.id] {
                 JobStatus(app: app, id: note.id, text: message).padding(.bottom, 12)
             }
+            if live == nil && app.busy[note.id] == nil {
+                RecordingPrompts(app: app, note: note)
+            }
             if !note.warnings.isEmpty {
                 IssuesView(app: app, note: note).id(note.id).padding(.bottom, 10)
             }

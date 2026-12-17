@@ -50,7 +50,9 @@ extension NotebookIntelligence {
         var gaps: [String] = []
         var tracks: [AudioTrack: [VoiceLine]] = [:]
         for track in note.tracks {
-            let url = vault.audio(track, for: note.id, enhanced: enhanced)
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { rendered.cleanUp() }
+            let url = rendered.url
             let duration = try AudioFiles.duration(url)
             let shortClips = config.provider == .ollama || config.speech?.output == .text
             let extended = canSendLongClips && supportsTranscriptPreview && clipSize == 900

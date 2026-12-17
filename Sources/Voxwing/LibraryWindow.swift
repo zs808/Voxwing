@@ -126,6 +126,19 @@ private extension View {
 struct LibrarySidebar: View {
     @Bindable var app: Workspace
     @FocusState private var searching: Bool
+    @State private var multiple: Set<Destination> = []
+
+    private var selection: Binding<Set<Destination>> {
+        Binding(get: {
+            if multiple.count > 1, let current = app.destination, multiple.contains(current) { return multiple }
+            return Set([app.destination].compactMap { $0 })
+        }, set: { values in
+            let rows = values.filter { if case .meeting = $0 { true } else { false } }
+            multiple = rows.count == values.count ? rows : []
+            if values.count <= 1 { app.destination = values.first }
+            else if let current = app.destination, !rows.contains(current) { app.destination = rows.first }
+        })
+    }
 
     var body: some View {
         let visible = app.visible
@@ -147,7 +160,7 @@ struct LibrarySidebar: View {
             .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 10))
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background { Button(String(localized: "Search")) { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
-            List(selection: $app.destination) {
+            List(selection: selection) {
                 Section {
                     Label(String(localized: "Home"), systemImage: "house").tag(Destination.library)
                     // A badge outside the tag can hide the selection value from macOS List.
@@ -164,7 +177,6 @@ struct LibrarySidebar: View {
                     }
                     ForEach(visible) { note in
                         MeetingRow(note: note, busy: app.busy[note.id] != nil)
-                            .contextMenu { MeetingMenu(app: app, note: note) }
                             .tag(Destination.meeting(note.id))
                     }
                     if visible.isEmpty {
@@ -191,6 +203,20 @@ struct LibrarySidebar: View {
                     }
                 }
             }.listStyle(.sidebar)
+            .contextMenu(forSelectionType: Destination.self) { targets in
+                let ids = visible.compactMap { targets.contains(.meeting($0.id)) ? $0.id : nil }
+                if ids.count > 1 {
+                    Button(String(localized: "Merge recordings"), systemImage: "rectangle.stack.badge.plus") {
+                        multiple = []
+                        app.sheet = .joinRecordings(ids)
+                    }
+                } else if let id = ids.first, let note = app.meeting(id) {
+                    MeetingMenu(app: app, note: note)
+                }
+            }
+            .onChange(of: app.destination) { _, next in
+                if let next, !multiple.contains(next) { multiple = [] }
+            }
             HStack(spacing: 8) {
                 BrandMark(size: 28)
                 Text("Voxwing").font(.headline)
@@ -237,6 +263,7 @@ struct MeetingMenu: View {
         Group {
             Button(String(localized: "Summarize…"), systemImage: "sparkles") { app.sheet = .recap(note.id) }
             if !note.tracks.isEmpty {
+                RecordingMenu(app: app, note: note)
                 Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
                 if !note.utterances.isEmpty {
                     Button(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
@@ -265,7 +292,7 @@ struct MeetingMenu: View {
         Menu(String(localized: "Copy and Export"), systemImage: "square.and.arrow.up") { ExportMenu(app: app, note: note) }
         Divider()
         Group {
-            if !note.tracks.isEmpty {
+            if !note.tracks.isEmpty && note.recordingEdit == nil && !app.isRecordingSource(note.id) {
                 Button(String(localized: "Delete Audio…"), systemImage: "waveform.slash", role: .destructive) { app.confirmation = .audio(note.id) }
             }
             Button(String(localized: "Delete Meeting…"), systemImage: "trash", role: .destructive) { app.confirmation = .note(note.id) }
@@ -281,6 +308,11 @@ struct ExportMenu: View {
         Button(String(localized: "Copy Transcript"), systemImage: "quote.bubble") { app.copy(note.export(.text)) }.disabled(note.utterances.isEmpty)
         Button(String(localized: "Copy Follow-up Draft"), systemImage: "envelope") { app.copy(note.followUp) }.disabled(note.recap.isEmpty)
         Divider()
+        if !note.tracks.isEmpty && note.state != .recording {
+            Button(String(localized: "Export audio…"), systemImage: "waveform") {
+                app.exportRecording(note)
+            }.disabled(app.busy[note.id] != nil)
+        }
         ForEach(ExportFormat.allCases) { format in
             Button(format.title + "…") { app.export(note, format: format) }
                 .disabled([.text, .srt, .vtt].contains(format) && note.utterances.isEmpty)

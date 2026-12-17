@@ -39,6 +39,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
+    case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
     case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
@@ -204,16 +205,19 @@ final class Workspace {
     var selected: Meeting? { selectedID.flatMap(meeting) }
     var tags: [String] { Set(meetings.flatMap(\.tags)).sorted() }
     var openActionCount: Int {
-        meetings.reduce(into: 0) { count, note in
-            if !note.archived {
+        let folded = foldedRecordings
+        return meetings.reduce(into: 0) { count, note in
+            if !note.archived && !folded.contains(note.id) {
                 count += note.recap.items.count { $0.kind == .action && !$0.done }
             }
         }
     }
 
     var visible: [Meeting] {
+        let folded = foldedRecordings
         let eligible = meetings.filter { note in
             if let selectedTag, !note.tags.contains(selectedTag) { return false }
+            if folded.contains(note.id) { return filter == .archive }
             switch filter {
             case .recent: return !note.archived
             case .pinned: return note.pinned && !note.archived
@@ -462,6 +466,7 @@ final class Workspace {
                 guard session?.id != id, jobs[id] == nil else { return }
                 cancel(libraryChat)
                 if player.meetingID == id { player.close() }
+                guard !isRecordingSource(id) else { throw RecordingEdit.Failure.inUse }
                 try vault.erase(id)
                 if meeting(id)?.shareWithAgents == true { server.disconnectClients() }
                 clearPendingChanges(id)
@@ -497,14 +502,16 @@ final class Workspace {
     }
 
     func eraseAudio(_ id: UUID) throws {
+        guard !isRecordingSource(id), meeting(id)?.recordingEdit == nil else { throw RecordingEdit.Failure.inUse }
         if player.meetingID == id { player.close() }
         try vault?.removeAudio(id)
         vectors[id] = nil
-        change(id) { $0.tracks = []; $0.audioQuality = nil }
+        change(id) { $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil }
     }
 
     func applyRetention() {
         for note in meetings where note.state == .ready && !note.tracks.isEmpty && busy[note.id] == nil {
+            guard !isRecordingSource(note.id), note.recordingEdit == nil, note.splitSuggestion == nil else { continue }
             if let days = preferences.lifetime.days {
                 if Date.now.timeIntervalSince(note.startedAt) < Double(days) * 86_400 { continue }
             } else if preferences.lifetime != .onTranscript || note.transcriptComplete != true
@@ -519,6 +526,7 @@ final class Workspace {
         do {
             try player.load(note, from: vault, preferEnhanced: preferences.workflow.playbackEnhanced)
             player.play(from: offset, for: duration)
+            if let error = player.playbackError { report(error) }
         } catch { report(error) }
     }
 

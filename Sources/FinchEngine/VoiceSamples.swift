@@ -76,7 +76,9 @@ extension FileTranscriber {
                         enhanced: Bool = false) async throws -> [VoiceSample] {
         var vectors: [UUID: [Float]] = [:]
         for (track, items) in Dictionary(grouping: excerpts, by: \.track) {
-            let file = vault.audio(track, for: note.id, enhanced: enhanced)
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { rendered.cleanUp() }
+            let file = rendered.url
             let results = try await voices.voiceSamples(file, ranges: items.map(\.range))
             for (item, vector) in zip(items, results) {
                 vectors[item.id] = vector

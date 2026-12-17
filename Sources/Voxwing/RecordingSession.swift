@@ -94,7 +94,7 @@ extension Workspace {
 
     func startRecording(target: AudioTarget, microphone: Bool, title: String, event: CalendarMeeting?,
                         localOnly: Bool, followCall: Bool, choice: CaptureChoice = CaptureChoice(),
-                        automatic: Bool = false) {
+                        automatic: Bool = false, continuing parent: UUID? = nil) {
         guard let vault, !demo, session == nil, !screenLocked else { return }
         let plan: CapturePlan?
         let saved = preferences.forWorkflow(preferences.workflow.after)
@@ -113,6 +113,8 @@ extension Workspace {
         var record = Meeting(title: title.nonEmpty ?? event?.title ?? fallback, origin: room ? .room : .call,
                              appName: application?.name ?? (room ? String(localized: "In person") : String(localized: "Mac audio")), startedAt: now)
         record.calendarTitle = event?.title
+        record.captureAppID = application?.id
+        record.continuationOf = parent
         record.defaultTitle = title.nonEmpty == nil && event?.title == nil
         record.invitees = event?.names ?? []
         record.state = .recording
@@ -293,7 +295,9 @@ extension Workspace {
                     }
                     try await prepareTracks(id, settings: live.settings)
                     try await compressTracks(id, settings: live.settings)
-                    try await finishCapture(live)
+                    if let parent = meeting(id)?.continuationOf {
+                        try await finishContinuation(live, parent: parent)
+                    } else { try await finishCapture(live) }
                 }
             }
         }

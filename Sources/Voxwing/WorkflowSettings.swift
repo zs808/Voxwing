@@ -38,8 +38,28 @@ struct WorkflowSettings: View {
             if stage == .after { automaticCalls }
             audioSettings
             processing
+            recordingEdits
             sharedOptions
         }
+    }
+
+    var recordingEdits: some View {
+        Section {
+            if stage == .after {
+                toggle("arrow.uturn.forward.circle", String(localized: "Offer to resume interrupted recordings"),
+                       $app.preferences.workflow.promptToResume)
+            }
+            Picker(selection: $app.preferences.workflow.splitMode) {
+                Text(String(localized: "Off")).tag(SplitMode.off)
+                Text(String(localized: "Suggest only")).tag(SplitMode.suggest)
+                Text(String(localized: "Split automatically")).tag(SplitMode.automatic)
+            } label: { row("scissors", String(localized: "AI meeting split")) }
+            if app.preferences.workflow.splitMode != .off {
+                toggle("text.alignleft", String(localized: "Summarize after-meeting discussions"),
+                       $app.preferences.workflow.summarizeDiscussion)
+                Hint(String(localized: "Shared by recording and import. Uses the workflow model and transcript only. Unclear endings are always suggestions."))
+            }
+        } header: { Text(String(localized: "Recording edits")) }
     }
 
     private var liveSettings: some View {

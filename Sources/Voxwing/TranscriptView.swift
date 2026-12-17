@@ -275,6 +275,12 @@ private struct TranscriptLine: View {
             if let person = note.speaker(line.speaker) {
                 NoiseAction(app: app, note: note, speaker: person)
             }
+            if line.start > 0 && line.start < note.duration && !note.tracks.isEmpty && note.state != .recording {
+                Button(String(localized: "Split here…"), systemImage: "scissors") {
+                    app.player.pause()
+                    app.sheet = .splitRecording(note.id, line.start)
+                }.disabled(app.busy[note.id] != nil)
+            }
             Button(String(localized: "Add to my notes")) {
                 app.change(note.id) { note in
                     if !note.notes.isEmpty { note.notes += "\n" }

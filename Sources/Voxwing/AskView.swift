@@ -21,7 +21,8 @@ struct AskView: View {
 
     private var id: UUID { note?.id ?? app.libraryChat }
     private var available: [Meeting] {
-        app.meetings.filter { $0.state != .recording && (writer.isLocal || !$0.localOnly) }
+        let folded = app.foldedRecordings
+        return app.meetings.filter { !folded.contains($0.id) && $0.state != .recording && (writer.isLocal || !$0.localOnly) }
     }
     private var selection: [Meeting] {
         if let note { return note.state == .recording ? [] : [note] }

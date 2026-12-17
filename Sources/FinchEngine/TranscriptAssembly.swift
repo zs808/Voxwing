@@ -165,7 +165,9 @@ public struct FileTranscriber: Sendable {
         guard !note.tracks.isEmpty else { throw IntelligenceFailure.noAudio }
         for track in note.tracks {
             try Task.checkCancellation()
-            let file = vault.audio(track, for: note.id, enhanced: enhancedText)
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhancedText)
+            defer { rendered.cleanUp() }
+            let file = rendered.url
             let label = switch track {
             case .imported: String(localized: "recording")
             case .system: String(localized: "call audio")
@@ -192,7 +194,9 @@ public struct FileTranscriber: Sendable {
             if separateSpeakers && !(track == .microphone && note.origin == .call) && !text.isEmpty {
                 await progress(String(format: String(localized: "Identifying voices in %@"), "\(label)"))
                 do {
-                    let voicesURL = vault.audio(track, for: note.id, enhanced: enhancedVoices)
+                    let voicesFile = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhancedVoices)
+                    defer { voicesFile.cleanUp() }
+                    let voicesURL = voicesFile.url
                     analysis = try await voices.diarize(voicesURL, profiles: note.matchingContacts(profiles).voiceProfiles)
                 } catch {
                     try Task.checkCancellation()

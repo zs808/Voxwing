@@ -202,7 +202,7 @@ struct SpeakerSheet: View {
                 if saveReference {
                     guard canSaveReference, let sample, let vault = app.vault, let current = app.meeting(note.id),
                           !current.localOnly, current.utterances == note.utterances else { throw Workspace.WorkflowError.edited }
-                    audio = try AudioCompression.reference(from: vault.audio(sample.track, for: note.id),
+                    audio = try AudioFiles.reference(note, track: sample.track, vault: vault,
                                                            start: sample.start, duration: sample.end - sample.start)
                 }
                 try app.enroll(name: String(name.prefix(120)), vector: vector, contact: contact,

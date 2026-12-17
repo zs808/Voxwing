@@ -216,7 +216,7 @@ private struct PrivacySettings: View {
             })) {
                 ForEach(AudioLifetime.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
             }
-            Hint(String(localized: "Retention covers existing recordings too. Export or copy anything you want to keep first. Deleting audio disables playback and re-transcription."))
+            Hint(String(localized: "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept."))
             if let vault = app.vault {
                 Button(String(localized: "Show local files in Finder")) { NSWorkspace.shared.open(vault.root) }
             }

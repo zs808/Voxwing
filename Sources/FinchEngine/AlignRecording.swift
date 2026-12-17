@@ -7,7 +7,9 @@ extension FileTranscriber {
         var merges: [String: String] = [:]
         for track in note.tracks where !(track == .microphone && note.origin == .call) {
             try Task.checkCancellation()
-            let analysis = try await voices.diarize(vault.audio(track, for: note.id, enhanced: enhanced), speakerLimit: speakerLimit)
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { rendered.cleanUp() }
+            let analysis = try await voices.diarize(rendered.url, speakerLimit: speakerLimit)
             merges.merge(Self.merges(in: note, track: track, analysis: analysis)) { first, _ in first }
         }
         return merges

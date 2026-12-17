@@ -74,7 +74,9 @@ public struct NotebookVault: Sendable {
                     meeting.state = .interrupted
                     meeting.warn(String(localized: "Recording stopped unexpectedly. The available tracks and saved notes were recovered."))
                 }
-                meeting.tracks = AudioTrack.allCases.filter { fm.fileExists(atPath: audio($0, for: id).path) }
+                if meeting.recordingEdit == nil {
+                    meeting.tracks = AudioTrack.allCases.filter { fm.fileExists(atPath: audio($0, for: id).path) }
+                }
                 result.meetings.append(meeting)
             } catch {
                 result.unreadable.append(id)

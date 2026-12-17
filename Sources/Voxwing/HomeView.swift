@@ -5,7 +5,8 @@ struct HomeView: View {
     @Bindable var app: Workspace
 
     var body: some View {
-        let recent = Array(app.meetings.lazy.filter { !$0.archived }.prefix(6))
+        let folded = app.foldedRecordings
+        let recent = Array(app.meetings.lazy.filter { !$0.archived && !folded.contains($0.id) }.prefix(6))
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if !app.preferences.finishedSetup { welcome }
@@ -25,6 +26,7 @@ struct HomeView: View {
                     startAction(String(localized: "Import transcript"), "text.page", .teal) { app.sheet = .importTranscript }
                     startAction(String(localized: "New note"), "square.and.pencil", .orange) { app.newNote() }
                 }
+                if let note = app.recentInterruption { ResumeBanner(app: app, note: note) }
                 if let event = app.events.first {
                     Heading(text: String(localized: "Up next"), icon: "calendar", color: .red)
                     EventRow(app: app, event: event)

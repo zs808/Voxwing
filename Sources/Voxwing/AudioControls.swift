@@ -99,6 +99,20 @@ struct PlaybackBar: View {
                     if resume { app.play(note, from: value) }
                 }
             }.accessibilityLabel(String(localized: "Playhead"))
+                .overlay {
+                    if let edit = note.recordingEdit {
+                        GeometryReader { size in
+                            ForEach(edit.pieces.indices, id: \.self) { i in
+                                let piece = edit.pieces[i]
+                                if piece.start > 0 && (piece.offset == 0 || piece.gap > 0) {
+                                    Capsule().fill(.orange).frame(width: 3, height: 14)
+                                        .position(x: 7 + max(0, size.size.width - 14) * piece.start / duration,
+                                                  y: size.size.height / 2)
+                                }
+                            }
+                        }.allowsHitTesting(false)
+                    }
+                }
             Text(ClockText.time(duration)).font(.callout.monospacedDigit()).foregroundStyle(ink.opacity(0.7))
             SmallAction(title: String(localized: "Forward 10 seconds"), symbol: "goforward.10", tint: ink) { seek(player.time + 10) }
             Menu {
@@ -148,6 +162,13 @@ struct PlaybackBar: View {
                     Text(player.rate.formatted() + "×").monospacedDigit()
                 }
             }.fixedSize().help(String(localized: "Audio source, speed and tracks"))
+            if note.duration > 0.2 {
+                SmallAction(title: String(localized: "Split recording"), symbol: "scissors", tint: ink.opacity(0.8)) {
+                    let point = player.meetingID == note.id && player.time > 0 ? player.time : nil
+                    player.pause()
+                    app.sheet = .splitRecording(note.id, point)
+                }.disabled(app.busy[note.id] != nil)
+            }
             SmallAction(title: String(localized: "Bookmark playhead"), symbol: "bookmark", tint: ink.opacity(0.75)) {
                 app.addBookmark(note.id, at: player.time)
             }

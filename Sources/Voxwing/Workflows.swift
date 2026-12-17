@@ -272,6 +272,7 @@ extension Workspace {
             vectors[id] = nil
         }
         try await matchRemainingVoices(id, settings: options)
+        if try await checkBoundary(id, settings: options, engine: recapEngine) { return }
         guard flow.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
@@ -289,7 +290,7 @@ extension Workspace {
     func prepareTracks(_ id: UUID, settings: Preferences) async throws {
         guard let note = meeting(id), let vault else { throw WorkflowError.unavailable }
         let flow = settings.workflow.file(for: note)
-        guard flow.measuresAudio else { return }
+        guard flow.measuresAudio, note.recordingEdit == nil, !isRecordingSource(id) else { return }
         for track in note.tracks {
             try Task.checkCancellation()
             guard !screenLocked else { throw CancellationError() }
@@ -315,6 +316,7 @@ extension Workspace {
 
     func compressTracks(_ id: UUID, settings: Preferences) async throws {
         guard let note = meeting(id), let vault,
+              note.recordingEdit == nil, !isRecordingSource(id),
               settings.workflow.file(for: note).shouldArchive(seconds: note.duration) else { return }
         busy[id] = String(localized: "Compressing audio")
         for track in note.tracks {
@@ -510,6 +512,7 @@ extension Workspace {
         try await matchRemainingVoices(id, settings: options)
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
+        if try await checkBoundary(id, settings: options, engine: nil) { return }
         if options.workflow.file(for: result).summarize, result.recap.isEmpty {
             change(id) { $0.recap = LocalExtract.recap(for: result) }
             if options.writer.isLocal, options.writer != .extracts {
@@ -521,6 +524,7 @@ extension Workspace {
 
     func cleanupAfterSuccess(_ id: UUID) throws {
         guard preferences.lifetime == .onTranscript, let note = meeting(id),
+              note.recordingEdit == nil, note.splitSuggestion == nil, !isRecordingSource(id),
               !note.utterances.isEmpty, !note.tracks.isEmpty, note.state == .ready,
               note.transcriptComplete == true, note.warnings.isEmpty, persist(id) else { return }
         try eraseAudio(id)
@@ -545,7 +549,14 @@ extension Workspace {
             let options = RecapOptions(mode: choice.mode, template: choice.template, custom: config.instructions,
                                        language: config.language, includeNotes: choice.includeNotes,
                                        clipSize: Double(config.audioClipSeconds), generateTitle: choice.useModelTitle)
-            let files = choice.mode == .audio ? note.tracks.map { vault.audio($0, for: id) } : []
+            var tracks: [AudioFiles.RenderedTrack] = []
+            defer { tracks.forEach { $0.cleanUp() } }
+            if choice.mode == .audio {
+                for track in note.tracks {
+                    tracks.append(try await AudioFiles.resolved(note, track: track, vault: vault))
+                }
+            }
+            let files = tracks.map(\.url)
             summary = try await intelligence.summarize(note, options: options, audio: files, progress: progress(id))
         } else {
             summary = LocalExtract.recap(for: note)

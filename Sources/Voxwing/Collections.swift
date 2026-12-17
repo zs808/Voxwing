@@ -109,7 +109,8 @@ struct FollowUps: View {
     @State private var filter = ""
 
     var body: some View {
-        let groups = FollowUpGroup.matching(app.meetings, completed: completed, mine: mine, filter: filter)
+        let folded = app.foldedRecordings
+        let groups = FollowUpGroup.matching(app.meetings.filter { !folded.contains($0.id) }, completed: completed, mine: mine, filter: filter)
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text(String(localized: "Next steps")).font(.largeTitle.bold())

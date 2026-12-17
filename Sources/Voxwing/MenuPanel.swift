@@ -9,7 +9,8 @@ struct MenuPanel: View {
     @State private var hovered: UUID?
     private var recent: [Meeting] {
         let term = search.trimmed
-        if term.isEmpty { return Array(app.meetings.filter { !$0.archived }.prefix(4)) }
+        let folded = app.foldedRecordings
+        if term.isEmpty { return Array(app.meetings.filter { !$0.archived && !folded.contains($0.id) }.prefix(4)) }
         let matches = Set(app.searchIndex(term) ?? [])
         return Array(app.meetings.filter { matches.contains($0.id) || $0.title.localizedStandardContains(term) }.prefix(5))
     }

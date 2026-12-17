@@ -56,7 +56,24 @@ struct FileWorkflow: Codable, Equatable {
     }
 }
 
+enum SplitMode: String, Codable { case off, suggest, automatic }
+
 struct ProcessingWorkflow: Codable, Equatable {
+    private var resumePrompts: Bool?
+    private var splitPolicy: SplitMode?
+    private var extraRecap: Bool?
+    var promptToResume: Bool {
+        get { resumePrompts ?? true }
+        set { resumePrompts = newValue }
+    }
+    var splitMode: SplitMode {
+        get { splitPolicy ?? .suggest }
+        set { splitPolicy = newValue }
+    }
+    var summarizeDiscussion: Bool {
+        get { extraRecap ?? false }
+        set { extraRecap = newValue }
+    }
     var liveEngine: WorkflowEngine = .device
     var liveLabels = true
     var liveReferences = true

@@ -12,7 +12,8 @@ struct RecordingWorkflow: Equatable {
     let replace: Bool
     let automatic: Bool
 
-    init(_ note: Meeting, settings source: Preferences, automatic: Bool = false) {
+    init(_ note: Meeting, settings source: Preferences, automatic: Bool = false,
+         merge: (hasText: Bool, missing: Bool, local: Bool)? = nil) {
         self.automatic = automatic
         var flow = source.workflow.file(for: note)
         let imported = note.origin == .imported
@@ -25,14 +26,23 @@ struct RecordingWorkflow: Equatable {
         }
         let configured = imported ? flow.engine : source.afterEngine
         self.flow = flow
-        transcribe = flow.transcribe != .off && (note.utterances.isEmpty || flow.transcribe == .always)
-        replace = transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
-        summarize = flow.summarize && (transcribe || !note.utterances.isEmpty)
-        let compare = flow.canMerge && flow.merge == .astra && note.speakers.count > 1
-        provider = note.localOnly || !(transcribe || summarize || compare) ? .device : configured
+        let missing = merge?.missing ?? note.recordingEdit?.pieces.contains(where: \.needsText)
+        transcribe = flow.transcribe != .off && (missing ?? (note.utterances.isEmpty || flow.transcribe == .always))
+        replace = missing == nil && transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
+        summarize = flow.summarize && (transcribe || (merge?.hasText ?? !note.utterances.isEmpty))
+        let compare = merge == nil && note.recordingEdit == nil && flow.canMerge && flow.merge == .astra && note.speakers.count > 1
+        provider = (merge?.local ?? note.localOnly) || !(transcribe || summarize || compare) ? .device : configured
         var options = source.forWorkflow(flow)
         options.writer = provider.writer ?? (source.writer.isLocal ? source.writer : .extracts)
         settings = options
+    }
+
+    /// A lightweight preview avoids copying the full transcript on each keystroke.
+    static func mergePreview(_ ordered: [Meeting], settings: Preferences) -> Self? {
+        guard let first = ordered.first else { return nil }
+        let hasText = ordered.contains { !$0.utterances.isEmpty }
+        let missing = ordered.contains(where: \.needsRecordingText)
+        return Self(first, settings: settings, merge: (hasText, missing, ordered.contains(where: \.localOnly)))
     }
 
     var label: String {
@@ -109,6 +119,10 @@ extension Workspace {
         let options = job.settings
         let flow = job.flow
         let engine = try job.provider == .device ? nil : (injected ?? job.makeEngine())
+        if source.recordingEdit != nil {
+            try await processEditedRecording(source, job: job, engine: engine)
+            return
+        }
         let contacts = knownVoices
         let matching = options.matchVoices && preferences.matchVoices && installed.contains(.speakers) && !contacts.isEmpty
         let transcriber = FileTranscriber(voices: voices)
@@ -168,6 +182,7 @@ extension Workspace {
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }
+        if try await checkBoundary(id, settings: options, engine: engine) { return }
         if job.summarize, let prepared = meeting(id) {
             try validateWorkflowSource(prepared)
             busy[id] = String(localized: "Writing recap")
