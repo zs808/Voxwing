@@ -13,7 +13,7 @@ struct RecordingWorkflow: Equatable {
     let automatic: Bool
 
     init(_ note: Meeting, settings source: Preferences, automatic: Bool = false,
-         merge: (hasText: Bool, missing: Bool, local: Bool)? = nil) {
+         merge: (hasText: Bool, missing: Bool, local: Bool, candidates: Int)? = nil) {
         self.automatic = automatic
         var flow = source.workflow.file(for: note)
         let imported = note.origin == .imported
@@ -30,7 +30,8 @@ struct RecordingWorkflow: Equatable {
         transcribe = flow.transcribe != .off && (missing ?? (note.utterances.isEmpty || flow.transcribe == .always))
         replace = missing == nil && transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
         summarize = flow.summarize && (transcribe || (merge?.hasText ?? !note.utterances.isEmpty))
-        let compare = merge == nil && note.recordingEdit == nil && flow.canMerge && flow.merge == .astra && note.speakers.count > 1
+        let compare = flow.canMerge && flow.merge == .astra &&
+            (merge?.candidates ?? note.speakers.count(where: \.canAlignByVoice)) > 1
         provider = (merge?.local ?? note.localOnly) || !(transcribe || summarize || compare) ? .device : configured
         var options = source.forWorkflow(flow)
         options.writer = provider.writer ?? (source.writer.isLocal ? source.writer : .extracts)
@@ -42,7 +43,8 @@ struct RecordingWorkflow: Equatable {
         guard let first = ordered.first else { return nil }
         let hasText = ordered.contains { !$0.utterances.isEmpty }
         let missing = ordered.contains(where: \.needsRecordingText)
-        return Self(first, settings: settings, merge: (hasText, missing, ordered.contains(where: \.localOnly)))
+        let candidates = ordered.reduce(0) { $0 + $1.speakers.count(where: \.canAlignByVoice) }
+        return Self(first, settings: settings, merge: (hasText, missing, ordered.contains(where: \.localOnly), candidates))
     }
 
     var label: String {
@@ -50,8 +52,18 @@ struct RecordingWorkflow: Equatable {
             : String(format: String(localized: "Run workflow · %@"), provider.title)
     }
 
+    var comparisonOnly: Bool { provider != .device && !transcribe && !summarize }
+
+    func missedLocalMerge(for note: Meeting, installed: Bool) -> Bool {
+        !installed && flow.canMerge && (flow.merge == .local || flow.merge == .automatic)
+            && note.speakers.count(where: \.canAlignByVoice) > 1
+    }
+
     var help: String {
         if provider == .device { return String(localized: "Run the configured steps on this Mac.") }
+        if comparisonOnly {
+            return String(format: String(localized: "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply."), provider.title)
+        }
         if transcribe {
             return String(format: String(localized: "Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply."), provider.title)
         }
@@ -66,6 +78,14 @@ struct RecordingWorkflow: Equatable {
 }
 
 extension Workspace {
+    func notifyWorkflowCompletion(_ job: RecordingWorkflow, for note: Meeting) {
+        if job.missedLocalMerge(for: note, installed: installed.contains(.speakers)) {
+            notify(String(localized: "Speaker merge skipped. Install speaker recognition in Settings."), icon: "info.circle.fill")
+        } else {
+            notify(String(localized: "Workflow complete"))
+        }
+    }
+
     func canProcessAutomaticCall(_ live: LiveSession, app: String) -> Bool {
         guard !demo, !screenLocked, !settingsPending, !dirty.contains(live.id),
               !live.automaticProcessingCancelled, live.plan == nil,
@@ -120,12 +140,11 @@ extension Workspace {
         let flow = job.flow
         let engine = try job.provider == .device ? nil : (injected ?? job.makeEngine())
         if source.recordingEdit != nil {
-            try await processEditedRecording(source, job: job, engine: engine)
+            try await processEditedRecording(source, job: job, engine: engine, comparisonEngine: engine)
             return
         }
         let contacts = knownVoices
         let matching = options.matchVoices && preferences.matchVoices && installed.contains(.speakers) && !contacts.isEmpty
-        let transcriber = FileTranscriber(voices: voices)
         var raw: TranscriptDraft?
         var matched = false
         if job.transcribe {
@@ -153,16 +172,10 @@ extension Workspace {
             notify(String(localized: "Audio processing complete"))
             return
         }
-        let enhanced = options.workflow.voicesEnhanced
-        let unresolved = note.speakers.contains { $0.needsName && $0.voiceSuggestion != true }
-        let cluster = flow.canMerge && installed.contains(.speakers) &&
-            (flow.merge == .local || flow.merge == .automatic && unresolved && options.speakerSeparation)
-        if flow.canMerge && flow.merge == .astra, let engine, note.speakers.count > 1 {
-            guard options.endpoint.acceptsAudio else { throw ModelError.audioUnsupported }
-            let result = try await compareWithAstra(note, engine: engine, vault: vault, enhanced: enhanced)
-            try validateWorkflowSource(note)
-            change(id) { $0.applySpeakerMerges(result.merges, breakdown: result.breakdown, savePrevious: !job.replace) }
-            vectors[id] = nil
+        let cluster = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
+                                          separate: options.speakerSeparation)
+        if flow.canMerge && flow.merge == .astra, engine != nil, note.speakers.count > 1 {
+            try await alignWorkflowSpeakers(note, job: job, comparisonEngine: engine)
         } else if (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
             let draft = try await refineModelDraft(note, draft: raw, settings: options, cues: cues, separate: cluster)
             try validateWorkflowSource(note)
@@ -170,19 +183,15 @@ extension Workspace {
             guard !matched || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
             let changed = draft.utterances != note.utterances || draft.speakers != note.speakers
             updateTranscript(id, draft, complete: false, savePrevious: changed && !job.replace)
-        } else if !job.transcribe, cluster, note.speakers.count > 1 {
-            busy[id] = String(localized: "Local voice clustering")
-            let merges = try await transcriber.alignRecording(note, vault: vault, enhanced: enhanced)
-            try validateWorkflowSource(note)
-            change(id) { $0.applySpeakerMerges(merges) }
-            vectors[id] = nil
+        } else if !job.transcribe, cluster {
+            try await alignWorkflowSpeakers(note, job: job, comparisonEngine: nil)
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
         if matching { try await matchRemainingVoices(id, settings: options) }
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }
-        if try await checkBoundary(id, settings: options, engine: engine) { return }
+        if !job.comparisonOnly, try await checkBoundary(id, settings: options, engine: engine) { return }
         if job.summarize, let prepared = meeting(id) {
             try validateWorkflowSource(prepared)
             busy[id] = String(localized: "Writing recap")
@@ -191,6 +200,6 @@ extension Workspace {
         }
         try Task.checkCancellation()
         if job.transcribe { try cleanupAfterSuccess(id) }
-        if !dirty.contains(id) { notify(String(localized: "Workflow complete")) }
+        if !dirty.contains(id) { notifyWorkflowCompletion(job, for: note) }
     }
 }

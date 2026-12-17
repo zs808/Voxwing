@@ -124,6 +124,7 @@ final class Workspace {
     var confirmation: DestructiveAction?
     var notice: Notice?
     var banner: String?
+    var bannerIcon = "checkmark.circle.fill"
     var launchFailure: String?
     var meetings: [Meeting] = []
     var knownVoices: [KnownVoice] = [] {
@@ -340,8 +341,9 @@ final class Workspace {
         }
     }
 
-    func notify(_ message: String) {
+    func notify(_ message: String, icon: String = "checkmark.circle.fill") {
         bannerTask?.cancel()
+        bannerIcon = icon
         banner = message
         bannerTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))

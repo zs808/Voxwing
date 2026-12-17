@@ -966,8 +966,8 @@
 "Run workflow" = "Run workflow";
 "Run workflow · %@" = "Run workflow · %@";
 "Run the configured steps on this Mac." = "Run the configured steps on this Mac.";
-"Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply." = "Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply.";
-"Reuse the transcript. Send enabled summary text or speaker clips to %@. Usage charges may apply." = "Reuse the transcript. Send enabled summary text or speaker clips to %@. Usage charges may apply.";
+"Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply." = "Send audio to %@ and, if enabled, voice clips for comparison or the transcript for a recap. Usage charges may apply.";
+"Reuse the transcript. Send enabled summary text or speaker clips to %@. Usage charges may apply." = "Reuse the transcript. Send it to %@ for a recap or send voice clips for comparison, as configured. Usage charges may apply.";
 "Running workflow" = "Running workflow";
 "Workflow complete" = "Workflow complete";
 "Audio processing complete" = "Audio processing complete";
@@ -1108,3 +1108,5 @@
 "No speech recognized in one segment. You can retry it with Run workflow." = "No speech recognized in one segment. You can retry it with Run workflow.";
 "Partial transcript" = "Partial transcript";
 "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept." = "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept.";
+"Speaker merge skipped. Install speaker recognition in Settings." = "Speaker merge skipped. Install speaker recognition in Settings.";
+"Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply." = "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply.";

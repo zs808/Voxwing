@@ -164,6 +164,169 @@ import Testing
         }
     }
 
+    @Test func joinedRecordingAlignsAfterLastMissingPieceAndCanRetryWithoutTranscribing() async throws {
+        try await fixture { app, vault, original, b in
+            app.preferences.workflow.after.engine = .codex
+            app.preferences.workflow.after.merge = .astra
+            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.splitMode = .off
+            app.change(original.id) { a in
+                let id = a.addSpeaker()
+                a.speakers[1].suggestedName = "Provisional"
+                a.speakers[1].voiceSuggestion = true
+                a.utterances.append(Utterance(speaker: id, start: 1, end: 2, text: "First", track: .microphone, modelClip: 0))
+            }
+            let a = try #require(app.meeting(original.id))
+            let joined = try RecordingEdit.join([a, b], title: "Joined", fill: false)
+            try app.saveRecordingEdit([joined], from: [a, b])
+            let calls = Mutex<[String]>([])
+            let fake = NotebookIntelligence(config: .init(provider: .codex, model: "fake")) { rules, input, file in
+                let url = try #require(file)
+                if rules.contains("Compare speakers") {
+                    calls.withLock { $0.append("compare") }
+                    #expect(!(rules + input).contains("Provisional"))
+                    #expect(try AudioFiles.duration(url) == 8)
+                    return #"{"labels":{"1":"B","2":"B"},"lowConfidence":[]}"#
+                }
+                calls.withLock { $0.append("transcribe") }
+                #expect(try AudioFiles.duration(url) == 2)
+                return #"{"segments":[{"speaker":"A","start":0,"end":1.6,"text":"Second"}]}"#
+            }
+            let job = RecordingWorkflow(joined, settings: app.preferences)
+            try await app.processRecording(joined, job: job, engine: fake)
+            var saved = try #require(app.meeting(joined.id))
+            #expect(calls.withLock { $0 } == ["transcribe", "compare"])
+            #expect(saved.speakers.count == 2 && saved.speakers.first?.name == "Named")
+            #expect(saved.speakers.last?.suggestedName == "Provisional")
+            #expect(saved.utterances.map(\.text) == ["Reviewed", "First", "Second"])
+            #expect(saved.utterances.map(\.modelClip) == [nil, 0, 1])
+            #expect(saved.utterances.map(\.speaker) == ["p1", "p2", "p2"])
+            saved.restoreTranscript()
+            #expect(saved.speakers.count == 3 && !saved.needsRecordingText)
+            app.change(joined.id) { note in
+                note.restoreTranscript()
+                // Simulate a meeting saved before clip IDs were retained.
+                for i in note.utterances.indices { note.utterances[i].modelClip = nil }
+            }
+            let legacy = try #require(app.meeting(joined.id))
+            var oldCopy = legacy
+            oldCopy.recordingEdit?.pieces[0].origin = nil
+            #expect(app.comparisonSource(oldCopy).recordingEdit?.pieces[0].origin == a.origin)
+            #expect(oldCopy.recordingEdit?.pieces[0].origin == nil)
+            let retry = RecordingWorkflow(legacy, settings: app.preferences)
+            #expect(!retry.transcribe && !retry.summarize && retry.provider == .codex)
+            #expect(retry.comparisonOnly)
+            // A recap-only engine is not a grant for voice comparison on resume.
+            try await app.processEditedRecording(legacy, job: retry, recapEngine: fake)
+            #expect(app.meeting(joined.id) == legacy)
+            try await app.processRecording(legacy, job: retry, engine: fake)
+            #expect(calls.withLock { $0 } == ["transcribe", "compare", "compare"])
+            let restored = try #require(try vault.load().meetings.first { $0.id == joined.id })
+            #expect(restored.speakers.count == 2 && restored.utterances.map(\.id) == legacy.utterances.map(\.id))
+            #expect(app.meeting(a.id) == a && app.meeting(b.id) == b)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
+    func autoAlignsJoinedSpeechWithInstalledLocalModel() async throws {
+        try await fixture { app, vault, _, _ in
+            try #require(await app.voices.isInstalled(.speakers))
+            app.installed.insert(.speakers)
+            app.preferences.speakerSeparation = false
+            app.preferences.workflow.after.merge = .automatic
+            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.splitMode = .off
+            let script = [
+                ("Tingting", "今天我们先确认下周的会议时间，然后再聊一下本月的计划。请大家看一下日历，周五上午是否方便。"),
+                ("Thomas", "Bonjour à toute l'équipe. Je propose de commencer vendredi matin à neuf heures. Nous avons beaucoup de travail cette semaine."),
+                ("Tingting", "这个时间我这边没有问题。我会在会议结束以后，把更新过的日程表发给大家，谢谢大家的配合。"),
+                ("Thomas", "Merci beaucoup pour cette réunion. Nous avons bien avancé et je vais préparer le compte rendu avant vendredi.")
+            ]
+            var parts: [Meeting] = []
+            for (i, line) in script.enumerated() {
+                var part = Meeting(title: "Audio", origin: .room, startedAt: Date(timeIntervalSince1970: Double(i * 60)))
+                part.tracks = [.microphone]
+                let url = vault.audio(.microphone, for: part.id)
+                try NotebookVault.makePrivate(url.deletingLastPathComponent())
+                let status = try await Task.detached {
+                    let say = Process()
+                    say.executableURL = URL(filePath: "/usr/bin/say")
+                    say.arguments = ["-v", line.0, "-o", url.path, "--file-format=caff", "--data-format=LEI16@16000", line.1]
+                    try say.run()
+                    say.waitUntilExit()
+                    return say.terminationStatus
+                }.value
+                try #require(status == 0)
+                part.duration = try AudioFiles.duration(url)
+                let speaker = part.addSpeaker()
+                part.speakers[0].suggestedName = "Same suggestion"
+                part.speakers[0].voiceSuggestion = true
+                part.utterances = [Utterance(speaker: speaker, start: 0, end: part.duration, text: line.1,
+                                             track: .microphone, modelClip: 0)]
+                try #require(app.insert(part))
+                parts.append(part)
+            }
+            let joined = try RecordingEdit.join(parts, title: "Synthetic", fill: false)
+            try app.saveRecordingEdit([joined], from: parts)
+            let job = RecordingWorkflow(joined, settings: app.preferences)
+            try #require(job.provider == .device && !job.transcribe)
+            try await app.processRecording(joined, job: job)
+            let saved = try #require(app.meeting(joined.id))
+            #expect(saved.utterances.map(\.speaker) == ["p1", "p2", "p1", "p2"])
+            #expect(saved.speakers.count == 2 && saved.speakerChanges?.before == 4)
+            #expect(saved.utterances.map(\.text) == joined.utterances.map(\.text))
+
+            // Enroll from one source, then identify the same voice speaking
+            // different words in a held-out source. The other guest is unknown.
+            let transcriber = FileTranscriber(voices: app.voices)
+            let excerpts = EnrollmentClip.candidates(in: parts[0])["p1"] ?? []
+            let enrollment = try await transcriber.samples(for: parts[0], vault: vault, excerpts: excerpts)
+            let contact = KnownVoice(name: "Enrolled", vector: try #require(enrollment.first?.vector))
+            var heldOut = try RecordingEdit.join(Array(parts.suffix(2)), title: "Held out", fill: false)
+            for i in heldOut.speakers.indices { heldOut.rename(heldOut.speakers[i].id, to: "") }
+            let match = try await transcriber.rematch(heldOut, vault: vault, contacts: [contact])
+            #expect(match.count == 1)
+            #expect(match.speakers[0].suggestedName == contact.name && match.speakers[1].suggestedName == nil)
+        }
+    }
+
+    @Test func compareOnlyPreviewHonorsVoiceHintsAndProcessingScope() throws {
+        func make(_ n: Int) -> Meeting {
+            var note = Meeting(title: "Part", origin: .room, startedAt: Date(timeIntervalSince1970: Double(n * 30)))
+            note.tracks = [.microphone]
+            note.duration = 20
+            let id = note.addSpeaker()
+            note.speakers[0].suggestedName = "Maybe"
+            note.speakers[0].voiceSuggestion = true
+            note.utterances = [Utterance(speaker: id, start: 0, end: 4, text: "Test", track: .microphone, modelClip: 0)]
+            return note
+        }
+        var options = Preferences()
+        options.workflow.after.engine = .openAI
+        options.workflow.after.summarize = false
+        for method in WorkflowMerge.allCases {
+            options.workflow.after.merge = method
+            for local in [true, false] {
+                var second = make(1)
+                second.localOnly = local
+                let parts = [make(0), second]
+                let joined = try RecordingEdit.join(parts, title: "Joined", fill: false)
+                let job = RecordingWorkflow(joined, settings: options)
+                #expect(job == RecordingWorkflow.mergePreview(parts, settings: options))
+                #expect(job.provider == (local || method != .astra ? .device : .openAI))
+                #expect(!job.transcribe && !job.summarize)
+                #expect(job.flow.clusterLocally(joined.speakers, installed: true, separate: false) ==
+                        (method == .automatic || method == .local))
+                #expect(!job.flow.clusterLocally(joined.speakers, installed: false, separate: true))
+                if method == .local || method == .automatic {
+                    #expect(job.missedLocalMerge(for: joined, installed: false))
+                    #expect(!job.missedLocalMerge(for: joined, installed: true))
+                }
+                #expect(joined.utterances.map(\.modelClip) == [0, 1])
+            }
+        }
+    }
+
     @Test func fillsOnlyUntranscribedPiecesOnce() async throws {
         try await fixture { app, _, a, b in
             app.preferences.workflow.after.engine = .codex

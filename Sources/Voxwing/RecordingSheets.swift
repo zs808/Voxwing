@@ -67,9 +67,10 @@ struct JoinSheet: View {
                 }
             }
             Toggle(String(localized: "Run workflow after merging"), isOn: $process)
-            if process {
-                let service = job?.settings.writer.title ?? String(localized: "Workflow")
-                Hint(service + " · " + String(localized: "Reuse transcripts, transcribe missing parts and refresh the recap according to Workflow."))
+            if process, let job {
+                Hint(job.provider == .device ? job.settings.writer.title + " · " +
+                     String(localized: "Reuse transcripts, transcribe missing parts and refresh the recap according to Workflow.")
+                     : job.help)
             }
             preservationHint
         }

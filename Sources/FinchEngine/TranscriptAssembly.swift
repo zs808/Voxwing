@@ -206,7 +206,7 @@ public struct FileTranscriber: Sendable {
             identities[track] = analysis.speakers
             var lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
             if engine == nil && !analysis.turns.isEmpty {
-                lines = analysis.alignModelLines(original, attributed: lines)
+                lines = analysis.alignModelLines(original, attributed: lines, profiles: note.matchingContacts(profiles).voiceProfiles)
             }
             if engine != nil && text.isEmpty {
                 warnings.append(String(localized: "No transcript for this track. Audio retained for review: ") + label)

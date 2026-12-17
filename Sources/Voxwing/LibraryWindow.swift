@@ -22,7 +22,9 @@ struct LibraryWindow: View {
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .toolbar { controls }
                         .overlay(alignment: .bottom) {
-                            if let text = app.banner { BannerView(text: text).padding(.bottom, 28).transition(.opacity) }
+                            if let text = app.banner {
+                                BannerView(text: text, icon: app.bannerIcon).padding(.bottom, 28).transition(.opacity)
+                            }
                         }.animation(.easeInOut(duration: 0.18), value: app.banner)
                 }
                 .navigationSplitViewStyle(.balanced)

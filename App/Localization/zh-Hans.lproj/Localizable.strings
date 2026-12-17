@@ -1108,3 +1108,5 @@
 "No speech recognized in one segment. You can retry it with Run workflow." = "有一段录音未识别到人声，可再次运行工作流重试。";
 "Partial transcript" = "部分转写";
 "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept." = "此设置也适用于已有录音。整理副本引用的原件和待确认拆分建议的录音会保留。";
+"Speaker merge skipped. Install speaker recognition in Settings." = "未合并说话人，需先在设置中安装本机说话人识别模型。";
+"Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply." = "沿用现有转写，仅向 %@ 发送简短语音片段来合并说话人，可能产生费用。";

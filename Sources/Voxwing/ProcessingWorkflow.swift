@@ -44,6 +44,17 @@ struct FileWorkflow: Codable, Equatable {
     var canMerge: Bool { separate && merge != .off }
     var canMatch: Bool { separate && match }
 
+    /// A suggested name has not unified the underlying IDs. In Auto, run
+    /// the selected local merge on fragmented labels even if local ASR is off.
+    func clusterLocally(_ speakers: [Speaker], installed: Bool, separate localSeparation: Bool,
+                        unresolved: Bool = false) -> Bool {
+        guard installed, canMerge else { return false }
+        if merge == .local { return true }
+        guard merge == .automatic else { return false }
+        if speakers.count(where: \.canAlignByVoice) > 1 { return true }
+        return localSeparation && (unresolved || speakers.contains { $0.needsName && $0.voiceSuggestion != true })
+    }
+
     func shouldArchive(seconds: Double) -> Bool {
         compress == .always || compress == .automatic && seconds >= 30
     }

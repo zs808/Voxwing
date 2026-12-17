@@ -245,7 +245,7 @@ extension Workspace {
         var breakdown: SpeakerMergeBreakdown?
         switch flow.separate ? alignment : nil {
         case .local:
-            if flow.merge == .automatic && !raw.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) {
+            if flow.merge == .automatic && !flow.clusterLocally(raw.speakers, installed: true, separate: true) {
                 break
             }
             guard installed.contains(.speakers) else { throw WorkflowError.edited }

@@ -24,7 +24,7 @@ extension NotebookIntelligence {
         defer { try? FileManager.default.removeItem(at: scratch) }
         var merges: [String: String] = [:]
         var compared = 0, uncertain = 0, conflicts = 0
-        for track in note.tracks where !(track == .microphone && note.origin == .call) {
+        for track in note.comparisonTracks {
             await progress(String(localized: "Selecting voice samples"))
             let samples = VoiceExcerpt.candidates(in: note, track: track)
             guard samples.count > 1 else { continue }
@@ -135,9 +135,9 @@ private struct VoiceExcerpt {
             clear[line.speaker, default: []].append(start..<end)
         }
         return note.speakers.compactMap { speaker -> Self? in
-            guard speaker.needsName, speaker.suggestedName == nil,
+            guard speaker.canAlignByVoice,
                   let audio = clear[speaker.id], let turns = groups[speaker.id],
-                  turns.allSatisfy({ !$0.edited && $0.track == track }),
+                  turns.allSatisfy({ !$0.edited && $0.track == track && note.canCompareVoice($0) }),
                   let first = turns.map(\.start).min(), let last = turns.map(\.end).max() else { return nil }
             var remaining = 3.1
             var ranges: [Range<Double>] = []

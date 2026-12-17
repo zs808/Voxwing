@@ -6,7 +6,7 @@ extension Workspace {
     /// Fill untranscribed pieces independently and persist each completed piece for retry.
     func processEditedRecording(_ source: Meeting, job: RecordingWorkflow,
                                 engine: NotebookIntelligence? = nil, recapEngine: NotebookIntelligence? = nil,
-                                recapWriter: Writer? = nil) async throws {
+                                recapWriter: Writer? = nil, comparisonEngine: NotebookIntelligence? = nil) async throws {
         guard let vault, let edit = source.recordingEdit else { throw WorkflowError.unavailable }
         var expected = source
         var options = job.settings
@@ -51,7 +51,8 @@ extension Workspace {
                 expected = updated
             }
         }
-        try await finishEditProcessing(source, expected: expected, job: job, options: options, engine: recapEngine ?? engine)
+        try await finishEditProcessing(source, expected: expected, job: job, options: options,
+                                       engine: recapEngine ?? engine, comparisonEngine: comparisonEngine)
     }
 
     private func transcribePiece(_ slice: Meeting, owner: UUID, vault: NotebookVault, engine: NotebookIntelligence?,
@@ -66,20 +67,22 @@ extension Workspace {
     }
 
     private func finishEditProcessing(_ source: Meeting, expected: Meeting, job: RecordingWorkflow,
-                                      options: Preferences, engine: NotebookIntelligence?) async throws {
+                                      options: Preferences, engine: NotebookIntelligence?,
+                                      comparisonEngine: NotebookIntelligence?) async throws {
         try Task.checkCancellation()
         guard !screenLocked, meeting(source.id) == expected, !dirty.contains(source.id) else { throw WorkflowError.edited }
         guard !expected.utterances.isEmpty else { return }
+        try await alignWorkflowSpeakers(expected, job: job, comparisonEngine: comparisonEngine)
         try await matchRemainingVoices(source.id, settings: options)
         try Task.checkCancellation()
-        if try await checkBoundary(source.id, settings: options, engine: engine) { return }
+        if !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
         if job.summarize, let current = meeting(source.id) {
             busy[source.id] = String(localized: "Writing recap")
             var choice = AnalysisChoice(options, for: current)
             choice.automaticTitle = false
             try await generateRecap(source.id, choice: choice, preferences: options, engine: engine)
         }
-        notify(String(localized: "Workflow complete"))
+        notifyWorkflowCompletion(job, for: expected)
     }
 
     func finishContinuation(_ live: LiveSession, parent: UUID) async throws {
@@ -118,7 +121,8 @@ extension Workspace {
             guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.contains))
             else { throw IntelligenceFailure.privacy }
             try await processEditedRecording(joined, job: job, engine: audio, recapEngine: plan?.engine,
-                                              recapWriter: plan?.options.writer)
+                                              recapWriter: plan?.options.writer,
+                                              comparisonEngine: plan?.compareAstra == true ? plan?.engine : nil)
         }
     }
 }

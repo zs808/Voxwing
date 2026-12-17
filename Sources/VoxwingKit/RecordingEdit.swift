@@ -28,6 +28,9 @@ public struct RecordingEdit: Codable, Equatable, Sendable {
         public var gap: Double
         public var needsText: Bool
         public var recordedAt: Date
+        /// Older edits inherit the meeting origin. New mixed recordings need
+        /// to distinguish room audio from the caller's own microphone.
+        public var origin: MeetingOrigin?
         public var end: Double { start + duration }
     }
 
@@ -51,12 +54,13 @@ public struct RecordingEdit: Codable, Equatable, Sendable {
               note.duration < 1e9 else { throw Failure.invalid }
         if let edit = note.recordingEdit { return edit.pieces }
         var piece = Piece(source: note.id, start: 0, offset: 0, duration: note.duration,
-                          tracks: note.tracks, gap: 0, needsText: note.utterances.isEmpty, recordedAt: note.startedAt)
+                          tracks: note.tracks, gap: 0, needsText: note.utterances.isEmpty, recordedAt: note.startedAt,
+                          origin: note.origin)
         if let tail = note.interruptedTail {
             piece.duration = tail
             let missing = Piece(source: note.id, start: tail, offset: tail, duration: note.duration - tail,
                                 tracks: note.tracks, gap: 0, needsText: true,
-                                recordedAt: note.startedAt.addingTimeInterval(tail))
+                                recordedAt: note.startedAt.addingTimeInterval(tail), origin: note.origin)
             return [piece, missing]
         }
         return [piece]
@@ -203,11 +207,22 @@ extension Meeting {
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion
         }
+        // Every transcription starts numbering at zero. Allocate fresh IDs for
+        // this source, preserving both within-request conflicts and legacy nils.
+        let used = Set(utterances.compactMap(\.modelClip))
+        var clips: [Int: Int] = [:]
+        var next = 0
         for line in other.utterances {
+            if let clip = line.modelClip, clips[clip] == nil {
+                while used.contains(next) { next += 1 }
+                clips[clip] = next
+                next += 1
+            }
             if mapping[line.speaker] == nil { mapping[line.speaker] = addSpeaker() }
             guard let code = mapping[line.speaker] else { continue }
             utterances.append(Utterance(speaker: code, start: offset + line.start, end: offset + line.end,
-                                        text: line.text, track: line.track, overlap: line.overlap, edited: line.edited))
+                                        text: line.text, track: line.track, overlap: line.overlap, edited: line.edited,
+                                        modelClip: line.modelClip.flatMap { clips[$0] }))
         }
     }
 }

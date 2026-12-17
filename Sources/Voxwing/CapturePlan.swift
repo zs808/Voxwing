@@ -193,16 +193,9 @@ extension Workspace {
         guard live.delivering, !screenLocked, let note = meeting(id), let vault,
               note.recap.isEmpty, !note.utterances.contains(where: \.edited) else { throw WorkflowError.edited }
         let flow = plan.options.workflow.after
-        let unresolved = (draft == nil && live.unresolved)
-            || note.speakers.contains { $0.needsName && $0.voiceSuggestion != true }
-        let local: Bool
-        switch flow.merge {
-        case .off, .astra: local = false
-        case .local: local = flow.separate && installed.contains(.speakers)
-        case .automatic:
-            local = flow.separate && installed.contains(.speakers) && unresolved
-                && (plan.options.speakerSeparation || plan.resolveUnknown)
-        }
+        let local = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
+                                        separate: plan.options.speakerSeparation || plan.resolveUnknown,
+                                        unresolved: draft == nil && live.unresolved)
         if plan.compareAstra && flow.canMerge && note.speakers.count > 1 {
             let result = try await compareWithAstra(note, engine: plan.engine, vault: vault,
                                                      enhanced: plan.options.workflow.voicesEnhanced)

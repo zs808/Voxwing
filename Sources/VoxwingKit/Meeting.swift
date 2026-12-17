@@ -33,6 +33,9 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
         return isMe ? String(localized: "You") : String(format: String(localized: "Speaker %@"), "\(color + 1)")
     }
     public var needsName: Bool { name.isEmpty && !isMe && !isNoise }
+    /// A provisional voice match is still an anonymous label. Keep manually
+    /// reviewed names and non-voice participant hints out of audio comparisons.
+    public var canAlignByVoice: Bool { needsName && (suggestedName == nil || voiceSuggestion == true) }
     public var token: String { "[[\(id)]]" }
 
     public init(id: String, name: String, color: Int, isMe: Bool = false) {
@@ -307,6 +310,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
                                            savePrevious: Bool = true) {
         guard !merges.isEmpty else { return }
         if savePrevious { saveTranscriptRevision() }
+        // Preserve a consistent suggestion regardless of which ID survived.
+        // Never resolve contradictory suggestions by dictionary iteration order.
+        let hints = Dictionary(grouping: speakers.filter { $0.voiceSuggestion == true }) {
+            merges[$0.id] ?? $0.id
+        }
+        for i in speakers.indices where speakers[i].canAlignByVoice {
+            guard let group = hints[speakers[i].id], let hint = group.first else { continue }
+            let consistent = group.allSatisfy { $0.suggestedName == hint.suggestedName }
+            speakers[i].suggestedName = consistent ? hint.suggestedName : nil
+            speakers[i].suggestionReason = consistent ? hint.suggestionReason : nil
+            speakers[i].voiceSuggestion = consistent ? true : nil
+        }
         for (source, target) in merges { mergeSpeaker(source, into: target) }
         if savePrevious { previousTranscript?.speakerBreakdown = breakdown }
     }

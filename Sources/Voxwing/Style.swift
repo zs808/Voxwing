@@ -175,8 +175,9 @@ struct FlowLayout: Layout {
 
 struct BannerView: View {
     var text: String
+    var icon: String
     var body: some View {
-        Label(text, systemImage: "checkmark.circle.fill").font(.callout.weight(.medium))
+        Label(text, systemImage: icon).font(.callout.weight(.medium))
             .padding(.horizontal, 18).padding(.vertical, 11)
             .glassEffect(.regular, in: .capsule).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
             .allowsHitTesting(false)

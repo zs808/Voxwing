@@ -24,6 +24,27 @@ public enum VoiceMatcher {
         consensus(samples)?.center
     }
 
+    /// Only coalesce fragments if they independently clear the stronger
+    /// identification threshold and also sound like each other. A directory
+    /// containing just one attendee must not pull every guest into that group.
+    static func aliases(_ speakers: [VoiceSpeaker], profiles: [VoiceProfile]) -> [[Int]] {
+        guard !profiles.isEmpty, speakers.count > 1 else { return [] }
+        var groups: [UUID: [(id: Int, vector: [Float])]] = [:]
+        for speaker in speakers {
+            guard let vector = speaker.embedding.flatMap(normalized),
+                  let match = matchSamples([vector], profiles: profiles), match.score >= minimumCosine,
+                  speaker.profileID == nil || speaker.profileID == match.id else { continue }
+            groups[match.id, default: []].append((speaker.id, vector))
+        }
+        return groups.values.compactMap { group in
+            guard group.count > 1 else { return nil }
+            for (i, a) in group.enumerated() {
+                if group.prefix(i).contains(where: { cosine(a.vector, $0.vector) < minimumCosine }) { return nil }
+            }
+            return group.map(\.id).sorted()
+        }
+    }
+
     /// Keep the association between the accepted embeddings and the actual audio clips.
     public static func consensus(_ samples: [[Float]]) -> (center: [Float], indices: [Int])? {
         let valid = samples.indices.compactMap { i in normalized(samples[i]).map { (index: i, vector: $0) } }

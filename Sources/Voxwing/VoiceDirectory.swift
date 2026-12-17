@@ -200,37 +200,83 @@ extension Workspace {
     }
 
     func alignSpeakers(_ id: UUID, using plan: SpeakerMergePlan, speakerLimit: Int? = nil) {
-        guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
+        guard let note = meeting(id), vault != nil, !demo, !screenLocked, note.state != .recording,
               note.speakers.count > 1, !note.tracks.isEmpty, !note.utterances.isEmpty else { return }
+        let settings = preferences.forWorkflow(preferences.workflow.file(for: note))
         run(id, plan.status) { [self] in
-            try Task.checkCancellation()
-            guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
-            let merges: [String: String]
-            var breakdown: SpeakerMergeBreakdown?
-            switch plan {
-            case .local:
-                guard installed.contains(.speakers) else { throw WorkflowError.edited }
-                merges = try await FileTranscriber(voices: voices).alignRecording(note, vault: vault, speakerLimit: speakerLimit,
-                    enhanced: preferences.workflow.voicesEnhanced)
-                guard installed.contains(.speakers) else { throw WorkflowError.edited }
-            case .astra(let engine):
-                let result = try await compareWithAstra(note, engine: engine, vault: vault, speakerLimit: speakerLimit)
-                merges = result.merges
-                breakdown = result.breakdown
-            }
-            try Task.checkCancellation()
-            guard !screenLocked, meeting(id) == note else { throw WorkflowError.edited }
-            guard !merges.isEmpty else {
+            let count = try await alignSavedTranscript(note, plan: plan, settings: settings, speakerLimit: speakerLimit)
+            guard count > 0 else {
                 notify(String(localized: "No clear cross-clip matches. The transcript is unchanged."))
                 return
             }
-            change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
-            vectors[id] = nil
-            answers[id] = nil
-            answers[libraryChat] = nil
             notify(String(format: String(localized: "Merged %@ labels. %@ remain. Original numbers are kept."),
-                          merges.count.formatted(), (note.speakers.count - merges.count).formatted()))
+                          count.formatted(), (note.speakers.count - count).formatted()))
         }
+    }
+
+    /// Use the same identity-only operation for a saved transcript, a joined
+    /// recording and a resumed capture. A recap engine alone grants no audio access.
+    func alignWorkflowSpeakers(_ note: Meeting, job: RecordingWorkflow,
+                               comparisonEngine: NotebookIntelligence?) async throws {
+        guard job.flow.canMerge, note.speakers.count(where: \.canAlignByVoice) > 1 else { return }
+        let plan: SpeakerMergePlan
+        if job.flow.merge == .astra {
+            guard let comparisonEngine, !note.localOnly else { return }
+            guard job.settings.endpoint.acceptsAudio else { throw ModelError.audioUnsupported }
+            plan = .astra(comparisonEngine)
+        } else {
+            guard job.flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
+                                          separate: job.settings.speakerSeparation) else { return }
+            plan = .local
+        }
+        busy[note.id] = plan.status
+        _ = try await alignSavedTranscript(note, plan: plan, settings: job.settings, savePrevious: !job.replace)
+    }
+
+    /// Hydrate legacy piece origins for this comparison only. The meeting
+    /// itself remains the snapshot used for stale-result and undo checks.
+    func comparisonSource(_ note: Meeting) -> Meeting {
+        guard var edit = note.recordingEdit, edit.pieces.contains(where: { $0.origin == nil }) else { return note }
+        for i in edit.pieces.indices where edit.pieces[i].origin == nil {
+            edit.pieces[i].origin = meeting(edit.pieces[i].source)?.origin
+        }
+        var source = note
+        source.recordingEdit = edit
+        return source
+    }
+
+    private func alignSavedTranscript(_ note: Meeting, plan: SpeakerMergePlan, settings: Preferences,
+                                      speakerLimit: Int? = nil, savePrevious: Bool = true) async throws -> Int {
+        let id = note.id
+        try Task.checkCancellation()
+        guard let vault, !screenLocked, !dirty.contains(id), meeting(id) == note else { throw WorkflowError.edited }
+        let merges: [String: String]
+        var breakdown: SpeakerMergeBreakdown?
+        let enhanced = settings.workflow.voicesEnhanced
+        let source = comparisonSource(note)
+        switch plan {
+        case .local:
+            guard installed.contains(.speakers) else { throw WorkflowError.edited }
+            let contacts = settings.matchVoices && preferences.matchVoices ? knownVoices : []
+            merges = try await FileTranscriber(voices: voices).alignRecording(source, vault: vault, speakerLimit: speakerLimit,
+                enhanced: enhanced, contacts: contacts)
+            guard installed.contains(.speakers), contacts.isEmpty || (preferences.matchVoices && contacts == knownVoices)
+            else { throw WorkflowError.edited }
+        case .astra(let engine):
+            let result = try await compareWithAstra(source, engine: engine, vault: vault, speakerLimit: speakerLimit,
+                                                    enhanced: enhanced)
+            merges = result.merges
+            breakdown = result.breakdown
+        }
+        try Task.checkCancellation()
+        guard !screenLocked, !dirty.contains(id), meeting(id) == note else { throw WorkflowError.edited }
+        guard !merges.isEmpty else { return 0 }
+        change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown, savePrevious: savePrevious) }
+        vectors[id] = nil
+        answers[id] = nil
+        answers[libraryChat] = nil
+        guard !dirty.contains(id) else { throw WorkflowError.unsaved }
+        return merges.count
     }
 
     /// Matching is independent of the selected cross-clip merge method. A
