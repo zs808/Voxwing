@@ -15,33 +15,25 @@ private struct MeetingActionLabel: View {
 }
 
 struct MeetingDetail: View {
-    @Bindable var app: Workspace
+    let app: Workspace
     let note: Meeting
-    private struct Replacement {
-        let source: Meeting
-        let job: RecordingWorkflow
-    }
-    @State private var replacement: Replacement?
     @State private var speakerGroup: SpeakerGroup = .voices
     private var live: LiveSession? { app.session?.id == note.id ? app.session : nil }
-    private var busy: Bool { app.busy[note.id] != nil }
 
     var body: some View {
+        // The split view determines the available space. Keep AppKit's window
+        // size probes from measuring the entire meeting for each row change.
+        GeometryReader { _ in
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.frame(maxWidth: 925, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var detail: some View {
         let activity = SpeakerActivity(note, preview: app.previews[note.id] != nil)
         let group = Binding(get: { activity.resolved(speakerGroup) }, set: { speakerGroup = $0 })
         VStack(alignment: .leading, spacing: 0) {
             header(activity, group: group).padding(.bottom, 16)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    tabs
-                    Spacer(minLength: 0)
-                    actions
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    tabs
-                    actions
-                }
-            }.controlSize(.large).padding(.bottom, 15)
+            MeetingToolbar(app: app, note: note, live: live).padding(.bottom, 15)
             if let message = app.busy[note.id] {
                 JobStatus(app: app, id: note.id, text: message).padding(.bottom, 12)
             }
@@ -50,21 +42,128 @@ struct MeetingDetail: View {
             }
             if let live { CaptureControls(app: app, live: live).padding(.bottom, 12) }
             Divider()
-            Group {
-                switch app.tab {
-                case .summary: SummaryView(app: app, note: note)
-                case .transcript: TranscriptView(app: app, note: note, live: live, activity: activity, group: group)
-                case .notes: Notepad(app: app, note: note, live: live)
-                case .ask: AskView(app: app, note: note)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            GeometryReader { _ in
+                MeetingPages(app: app, note: note, live: live, activity: activity, group: group)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             if !note.tracks.isEmpty && live == nil {
                 PlaybackBar(app: app, note: note, player: app.player).padding(.vertical, 12)
             }
         }
         .padding(.horizontal, 30).padding(.top, 18)
-        .frame(maxWidth: 925, maxHeight: .infinity)
         .onChange(of: activity.groups) { _, _ in speakerGroup = activity.resolved(speakerGroup) }
+    }
+
+    private func header(_ activity: SpeakerActivity, group: Binding<SpeakerGroup>) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 11) {
+                SourceBadge(note: note, size: 43)
+                VStack(alignment: .leading, spacing: 5) {
+                    Button { app.sheet = .organize(note.id) } label: {
+                        Text(note.title).font(.system(size: 25, weight: .bold)).multilineTextAlignment(.leading).lineLimit(2)
+                    }.buttonStyle(.plain).help(String(localized: "Edit title, tags and privacy"))
+                    HStack(spacing: 6) {
+                        Text(note.displaySource)
+                        Text("·")
+                        Text(note.startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                        if note.duration > 0 && live == nil { Text("·"); Text(note.shortDuration) }
+                        if note.localOnly { Image(systemName: "lock.fill").help(String(localized: "Private meeting")) }
+                        if app.agentStatus && note.agentReadable { Image(systemName: "terminal").help(String(localized: "Shared with local agents")) }
+                    }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if note.tags.count > 0 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            ForEach(note.tags.prefix(2), id: \.self) { tag in
+                                Button(tag) { app.selectedTag = tag; app.filter = note.archived ? .archive : .recent }
+                                    .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                    .lineLimit(1).padding(.vertical, 5).padding(.horizontal, 8)
+                                    .background(.quaternary.opacity(0.65), in: .capsule)
+                            }
+                        }
+                        SmallAction(title: String(localized: "Edit tags"), symbol: "tag") { app.sheet = .organize(note.id) }
+                    }.frame(maxWidth: 160, alignment: .trailing)
+                }
+            }
+            if !note.speakers.isEmpty {
+                SpeakerStrip(app: app, note: note, activity: activity, group: group)
+            }
+        }
+    }
+}
+
+private struct MeetingPages: View {
+    let app: Workspace
+    let note: Meeting
+    let live: LiveSession?
+    let activity: SpeakerActivity
+    @Binding var group: SpeakerGroup
+    @State private var visited = Set<MeetingTab>()
+
+    // LibraryWindow keys this subtree by meeting ID. Keep only the two long
+    // reading surfaces, after first use. Editors and live updates stay transient.
+    var body: some View {
+        let tab = app.tab
+        let reusable = live == nil && note.state != .recording && app.previews[note.id] == nil
+        ZStack {
+            if tab == .summary || (reusable && visited.contains(.summary)) {
+                SummaryView(app: app, note: note)
+                    .modifier(ReadingPane(active: tab == .summary))
+            }
+            if tab == .transcript || (reusable && visited.contains(.transcript)) {
+                TranscriptView(app: app, note: note, live: live, activity: activity, group: $group)
+                    .id(app.transcriptVersion)
+                    .modifier(ReadingPane(active: tab == .transcript))
+            }
+            if tab == .notes { Notepad(app: app, note: note, live: live) }
+            if tab == .ask { AskView(app: app, note: note) }
+        }
+        .onChange(of: reusable ? tab : nil, initial: true) { _, current in
+            guard let current else { visited.removeAll(); return }
+            if current == .summary || current == .transcript {
+                visited.insert(current)
+            }
+        }
+    }
+
+    private struct ReadingPane: ViewModifier {
+        let active: Bool
+
+        func body(content: Content) -> some View {
+            content.opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .disabled(!active)
+        }
+    }
+}
+
+// Observing the tab here keeps page changes out of the header and its
+// speaker statistics, even when the toolbar wraps onto two rows.
+private struct MeetingToolbar: View {
+    @Bindable var app: Workspace
+    let note: Meeting
+    let live: LiveSession?
+    private struct Replacement {
+        let source: Meeting
+        let job: RecordingWorkflow
+    }
+    @State private var replacement: Replacement?
+    private var busy: Bool { app.busy[note.id] != nil }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                tabs
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                tabs
+                actions
+            }
+        }.controlSize(.large)
         .confirmationDialog(String(localized: "Replace the saved transcript and summary?"),
                             isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
                             titleVisibility: .visible, presenting: replacement) { plan in
@@ -109,44 +208,6 @@ struct MeetingDetail: View {
             MeetingActionLabel(text: job.label, symbol: "play.fill")
         }
         .buttonStyle(.glass).controlSize(.large).fixedSize().help(job.help).disabled(busy)
-    }
-
-    private func header(_ activity: SpeakerActivity, group: Binding<SpeakerGroup>) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 11) {
-                SourceBadge(note: note, size: 43)
-                VStack(alignment: .leading, spacing: 5) {
-                    Button { app.sheet = .organize(note.id) } label: {
-                        Text(note.title).font(.system(size: 25, weight: .bold)).multilineTextAlignment(.leading).lineLimit(2)
-                    }.buttonStyle(.plain).help(String(localized: "Edit title, tags and privacy"))
-                    HStack(spacing: 6) {
-                        Text(note.displaySource)
-                        Text("·")
-                        Text(note.startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
-                        if note.duration > 0 && live == nil { Text("·"); Text(note.shortDuration) }
-                        if note.localOnly { Image(systemName: "lock.fill").help(String(localized: "Private meeting")) }
-                        if app.agentStatus && note.agentReadable { Image(systemName: "terminal").help(String(localized: "Shared with local agents")) }
-                    }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if note.tags.count > 0 {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 4) {
-                            ForEach(note.tags.prefix(2), id: \.self) { tag in
-                                Button(tag) { app.selectedTag = tag; app.filter = note.archived ? .archive : .recent }
-                                    .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                    .lineLimit(1).padding(.vertical, 5).padding(.horizontal, 8)
-                                    .background(.quaternary.opacity(0.65), in: .capsule)
-                            }
-                        }
-                        SmallAction(title: String(localized: "Edit tags"), symbol: "tag") { app.sheet = .organize(note.id) }
-                    }.frame(maxWidth: 160, alignment: .trailing)
-                }
-            }
-            if !note.speakers.isEmpty {
-                SpeakerStrip(app: app, note: note, activity: activity, group: group)
-            }
-        }
     }
 }
 

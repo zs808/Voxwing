@@ -43,7 +43,7 @@ struct TranscriptView: View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(String(localized: "Find in transcript"), text: $app.findText).textFieldStyle(.plain)
+                TranscriptSearch(app: app)
                 if !app.findText.isEmpty {
                     SmallAction(title: String(localized: "Clear search"), symbol: "xmark.circle.fill") { app.findText = "" }
                 }
@@ -54,11 +54,20 @@ struct TranscriptView: View {
                     Label(String(localized: "Transcript preview"), systemImage: "waveform")
                         .font(.callout).foregroundStyle(.secondary)
                 } else if !people.isEmpty {
-                    Picker(String(localized: "Filter speaker"), selection: Binding(get: { selection }, set: { speaker = $0 })) {
-                        Text(String(format: String(localized: "All labels (%@)"), people.count.formatted()))
-                            .tag(String?.none)
-                        ForEach(people) { Text($0.label).tag(Optional($0.id)) }
-                    }.labelsHidden().frame(maxWidth: 150)
+                    let all = String(format: String(localized: "All labels (%@)"), people.count.formatted())
+                    // Measure just the selected label when the page opens. The
+                    // full list can include hundreds of clip-local speakers.
+                    let label = selection.flatMap { note.speaker($0)?.label } ?? all
+                    Menu {
+                        Picker(String(localized: "Filter speaker"), selection: Binding(get: { selection }, set: { speaker = $0 })) {
+                            Text(all).tag(String?.none)
+                            ForEach(people) { Text($0.label).tag(Optional($0.id)) }
+                        }.pickerStyle(.inline).labelsHidden()
+                    } label: {
+                        Text(label).lineLimit(1)
+                    }.frame(maxWidth: 150)
+                        .accessibilityLabel(String(localized: "Filter speaker"))
+                        .accessibilityValue(label)
                         .help(String(localized: "Labels keep their original numbers after a merge."))
                     SmallAction(title: lines.count == note.utterances.count ? String(localized: "Copy transcript")
                                 : String(localized: "Copy visible transcript"), symbol: "doc.on.doc") {
@@ -140,15 +149,17 @@ struct TranscriptView: View {
             // a line. Let the scroll view follow height changes, not every word.
             .defaultScrollAnchor(follow && live != nil ? .bottom : nil, for: .sizeChanges)
             .onAppear { focus(reader) }
-            .onChange(of: app.revealLine) { _, _ in focus(reader) }
+            .onChange(of: app.revealLine) { _, id in
+                if id != nil && app.tab == .transcript { focus(reader) }
+            }
             .onChange(of: note.utterances.last?.id) { _, _ in
                 if follow && live != nil { reader.scrollTo("end") }
             }
             .onChange(of: follow) { _, enabled in
                 if enabled && live != nil { reader.scrollTo("end") }
             }
-            .onChange(of: app.player.second) { _, t in
-                guard follow, app.player.playing, app.player.meetingID == note.id else { return }
+            .onChange(of: app.tab == .transcript ? app.player.second : nil) { previous, t in
+                guard previous != nil, let t, follow, app.player.playing, app.player.meetingID == note.id else { return }
                 if let line = lines.last(where: { $0.start <= Double(t) && Double(t) < $0.end }), line.id != pointed {
                     pointed = line.id
                     withAnimation { reader.scrollTo(line.id, anchor: .center) }
@@ -170,6 +181,20 @@ struct TranscriptView: View {
                 reader.scrollTo(id, anchor: .center)
             }
         } else if follow && live != nil { reader.scrollTo("end") }
+    }
+}
+
+private struct TranscriptSearch: View {
+    @Bindable var app: Workspace
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        TextField(String(localized: "Find in transcript"), text: $app.findText)
+            .textFieldStyle(.plain)
+            .focused($searching)
+            .onChange(of: app.tab) { _, tab in
+                if tab != .transcript { searching = false }
+            }
     }
 }
 
@@ -200,12 +225,23 @@ private struct LiveCaptionTail: View {
     }
 }
 
+// Scrolling under a stationary pointer should only repaint the background.
+private struct LineHighlight: ViewModifier {
+    let focused: Bool
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content.background(focused ? Color.accentColor.opacity(0.10) : hovering ? Color.primary.opacity(0.035) : .clear,
+                           in: .rect(cornerRadius: 12))
+            .onHover { hovering = $0 }
+    }
+}
+
 private struct TranscriptLine: View {
     let app: Workspace
     let note: Meeting
     let line: Utterance
     let focused: Bool
-    @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -231,9 +267,7 @@ private struct TranscriptLine: View {
             }
             Text(line.text).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }.padding(.vertical, 10).padding(.horizontal, 12)
-        .background(focused ? Color.accentColor.opacity(0.10) : hovering ? Color.primary.opacity(0.035) : .clear,
-                    in: .rect(cornerRadius: 12))
-        .onHover { hovering = $0 }
+        .modifier(LineHighlight(focused: focused))
         .contextMenu {
             Button(String(localized: "Copy")) { app.copy(line.text) }
             Button(String(localized: "Edit…")) { app.sheet = .editLine(note.id, line.id) }

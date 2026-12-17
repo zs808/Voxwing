@@ -49,7 +49,7 @@ struct SpeakerStrip: View {
                     }
                 }.padding(.vertical, 1)
             }
-            .frame(minWidth: 115, maxHeight: 28)
+            .frame(minWidth: 115).frame(height: 28)
             .scrollIndicators(.hidden)
             .id(group)
             if group == .brief || group == .noise {

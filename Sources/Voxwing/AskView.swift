@@ -6,12 +6,19 @@ struct AskView: View {
     let note: Meeting?
     @State private var choices: Set<UUID> = []
     @State private var input = ""
-    @State private var writer: Writer = .extracts
+    @State private var writer: Writer
     @State private var notes = false
     @State private var showMeetings = false
     @State private var confirm = false
     @State private var initialized = false
     @State private var pending: [Meeting] = []
+
+    init(app: Workspace, note: Meeting?) {
+        self.app = app
+        self.note = note
+        _writer = State(initialValue: AnalysisChoice(app.preferences, for: note).writer)
+    }
+
     private var id: UUID { note?.id ?? app.libraryChat }
     private var available: [Meeting] {
         app.meetings.filter { $0.state != .recording && (writer.isLocal || !$0.localOnly) }
@@ -112,7 +119,6 @@ struct AskView: View {
         .frame(maxWidth: 880)
         .onAppear {
             if !initialized {
-                writer = AnalysisChoice(app.preferences, for: note).writer
                 if note == nil { choices = Set(available.filter { !$0.archived }.prefix(3).map(\.id)) }
                 initialized = true
             }

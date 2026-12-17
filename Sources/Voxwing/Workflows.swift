@@ -448,6 +448,7 @@ extension Workspace {
             note.transcriptComplete = complete && note.warnings.isEmpty && !draft.utterances.isEmpty
             note.state = .ready
         }
+        resetTranscriptView(for: id)
         answers[id] = nil
         answers[libraryChat] = nil
     }
@@ -455,10 +456,11 @@ extension Workspace {
     func restoreTranscript(_ id: UUID) {
         guard jobs[id] == nil, session?.id != id else { return }
         change(id) { $0.restoreTranscript() }
+        resetTranscriptView(for: id)
         vectors[id] = nil
         answers[id] = nil
         answers[libraryChat] = nil
-        findText = ""
+        if destination == .meeting(id) { findText = "" }
         notify(String(localized: "Restored transcript and summary"))
     }
 

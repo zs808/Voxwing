@@ -183,6 +183,7 @@ struct Notepad: View {
 struct BookmarksView: View {
     let app: Workspace
     let note: Meeting
+    @FocusState private var editing: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -201,12 +202,13 @@ struct BookmarksView: View {
                         app.change(note.id, delayed: true) { meeting in
                             if let i = meeting.bookmarks.firstIndex(where: { $0.id == marker.id }) { meeting.bookmarks[i].text = value }
                         }
-                    })).textFieldStyle(.plain)
+                    })).textFieldStyle(.plain).focused($editing, equals: marker.id)
                     SmallAction(title: String(localized: "Remove bookmark"), symbol: "xmark.circle") {
                         app.change(note.id) { $0.bookmarks.removeAll { $0.id == marker.id } }
                     }
                 }
             }
         }
+        .onChange(of: app.tab) { _, _ in editing = nil }
     }
 }

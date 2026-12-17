@@ -103,6 +103,16 @@ final class Workspace {
     var tab = MeetingTab.summary
     var query = ""
     var findText = ""
+    // Speaker IDs are local to a transcript. Even p1 can refer to a different
+    // person after replacing or restoring the transcript of the same meeting.
+    private(set) var transcriptVersion = UUID()
+
+    func resetTranscriptView(for id: UUID) {
+        guard destination == .meeting(id) else { return }
+        transcriptVersion = UUID()
+        revealLine = nil
+    }
+
     var filter = CollectionFilter.recent
     var selectedTag: String?
     var revealLine: UUID?
