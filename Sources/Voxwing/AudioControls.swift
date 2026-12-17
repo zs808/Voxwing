@@ -153,6 +153,10 @@ struct PlaybackBar: View {
             }
         }.padding(.horizontal, 14).padding(.vertical, 9)
         .glassEffect(.regular, in: .capsule)
+        .onChange(of: note.id) { _, _ in
+            scrubbing = nil
+            resume = false
+        }
     }
 
     private var duration: Double { max(player.meetingID == note.id ? player.duration : note.duration, 0.01) }

@@ -1051,3 +1051,8 @@
 "Some reference audio could not be saved" = "Some reference audio could not be saved";
 "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them." = "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them.";
 "To save a voice, install speaker recognition and choose a recording with at least three seconds of solo speech." = "To save a voice, install speaker recognition and choose a recording with at least three seconds of solo speech.";
+"Voiceprint only" = "Voiceprint only";
+"Stop playing %@" = "Stop playing %@";
+"Listen to %@’s voice reference" = "Listen to %@’s voice reference";
+"Listen to voice reference" = "Listen to voice reference";
+"To listen to a voiceprint-only contact, add samples from a meeting and keep a short audio sample." = "To listen to a voiceprint-only contact, add samples from a meeting and keep a short audio sample.";

@@ -305,5 +305,6 @@ extension Workspace {
         for id in jobs.keys { cancel(id) }
         if session != nil { stopRecording(analyze: false) }
         player.pause()
+        referencePlayer.stop()
     }
 }

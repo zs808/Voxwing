@@ -1,11 +1,53 @@
+import AVFoundation
 import FinchEngine
 import SwiftUI
+
+/// Playback is local and transient. A contact's embedding cannot be played as audio.
+@MainActor @Observable
+final class VoiceReferencePlayer: NSObject, AVAudioPlayerDelegate {
+    private(set) var contactID: UUID?
+    @ObservationIgnored private var player: AVAudioPlayer?
+
+    func toggle(_ person: KnownVoice) throws {
+        let wasPlaying = contactID == person.id
+        stop()
+        guard !wasPlaying, let data = person.referenceMP3 else { return }
+        let next = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.mp3.rawValue)
+        next.delegate = self
+        guard next.play() else { throw AudioFiles.Failure.conversion }
+        player = next
+        contactID = person.id
+    }
+
+    func stop() {
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        contactID = nil
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        finished(ObjectIdentifier(player))
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        finished(ObjectIdentifier(player))
+    }
+
+    private nonisolated func finished(_ id: ObjectIdentifier) {
+        Task { @MainActor [weak self] in
+            guard let current = self?.player, ObjectIdentifier(current) == id else { return }
+            self?.stop()
+        }
+    }
+}
 
 struct VoiceDirectory: View {
     @Bindable var app: Workspace
     @State private var filter = ""
     @State private var editing: KnownVoice?
     @State private var source: Meeting?
+    private var preview: VoiceReferencePlayer { app.referencePlayer }
 
     private var people: [KnownVoice] {
         app.knownVoices.filter { filter.trimmed.isEmpty || $0.displayName.localizedStandardContains(filter.trimmed) }
@@ -19,7 +61,10 @@ struct VoiceDirectory: View {
                     $0.speakers.contains(where: { !$0.isNoise && !$0.name.trimmed.isEmpty }) }
                 if available.isEmpty { Text(String(localized: "Name a speaker in this meeting first.")) }
                 ForEach(available) { note in
-                    Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) { source = note }
+                    Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) {
+                        preview.stop()
+                        source = note
+                    }
                         .disabled(app.busy[note.id] != nil)
                 }
             }.disabled(app.demo || app.voiceStorageError)
@@ -36,17 +81,44 @@ struct VoiceDirectory: View {
                                 Text(person.samples.count == 1 ? String(localized: "1 voice sample") :
                                      String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
                                 Text(person.enrolled, style: .date)
-                                if person.referenceMP3 != nil { Text(String(localized: "Voice reference")) }
+                                if person.referenceMP3 != nil {
+                                    Text(String(localized: "Voice reference"))
+                                } else {
+                                    Text(String(localized: "Voiceprint only"))
+                                }
                             }.font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(String(localized: "Edit…")) { editing = person }
-                        Button(String(localized: "Forget…"), role: .destructive) { app.confirmation = .voice(person.id) }
+                        if person.referenceMP3 != nil {
+                            let playing = preview.contactID == person.id
+                            Button(playing ? String(localized: "Stop") : String(localized: "Listen"),
+                                   systemImage: playing ? "stop.circle.fill" : "play.circle.fill") {
+                                guard !app.screenLocked else { return }
+                                if app.player.playing { app.player.pause() }
+                                do { try preview.toggle(person) }
+                                catch { app.report(error) }
+                            }
+                            .buttonStyle(.plain).labelStyle(.iconOnly).font(.title2).foregroundStyle(.tint)
+                            .accessibilityLabel(String(format: playing ? String(localized: "Stop playing %@") :
+                                String(localized: "Listen to %@’s voice reference"), person.displayName))
+                            .help(playing ? String(localized: "Stop") : String(localized: "Listen to voice reference"))
+                        }
+                        Button(String(localized: "Edit…")) { preview.stop(); editing = person }
+                        Button(String(localized: "Forget…"), role: .destructive) {
+                            preview.stop()
+                            app.confirmation = .voice(person.id)
+                        }
                     }
+                }
+                if app.knownVoices.contains(where: { $0.referenceMP3 == nil }) {
+                    Hint(String(localized: "To listen to a voiceprint-only contact, add samples from a meeting and keep a short audio sample."))
                 }
             }
             Hint(String(localized: "For a saved meeting, choose More → Match saved voices again. This uses local audio without transcribing again."))
         }
+        .onDisappear { preview.stop() }
+        .onChange(of: filter) { _, _ in preview.stop() }
+        .onChange(of: app.knownVoices) { _, _ in preview.stop() }
         .sheet(item: $editing) { person in
             VoiceContactEditor(app: app, original: person)
         }

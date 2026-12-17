@@ -11,7 +11,7 @@ struct MeetingPageTests {
 
         var body: some View {
             if let note = app.selected {
-                MeetingDetail(app: app, note: note).id(note.id)
+                MeetingDetail(app: app, note: note)
             }
         }
     }
@@ -44,8 +44,9 @@ struct MeetingPageTests {
         var note = meeting()
         note.saveTranscriptRevision()
         note.rename(note.speakers[0].id, to: "New label")
-        let other = Meeting(title: "Empty", origin: .imported)
-        app.meetings = [note, other]
+        let other = meeting()
+        let empty = Meeting(title: "Empty", origin: .imported)
+        app.meetings = [note, other, empty]
         app.show(note.id)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 720),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -53,14 +54,15 @@ struct MeetingPageTests {
         window.contentView = host
         defer { window.contentView = nil }
 
-        func settle(until ready: () -> Bool) async throws {
+        func settle(sourceLocation: SourceLocation = #_sourceLocation, until ready: () -> Bool) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
             repeat {
                 host.layoutSubtreeIfNeeded()
                 if ready() { return }
                 try await Task.sleep(for: .milliseconds(10))
             } while ContinuousClock.now < deadline
-            try #require(ready())
+            let offsets = scrollViews(host).map { $0.contentView.bounds.minY }
+            try #require(ready(), "Scroll offsets: \(offsets)", sourceLocation: sourceLocation)
         }
 
         try await settle { scrollViews(host).count == 1 }
@@ -92,7 +94,21 @@ struct MeetingPageTests {
         app.previews[note.id] = TranscriptPreview(call: false, names: [])
         try await settle { !scrollViews(host).contains(restored) }
         app.previews[note.id] = nil
+        app.speakerGroup = .all
+        app.findText = "first"
+        app.revealLine = note.utterances[25].id
+        let originalVersion = app.transcriptVersion
         app.show(other.id)
+        try await settle { scrollViews(host).count == 1 && scrollViews(host).first === summary }
+        #expect(app.speakerGroup == .voices && app.findText.isEmpty && app.revealLine == nil)
+        #expect(app.transcriptVersion != originalVersion && app.tab == .summary)
+        summary.contentView.scroll(to: NSPoint(x: 0, y: 550))
+        summary.reflectScrolledClipView(summary.contentView)
+        try await settle { summary.contentView.bounds.minY > 400 }
+        app.show(note.id)
+        try await settle { scrollViews(host).count == 1 && summary.contentView.bounds.minY < 30 }
+        #expect(scrollViews(host).first === summary)
+        app.show(empty.id)
         try await settle { scrollViews(host).isEmpty }
         #expect(app.revealLine == nil)
     }

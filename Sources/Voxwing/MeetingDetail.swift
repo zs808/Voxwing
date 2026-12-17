@@ -17,7 +17,6 @@ private struct MeetingActionLabel: View {
 struct MeetingDetail: View {
     let app: Workspace
     let note: Meeting
-    @State private var speakerGroup: SpeakerGroup = .voices
     private var live: LiveSession? { app.session?.id == note.id ? app.session : nil }
 
     var body: some View {
@@ -30,7 +29,7 @@ struct MeetingDetail: View {
 
     @ViewBuilder private var detail: some View {
         let activity = SpeakerActivity(note, preview: app.previews[note.id] != nil)
-        let group = Binding(get: { activity.resolved(speakerGroup) }, set: { speakerGroup = $0 })
+        let group = Binding(get: { activity.resolved(app.speakerGroup) }, set: { app.speakerGroup = $0 })
         VStack(alignment: .leading, spacing: 0) {
             header(activity, group: group).padding(.bottom, 16)
             MeetingToolbar(app: app, note: note, live: live).padding(.bottom, 15)
@@ -38,7 +37,7 @@ struct MeetingDetail: View {
                 JobStatus(app: app, id: note.id, text: message).padding(.bottom, 12)
             }
             if !note.warnings.isEmpty {
-                IssuesView(app: app, note: note).padding(.bottom, 10)
+                IssuesView(app: app, note: note).id(note.id).padding(.bottom, 10)
             }
             if let live { CaptureControls(app: app, live: live).padding(.bottom, 12) }
             Divider()
@@ -51,7 +50,7 @@ struct MeetingDetail: View {
             }
         }
         .padding(.horizontal, 30).padding(.top, 18)
-        .onChange(of: activity.groups) { _, _ in speakerGroup = activity.resolved(speakerGroup) }
+        .onChange(of: activity.groups) { _, _ in app.speakerGroup = activity.resolved(app.speakerGroup) }
     }
 
     private func header(_ activity: SpeakerActivity, group: Binding<SpeakerGroup>) -> some View {
@@ -100,30 +99,40 @@ private struct MeetingPages: View {
     let activity: SpeakerActivity
     @Binding var group: SpeakerGroup
     @State private var visited = Set<MeetingTab>()
+    @State private var visitedID: UUID?
 
-    // LibraryWindow keys this subtree by meeting ID. Keep only the two long
-    // reading surfaces, after first use. Editors and live updates stay transient.
     var body: some View {
         let tab = app.tab
         let reusable = live == nil && note.state != .recording && app.previews[note.id] == nil
+        let retained = reusable && visitedID == note.id
         ZStack {
-            if tab == .summary || (reusable && visited.contains(.summary)) {
-                SummaryView(app: app, note: note)
-                    .modifier(ReadingPane(active: tab == .summary))
+            if tab == .summary || (retained && visited.contains(.summary)) {
+                // Reuse AppKit's list, while returning to the top on a new selection.
+                ScrollViewReader { reader in
+                    SummaryView(app: app, note: note)
+                        .onChange(of: note.id) { _, id in
+                            Task { @MainActor in
+                                await Task.yield()
+                                guard app.selectedID == id else { return }
+                                reader.scrollTo("overview", anchor: .top)
+                            }
+                        }
+                }.modifier(ReadingPane(active: tab == .summary))
             }
-            if tab == .transcript || (reusable && visited.contains(.transcript)) {
+            if tab == .transcript || (retained && visited.contains(.transcript)) {
                 TranscriptView(app: app, note: note, live: live, activity: activity, group: $group)
                     .id(app.transcriptVersion)
                     .modifier(ReadingPane(active: tab == .transcript))
             }
-            if tab == .notes { Notepad(app: app, note: note, live: live) }
-            if tab == .ask { AskView(app: app, note: note) }
+            if tab == .notes { Notepad(app: app, note: note, live: live).id(note.id) }
+            if tab == .ask { AskView(app: app, note: note).id(note.id) }
         }
-        .onChange(of: reusable ? tab : nil, initial: true) { _, current in
-            guard let current else { visited.removeAll(); return }
-            if current == .summary || current == .transcript {
-                visited.insert(current)
-            }
+        .onChange(of: reusable ? note.id : nil, initial: true) { _, id in
+            visitedID = id
+            visited = id == nil ? [] : [tab]
+        }
+        .onChange(of: tab) { _, page in
+            if reusable && (page == .summary || page == .transcript) { visited.insert(page) }
         }
     }
 
@@ -164,6 +173,7 @@ private struct MeetingToolbar: View {
                 actions
             }
         }.controlSize(.large)
+        .onChange(of: note.id) { _, _ in replacement = nil }
         .confirmationDialog(String(localized: "Replace the saved transcript and summary?"),
                             isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
                             titleVisibility: .visible, presenting: replacement) { plan in
@@ -290,7 +300,7 @@ struct SummaryView: View {
                         }
                         SmallAction(title: String(localized: "Edit overview"), symbol: "pencil") { app.sheet = .editRecap(note.id) }.disabled(!editable)
                         SmallAction(title: String(localized: "Copy summary"), symbol: "doc.on.doc") { app.copy(note.summaryText) }.disabled(note.recap.isEmpty)
-                    }
+                    }.id("overview")
                     if !note.utterances.isEmpty && note.recap.generatedBy == String(localized: "Local excerpts") {
                         Hint(String(localized: "Local excerpts use keywords from the transcript. Choose Summarize to generate a model recap from the existing text."))
                     }

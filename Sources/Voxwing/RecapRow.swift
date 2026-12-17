@@ -210,5 +210,6 @@ struct BookmarksView: View {
             }
         }
         .onChange(of: app.tab) { _, _ in editing = nil }
+        .onChange(of: note.id) { _, _ in editing = nil }
     }
 }

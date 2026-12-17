@@ -95,12 +95,15 @@ final class Workspace {
             if oldValue != destination {
                 player.close()
                 tab = .summary
+                speakerGroup = .voices
+                transcriptVersion = UUID()
                 findText = ""
                 revealLine = nil
             }
         }
     }
     var tab = MeetingTab.summary
+    var speakerGroup = SpeakerGroup.voices
     var query = ""
     var findText = ""
     // Speaker IDs are local to a transcript. Even p1 can refer to a different
@@ -157,6 +160,7 @@ final class Workspace {
     var shortcutStatus: String?
     var hasBooted = false
     let player = Playback()
+    let referencePlayer = VoiceReferencePlayer()
     let voices = VoiceEngine()
     let calendar = MeetingCalendar()
     let libraryChat = UUID()
@@ -568,6 +572,7 @@ final class Workspace {
         for job in jobs.values { job.cancel() }
         _ = flushPendingChanges()
         player.close()
+        referencePlayer.stop()
         detectionTask?.cancel()
         shortcuts.stop()
         server.stop()

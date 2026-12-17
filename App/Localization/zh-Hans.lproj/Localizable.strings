@@ -1051,3 +1051,8 @@
 "Some reference audio could not be saved" = "部分参考录音未能保存";
 "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them." = "从已标记说话人姓名的会议添加声纹。匹配结果会显示为建议，确认后才会写入姓名。";
 "To save a voice, install speaker recognition and choose a recording with at least three seconds of solo speech." = "建档需要安装说话人识别模型，并有至少 3 秒的独立发言录音。";
+"Voiceprint only" = "仅声纹";
+"Stop playing %@" = "停止播放%@的参考声音";
+"Listen to %@’s voice reference" = "试听%@的参考声音";
+"Listen to voice reference" = "试听参考声音";
+"To listen to a voiceprint-only contact, add samples from a meeting and keep a short audio sample." = "仅有声纹的联系人无法试听。可从会议添加声纹，选择已有联系人并勾选保留参考录音。";

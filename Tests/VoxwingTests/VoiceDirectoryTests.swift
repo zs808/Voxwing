@@ -16,6 +16,48 @@ import Testing
         return app
     }
 
+    @Test func embeddingsAloneAreNotPlayable() throws {
+        let player = VoiceReferencePlayer()
+        let contact = KnownVoice(name: "Test", vector: [1])
+        try player.toggle(contact)
+        #expect(player.contactID == nil)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
+    func playSwitchStopAndFinishSilentReferences() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = try AudioFiles.writableFile(url)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
+        buffer.frameLength = buffer.frameCapacity
+        let channel = try #require(buffer.int16ChannelData?[0])
+        channel.update(repeating: 0, count: Int(buffer.frameLength))
+        try file.write(from: buffer)
+        file.close()
+        var a = KnownVoice(name: "A", vector: [1])
+        var b = KnownVoice(name: "B", vector: [2])
+        a.referenceMP3 = try AudioCompression.reference(from: url, start: 0, duration: 3)
+        b.referenceMP3 = a.referenceMP3
+        let app = Workspace(demo: true)
+        let player = app.referencePlayer
+        defer { player.stop() }
+        try player.toggle(a)
+        #expect(player.contactID == a.id)
+        try player.toggle(b)
+        #expect(player.contactID == b.id)
+        try player.toggle(b)
+        #expect(player.contactID == nil)
+        try player.toggle(b)
+        app.prepareForSleep()
+        #expect(player.contactID == nil)
+        try player.toggle(a)
+        let deadline = ContinuousClock.now + .seconds(6)
+        while player.contactID != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(player.contactID == nil)
+    }
+
     @Test func enrollmentRejectsAnOutlierEvenWhenItIsTheFirstClip() {
         var a = [Float](repeating: 0, count: 256)
         var b = a

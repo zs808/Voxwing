@@ -54,7 +54,9 @@ struct LibraryWindow: View {
         switch app.destination {
         case .meeting(let id):
             if let note = app.meeting(id) {
-                MeetingDetail(app: app, note: note).id(id)
+                // Keep the detail column and its toolbar mounted across selections.
+                // Meeting-specific editors and lists own their own identity.
+                MeetingDetail(app: app, note: note)
             } else { HomeView(app: app) }
         case .tasks: FollowUps(app: app)
         case .calendar: AgendaView(app: app)

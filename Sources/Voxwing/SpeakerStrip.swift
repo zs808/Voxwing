@@ -51,7 +51,7 @@ struct SpeakerStrip: View {
             }
             .frame(minWidth: 115).frame(height: 28)
             .scrollIndicators(.hidden)
-            .id(group)
+            .id(GroupSelection(meeting: note.id, group: group))
             if group == .brief || group == .noise {
                 let mark = group == .brief
                 let ids = mark ? activity.batchCandidates : people.map(\.id)
@@ -64,6 +64,7 @@ struct SpeakerStrip: View {
                 }
             }
         }
+        .onChange(of: note.id) { _, _ in batch = nil }
         .confirmationDialog(batch?.title ?? "", isPresented: Binding(get: { batch != nil }, set: { if !$0 { batch = nil } }),
                             titleVisibility: .visible, presenting: batch) { request in
             Button(request.mark ? String(localized: "Mark as noise") : String(localized: "Restore as speaker")) {
@@ -85,5 +86,10 @@ struct SpeakerStrip: View {
                 Text(activity.label(option)).tag(option)
             }
         }.labelsHidden()
+    }
+
+    private struct GroupSelection: Hashable {
+        let meeting: UUID
+        let group: SpeakerGroup
     }
 }

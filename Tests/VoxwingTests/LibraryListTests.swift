@@ -52,6 +52,35 @@ struct LibraryListTests {
         #expect(done.flatMap(\.items).map(\.id) == [first.id, meetings[40].recap.items[0].id])
     }
 
+    @Test func selectingAnotherMeetingClearsMeetingSpecificState() async throws {
+        _ = NSApplication.shared
+        let app = Workspace(demo: true)
+        let short = Meeting(title: "Short", origin: .call)
+        var long = Meeting(title: "Long", origin: .imported)
+        long.tracks = [.imported]
+        app.meetings = [short, long]
+        app.show(short.id, tab: .transcript)
+        let host = NSHostingView(rootView: LibrarySidebar(app: app))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 268, height: 790),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let sidebar = try #require(outline(in: host))
+        let first = try #require(sidebar.selectedRowIndexes.first)
+        app.speakerGroup = .noise
+        app.findText = "Short"
+        app.revealLine = UUID()
+        sidebar.selectRowIndexes([first + 1], byExtendingSelection: false)
+        await Task.yield()
+        #expect(app.selectedID == long.id && app.tab == .summary)
+        #expect(app.findText.isEmpty && app.revealLine == nil && app.speakerGroup == .voices)
+        #expect(NSImage(systemSymbolName: long.symbol, accessibilityDescription: nil) != nil)
+        sidebar.selectRowIndexes([first], byExtendingSelection: false)
+        await Task.yield()
+        #expect(app.selectedID == short.id)
+    }
+
     @Test func taskFiltersUseSpeakerNamesAndKeepCitations() {
         var note = Meeting(title: "Design", origin: .call)
         let me = note.addSpeaker(name: "Lee", isMe: true)
