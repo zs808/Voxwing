@@ -205,9 +205,10 @@ public struct NotebookIntelligence: Sendable {
     Distinguish commitments from suggestions. Later explicit corrections supersede earlier proposals.
     """
 
-    public func summarize(_ meeting: Meeting, options: RecapOptions, audio: [URL] = [],
+    public func summarize(_ source: Meeting, options: RecapOptions, audio: [URL] = [],
                           progress: Progress = { _ in }) async throws -> Recap {
-        try authorize([meeting], mode: options.mode)
+        try authorize([source], mode: options.mode)
+        let meeting = source.recapSource
         let noteLines = options.includeNotes && !meeting.notes.trimmed.isEmpty ? ["User notes:\n" + meeting.notes] : []
         let language = options.language.nonEmpty.map { "Write in \($0.prefix(80))." } ?? "Use the meeting's language."
         let automatic = options.template == .automatic
@@ -231,9 +232,10 @@ public struct NotebookIntelligence: Sendable {
             Describe a risk's impact and any agreed mitigation. Preserve exact technical terms, amounts and constraints.
             Do not infer identities from roles or merge speaker codes. Never repeat the overview as a list item.
             Return only JSON with this shape:
-            {\(key)\(titleKey)"overview":"A brief, concrete recap.","items":[{"kind":"action","body":"Send the map","owner":"p1","line":2,"due":"Friday"}]}
+            {\(key)\(titleKey)"overview":"A brief, concrete recap.","items":[{"kind":"action","body":"Send the map","owner":null,"line":2,"due":"Friday"}]}
             Kinds: decision, action, question, topic, risk. Use only material points. An owner must be an existing
-            speaker code, or null when unclear. Use [[p1]] style placeholders for speakers in prose so the user can rename them.
+            speaker code from the supplied lines, or null when unclear. Use [[pN]] in prose, replacing pN with the
+            exact speaker code from the transcript. Codes may have gaps. Do not renumber or infer missing codes.
             Every transcript line begins with its global line number, speaker code and time.
             Cite the supporting line number, not a time. If unsupported by a line, use null. Omit unknown due dates.
             """

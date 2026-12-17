@@ -102,15 +102,16 @@ struct SpeakerButton: View {
     let id: String
     let app: Workspace
     var compact = false
+    var detail: String?
 
     var body: some View {
         if let speaker = note.speaker(id) {
-            let color = Wing.color(speaker)
+            let color = speaker.isNoise ? Color.secondary : Wing.color(speaker)
             Button {
                 app.sheet = .speaker(note.id, speaker.id)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")
+                    Image(systemName: speaker.isNoise ? "speaker.slash.fill" : speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")
                         .foregroundStyle(color)
                     Text(speaker.needsName ? speaker.suggestedName.map { String($0.prefix(14)) + " ?" } ?? speaker.label : speaker.label)
                         .lineLimit(1)
@@ -123,7 +124,9 @@ struct SpeakerButton: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help(speaker.suggestionReason ?? String(format: String(localized: "Name or merge %@"), "\(speaker.label)"))
+            .help([detail, speaker.isNoise ? String(localized: "Restore as speaker")
+                   : speaker.suggestionReason ?? String(format: String(localized: "Name or merge %@"), "\(speaker.label)")]
+                .compactMap { $0 }.joined(separator: "\n"))
             .disabled(note.state == .recording || app.busy[note.id] != nil)
         }
     }

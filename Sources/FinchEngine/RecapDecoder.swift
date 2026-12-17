@@ -22,6 +22,7 @@ enum RecapDecoder {
         }
         guard !overview.isEmpty || !items.isEmpty else { throw IntelligenceFailure.invalidSummary }
         var recap = Recap(overview: overview, items: items, generatedBy: model)
+        recap.validateMentions(allowed: speakers)
         if automatic { recap.automaticTemplate = NoteTemplate.reported(value["template"] as? String)?.rawValue }
         if title, let proposed = (value["title"] as? String)?.nonEmpty,
            proposed.count <= 80, proposed.utf8.count <= 320,

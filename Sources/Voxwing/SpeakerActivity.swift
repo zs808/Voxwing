@@ -1,0 +1,154 @@
+import FinchEngine
+import SwiftUI
+
+enum SpeakerGroup: Hashable {
+    case voices, main, brief, noise, all
+
+    var title: String {
+        switch self {
+        case .voices: String(localized: "Speakers")
+        case .main: String(localized: "Main")
+        case .brief: String(localized: "Occasional")
+        case .noise: String(localized: "Noise")
+        case .all: String(localized: "All")
+        }
+    }
+}
+
+/// Compute the groups once per meeting view, independently of search and playback.
+struct SpeakerActivity {
+    struct Stats {
+        var turns = 0
+        var seconds = 0.0
+        var edited = false
+        private var missingTimes = false
+        private var characters = 0
+
+        mutating func add(_ line: Utterance, clockOnly: Bool) {
+            turns += 1
+            edited = edited || line.edited
+            // Text imports may span the entire gap to the next speaker.
+            if clockOnly || line.end <= line.start { missingTimes = true }
+            else { seconds += line.end - line.start }
+            if turns <= 2 && characters <= 80 {
+                characters += line.text.prefix(81 - characters).count
+            }
+        }
+
+        var isBrief: Bool { turns <= 2 && seconds < 15 && (!missingTimes || characters <= 80) }
+
+        var detail: String {
+            let count = turns == 1 ? String(localized: "1 turn")
+                : String(format: String(localized: "%@ turns"), turns.formatted())
+            return missingTimes || seconds <= 0 ? count : count + " · " + ClockText.time(seconds)
+        }
+    }
+
+    private let speakers: [Speaker]
+    private(set) var stats: [String: Stats] = [:]
+    private var categories: [String: SpeakerGroup] = [:]
+    private var counts: [SpeakerGroup: Int] = [:]
+    let active: Bool
+
+    init(_ note: Meeting, preview: Bool = false) {
+        speakers = note.speakers
+        active = note.state != .recording && !preview && !speakers.isEmpty
+        guard active else { return }
+        let clockOnly = note.transcriptClockStart != nil
+        for line in note.utterances {
+            stats[line.speaker, default: Stats()].add(line, clockOnly: clockOnly)
+        }
+        for person in speakers {
+            let group: SpeakerGroup = person.isNoise ? .noise : (stats[person.id] ?? Stats()).isBrief ? .brief : .main
+            categories[person.id] = group
+            counts[group, default: 0] += 1
+        }
+        counts[.all] = speakers.count
+        counts[.voices] = speakers.count - count(.noise)
+    }
+
+    func count(_ group: SpeakerGroup) -> Int { counts[group, default: 0] }
+
+    var groups: [SpeakerGroup] {
+        guard active else { return [.voices] }
+        var result: [SpeakerGroup] = [.voices]
+        if count(.brief) > 0 && count(.voices) > 1 {
+            if count(.main) > 0 { result.append(.main) }
+            result.append(.brief)
+        }
+        if count(.noise) > 0 {
+            result.append(.noise)
+            if count(.voices) > 0 { result.append(.all) }
+        }
+        return result
+    }
+
+    func resolved(_ group: SpeakerGroup) -> SpeakerGroup {
+        groups.contains(group) ? group : .voices
+    }
+
+    func includes(_ id: String, in group: SpeakerGroup) -> Bool {
+        switch group {
+        case .all: true
+        case .voices: categories[id] != .noise
+        default: categories[id] == group
+        }
+    }
+
+    func members(_ group: SpeakerGroup) -> [Speaker] {
+        if group == .all || group == .voices && count(.noise) == 0 { return speakers }
+        return speakers.filter { includes($0.id, in: group) }
+    }
+
+    func revealing(_ id: String, from group: SpeakerGroup) -> SpeakerGroup {
+        if includes(id, in: group) { return group }
+        return categories[id] == .noise ? .noise : .voices
+    }
+
+    // Keep named, suggested, edited and personal labels out of batch marking.
+    var batchCandidates: [String] {
+        speakers.compactMap { person in
+            guard person.needsName, person.suggestedName == nil, categories[person.id] == .brief,
+                  let info = stats[person.id], !info.edited else { return nil }
+            return person.id
+        }
+    }
+
+    func label(_ group: SpeakerGroup) -> String {
+        let title = group == .voices && count(.noise) == 0 ? SpeakerGroup.all.title : group.title
+        return title + " " + count(group).formatted()
+    }
+}
+
+extension Workspace {
+    func markNoise(_ value: Bool, speakers ids: Set<String>, in note: Meeting) {
+        guard !ids.isEmpty, !screenLocked, busy[note.id] == nil, let current = meeting(note.id),
+              current.state != .recording, current.speakers == note.speakers, current.utterances == note.utterances
+        else { return }
+        change(note.id) { meeting in
+            for index in meeting.speakers.indices where ids.contains(meeting.speakers[index].id) {
+                meeting.speakers[index].isNoise = value
+            }
+        }
+        if !dirty.contains(note.id) {
+            notify(value ? String(localized: "Marked as noise. Restore from Noise at any time.")
+                   : String(localized: "Restored to speakers"))
+        }
+    }
+}
+
+struct NoiseAction: View {
+    let app: Workspace
+    let note: Meeting
+    let speaker: Speaker
+    var closeSheet = false
+
+    var body: some View {
+        Button(speaker.isNoise ? String(localized: "Restore as speaker") : String(localized: "Mark as noise"),
+               systemImage: speaker.isNoise ? "arrow.uturn.backward" : "speaker.slash") {
+            app.markNoise(!speaker.isNoise, speakers: [speaker.id], in: note)
+            if closeSheet { app.sheet = nil }
+        }
+        .disabled(note.state == .recording || app.busy[note.id] != nil)
+    }
+}

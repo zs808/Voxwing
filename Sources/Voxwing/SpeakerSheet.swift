@@ -5,6 +5,7 @@ struct SpeakerSheet: View {
     let app: Workspace
     let note: Meeting
     let speaker: Speaker
+    private let activityDetail: String?
     @State private var name: String
     @State private var remember = false
     @State private var contact: UUID?
@@ -40,11 +41,13 @@ struct SpeakerSheet: View {
         self.app = app
         self.note = note
         self.speaker = speaker
+        activityDetail = SpeakerActivity(note).stats[speaker.id]?.detail
         _name = State(initialValue: speaker.name)
     }
 
     var body: some View {
-        EditorSheet(title: speaker.label, icon: "person.crop.circle", action: merge == nil ? String(localized: "Save") : String(localized: "Merge…"),
+        EditorSheet(title: speaker.label, icon: speaker.isNoise ? "speaker.slash" : "person.crop.circle",
+                    action: speaker.isNoise ? String(localized: "Restore as speaker") : merge == nil ? String(localized: "Save") : String(localized: "Merge…"),
                     enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty), commit: submit) {
             if let sample {
                 HStack(alignment: .top, spacing: 10) {
@@ -62,7 +65,9 @@ struct SpeakerSheet: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     .background(Wing.color(speaker).opacity(0.09), in: .rect(cornerRadius: 12))
             }
-            if merge == nil {
+            if speaker.isNoise {
+                Hint(String(localized: "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved."))
+            } else if merge == nil {
                 if contact == nil, let guess = speaker.suggestedName {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -128,12 +133,22 @@ struct SpeakerSheet: View {
                     }
                 }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if note.speakers.count > 1 {
+            if !speaker.isNoise && note.speakers.contains(where: { $0.id != speaker.id && !$0.isNoise }) {
                 Divider()
                 Picker(String(localized: "Same person as"), selection: $merge) {
                     Text(String(localized: "Keep separate")).tag(String?.none)
-                    ForEach(note.speakers.filter { $0.id != speaker.id }) { person in
+                    ForEach(note.speakers.filter { $0.id != speaker.id && !$0.isNoise }) { person in
                         Text(person.label).tag(Optional(person.id))
+                    }
+                }
+            }
+            if !speaker.isNoise && merge == nil {
+                HStack {
+                    NoiseAction(app: app, note: note, speaker: speaker, closeSheet: true)
+                        .buttonStyle(.link).disabled(remember || preparing || name != speaker.name)
+                    Spacer()
+                    if let activityDetail {
+                        Text(activityDetail).font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -162,6 +177,11 @@ struct SpeakerSheet: View {
     }
 
     private func submit() {
+        if speaker.isNoise {
+            app.markNoise(false, speakers: [speaker.id], in: note)
+            app.sheet = nil
+            return
+        }
         if merge != nil { confirming = true; return }
         if remember { confirmingProfile = true; return }
         save()
@@ -226,7 +246,7 @@ struct LineSheet: View {
         EditorSheet(title: String(localized: "Edit transcript · ") + note.transcriptTime(phrase.start), icon: "quote.bubble",
                     enabled: !text.trimmed.isEmpty, commit: save) {
             Picker(String(localized: "Speaker"), selection: $speaker) {
-                ForEach(note.speakers) { Text($0.label).tag($0.id) }
+                ForEach(note.speakers.filter { !$0.isNoise || $0.id == phrase.speaker }) { Text($0.label).tag($0.id) }
                 Divider()
                 Text(String(localized: "New speaker…")).tag("")
             }

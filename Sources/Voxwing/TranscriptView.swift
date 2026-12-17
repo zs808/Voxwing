@@ -3,10 +3,17 @@ import SwiftUI
 
 extension Meeting {
     func transcriptLines(matching query: String, speaker: String?) -> [Utterance] {
+        transcriptLines(matching: query, speaker: speaker, activity: SpeakerActivity(self))
+    }
+
+    func transcriptLines(matching query: String, speaker: String?, activity: SpeakerActivity,
+                         group: SpeakerGroup = .voices) -> [Utterance] {
         let term = query.trimmed
-        if term.isEmpty && speaker == nil { return utterances }
+        let filterGroup = group != .all && (group != .voices || activity.count(.noise) > 0)
+        if term.isEmpty && speaker == nil && !filterGroup { return utterances }
         var matchesName: [String: Bool] = [:]
         return utterances.filter { line in
+            if filterGroup && !activity.includes(line.speaker, in: group) { return false }
             if let speaker, speaker != line.speaker { return false }
             if term.isEmpty { return true }
             if matchesName[line.speaker] == nil {
@@ -21,6 +28,8 @@ struct TranscriptView: View {
     @Bindable var app: Workspace
     let note: Meeting
     let live: LiveSession?
+    let activity: SpeakerActivity
+    @Binding var group: SpeakerGroup
     @State private var speaker: String?
     @State private var follow = true
     @State private var pointed: UUID?
@@ -28,6 +37,9 @@ struct TranscriptView: View {
     var body: some View {
         // Keep filtering outside the scroll reader and interim caption updates.
         let preview = app.previews[note.id]
+        let people = activity.members(group)
+        let selection = speaker.flatMap { id in people.contains { $0.id == id } ? id : nil }
+        let lines = preview == nil ? note.transcriptLines(matching: app.findText, speaker: selection, activity: activity, group: group) : []
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -41,14 +53,19 @@ struct TranscriptView: View {
                 if preview != nil {
                     Label(String(localized: "Transcript preview"), systemImage: "waveform")
                         .font(.callout).foregroundStyle(.secondary)
-                } else if !note.speakers.isEmpty {
-                    Picker(String(localized: "Filter speaker"), selection: $speaker) {
-                        Text(String(format: String(localized: "All labels (%@)"), note.speakers.count.formatted()))
+                } else if !people.isEmpty {
+                    Picker(String(localized: "Filter speaker"), selection: Binding(get: { selection }, set: { speaker = $0 })) {
+                        Text(String(format: String(localized: "All labels (%@)"), people.count.formatted()))
                             .tag(String?.none)
-                        ForEach(note.speakers) { Text($0.label).tag(Optional($0.id)) }
+                        ForEach(people) { Text($0.label).tag(Optional($0.id)) }
                     }.labelsHidden().frame(maxWidth: 150)
                         .help(String(localized: "Labels keep their original numbers after a merge."))
-                    SmallAction(title: String(localized: "Copy transcript"), symbol: "doc.on.doc") { app.copy(note.export(.text)) }
+                    SmallAction(title: lines.count == note.utterances.count ? String(localized: "Copy transcript")
+                                : String(localized: "Copy visible transcript"), symbol: "doc.on.doc") {
+                        var copy = note
+                        copy.utterances = lines
+                        app.copy(copy.export(.text))
+                    }.disabled(lines.isEmpty)
                 }
             }.padding(.vertical, 11)
             if let preview {
@@ -77,16 +94,14 @@ struct TranscriptView: View {
                         }.buttonStyle(.link).fixedSize()
                     }.font(.callout).padding(.bottom, 9)
                 }
-                transcript
+                transcript(lines)
             }
         }
-        .onChange(of: note.speakers) { _, _ in
-            if let speaker, note.speaker(speaker) == nil { self.speaker = nil }
-        }
+        .onChange(of: group) { _, _ in speaker = nil }
+        .onChange(of: people) { _, _ in if selection == nil { speaker = nil } }
     }
 
-    private var transcript: some View {
-        let lines = note.transcriptLines(matching: app.findText, speaker: speaker)
+    private func transcript(_ lines: [Utterance]) -> some View {
         return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -100,6 +115,12 @@ struct TranscriptView: View {
                                 Button(String(localized: "Transcribe…")) { app.sheet = .transcribe(note.id) }.buttonStyle(.glassProminent)
                                     .disabled(app.busy[note.id] != nil)
                             }.padding(.top, 40)
+                        } else if group == .voices && activity.count(.noise) > 0 && activity.count(.voices) == 0 {
+                            ContentUnavailableView {
+                                Label(String(localized: "All speakers are marked as noise."), systemImage: "speaker.slash")
+                            } actions: {
+                                Button(String(localized: "Show noise")) { group = .noise }
+                            }
                         } else {
                             ContentUnavailableView(note.utterances.isEmpty ? String(localized: "No transcript") : String(localized: "No results"),
                                                    systemImage: "text.magnifyingglass")
@@ -139,6 +160,9 @@ struct TranscriptView: View {
     private func focus(_ reader: ScrollViewProxy) {
         if let id = app.revealLine {
             speaker = nil
+            if let line = note.utterances.first(where: { $0.id == id }) {
+                group = activity.revealing(line.speaker, from: group)
+            }
             app.revealLine = nil
             pointed = id
             Task { @MainActor in
@@ -214,6 +238,9 @@ private struct TranscriptLine: View {
             Button(String(localized: "Copy")) { app.copy(line.text) }
             Button(String(localized: "Edit…")) { app.sheet = .editLine(note.id, line.id) }
                 .disabled(app.busy[note.id] != nil || note.state == .recording)
+            if let person = note.speaker(line.speaker) {
+                NoiseAction(app: app, note: note, speaker: person)
+            }
             Button(String(localized: "Add to my notes")) {
                 app.change(note.id) { note in
                     if !note.notes.isEmpty { note.notes += "\n" }

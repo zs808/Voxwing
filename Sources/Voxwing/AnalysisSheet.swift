@@ -32,6 +32,11 @@ struct AnalysisSheet: View {
     private var needsReplacement: Bool { transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty) }
     private var speechReady: Bool { app.preferences.parakeet ? app.installed.contains(.parakeet) : app.speechStatus == .installed }
 
+    private var hasSpeech: Bool {
+        let noise = note.noiseIDs
+        return note.utterances.contains { !noise.contains($0.speaker) }
+    }
+
     private var valid: Bool {
         if app.demo && (transcribe || provider != .extracts) { return false }
         if !transcribe && !choice.useModelTitle && choice.title != choice.originalTitle {
@@ -43,14 +48,14 @@ struct AnalysisSheet: View {
         if provider.supportsAudio && selectedModel.trimmed.isEmpty { return false }
         if provider.editableEndpoint && endpoint.baseURL.trimmed.isEmpty { return false }
         if transcribe || choice.mode == .audio { return !note.tracks.isEmpty }
-        return !note.utterances.isEmpty || !note.notes.trimmed.isEmpty && (choice.includeNotes || provider == .extracts)
+        return hasSpeech || !note.notes.trimmed.isEmpty && (choice.includeNotes || provider == .extracts)
     }
 
     private var payload: String {
         if transcribe { return String(localized: "recorded audio from each track") }
         var values: [String] = []
         if choice.mode == .audio { values.append(String(localized: "recorded audio")) }
-        if !note.utterances.isEmpty { values.append(String(localized: "transcript with speaker codes")) }
+        if hasSpeech { values.append(String(localized: "transcript with speaker codes")) }
         if choice.includeNotes && !note.notes.trimmed.isEmpty { values.append(String(localized: "my notes")) }
         return values.formatted(.list(type: .and))
     }
@@ -121,6 +126,11 @@ struct AnalysisSheet: View {
                       ? String(localized: "Use only a trusted server that runs your model locally.") : String(localized: "Processed on this Mac."),
                       systemImage: "lock.shield").foregroundStyle(.secondary)
             }
+            if !transcribe && !note.noiseIDs.isEmpty {
+                Hint(choice.mode == .audio
+                     ? String(localized: "The transcript skips marked noise. The original audio still includes it.")
+                     : String(localized: "The recap includes main and occasional speakers. Marked noise is excluded."))
+            }
             if needsReplacement {
                 Toggle(String(localized: "Replace the transcript, speakers and summary. Keep one previous version."), isOn: $replace)
                     .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
@@ -128,7 +138,7 @@ struct AnalysisSheet: View {
                 Text(String(localized: "You can restore the previous summary from the meeting menu."))
                     .foregroundStyle(.secondary).font(.callout)
             }
-            if !transcribe && note.utterances.isEmpty && choice.mode != .audio && note.notes.trimmed.isEmpty {
+            if !transcribe && !hasSpeech && choice.mode != .audio && note.notes.trimmed.isEmpty {
                 Text(String(localized: "Add notes, transcribe the audio, or choose a model that supports audio."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

@@ -4,7 +4,8 @@ import Foundation
 /// Every proposed commitment, question and decision keeps its original source.
 public enum LocalExtract {
     public static func recap(for meeting: Meeting) -> Recap {
-        let eligible = meeting.utterances.filter { line in
+        let source = meeting.recapSource
+        let eligible = source.utterances.filter { line in
             line.text.trimmed.count > 6 || line.text.unicodeScalars.contains { $0.properties.isIdeographic }
         }
         var result: [RecapItem] = []
@@ -48,6 +49,7 @@ public enum LocalExtract {
             result = examples.map { RecapItem(kind: .topic, body: String($0.text.prefix(550)), citation: $0.id) }
         }
         var recap = Recap(overview: overview, items: result, generatedBy: String(localized: "Local excerpts"))
+        recap.validateMentions(allowed: Set(source.speakers.map(\.id)))
         recap.includesNotes = eligible.isEmpty && !overview.isEmpty
         return recap
     }

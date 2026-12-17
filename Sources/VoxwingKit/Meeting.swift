@@ -21,12 +21,18 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     public var voiceSuggestion: Bool?
     public var color: Int
     public var isMe: Bool
+    // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
+    private var markedNoise: Bool?
+    public var isNoise: Bool {
+        get { markedNoise == true }
+        set { markedNoise = newValue ? true : nil }
+    }
 
     public var label: String {
         if !name.isEmpty { return name }
         return isMe ? String(localized: "You") : String(format: String(localized: "Speaker %@"), "\(color + 1)")
     }
-    public var needsName: Bool { name.isEmpty && !isMe }
+    public var needsName: Bool { name.isEmpty && !isMe && !isNoise }
     public var token: String { "[[\(id)]]" }
 
     public init(id: String, name: String, color: Int, isMe: Bool = false) {
@@ -130,6 +136,22 @@ public struct Recap: Codable, Equatable, Sendable {
         self.items = items
         self.generatedBy = generatedBy
         createdAt = Date()
+    }
+
+    /// Generated text is later rendered against the full meeting. A guessed
+    /// code or a literal token in a quote must not link back to excluded noise.
+    public mutating func validateMentions(allowed: Set<String>) {
+        func validated(_ text: String) -> String {
+            guard text.contains("[[") else { return text }
+            return text.replacing(/\[\[(p[0-9]+)\]\]/) { match in
+                allowed.contains(String(match.output.1)) ? String(match.output.0) : String(localized: "Unknown speaker")
+            }
+        }
+        overview = validated(overview)
+        for i in items.indices {
+            items[i].body = validated(items[i].body)
+            items[i].due = validated(items[i].due)
+        }
     }
 }
 
@@ -238,6 +260,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func speaker(_ id: String) -> Speaker? { speakers.first { $0.id == id } }
+    public var noiseIDs: Set<String> { Set(speakers.lazy.filter(\.isNoise).map(\.id)) }
+
+    /// Keep the same speaker codes, timestamps and utterance IDs for citations.
+    /// Only a manual noise mark affects recaps, never a temporary view filter.
+    public var recapSource: Meeting {
+        let ignored = noiseIDs
+        guard !ignored.isEmpty else { return self }
+        var source = self
+        source.speakers.removeAll(where: \.isNoise)
+        source.utterances.removeAll { ignored.contains($0.speaker) }
+        return source
+    }
     public func label(_ id: String) -> String { speaker(id)?.label ?? String(localized: "Unknown") }
     public func citation(_ item: RecapItem) -> Utterance? {
         guard let id = item.citation else { return nil }
@@ -295,7 +329,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func mergeSpeaker(_ source: String, into destination: String) {
-        guard source != destination, let old = speaker(source), let new = speaker(destination) else { return }
+        guard source != destination, let old = speaker(source), let new = speaker(destination),
+              !old.isNoise, !new.isNoise else { return }
         func replace(_ recap: inout Recap) {
             recap.overview = recap.overview.replacingOccurrences(of: old.token, with: new.token)
             for index in recap.items.indices {

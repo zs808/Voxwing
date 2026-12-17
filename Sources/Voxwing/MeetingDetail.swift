@@ -22,12 +22,15 @@ struct MeetingDetail: View {
         let job: RecordingWorkflow
     }
     @State private var replacement: Replacement?
+    @State private var speakerGroup: SpeakerGroup = .voices
     private var live: LiveSession? { app.session?.id == note.id ? app.session : nil }
     private var busy: Bool { app.busy[note.id] != nil }
 
     var body: some View {
+        let activity = SpeakerActivity(note, preview: app.previews[note.id] != nil)
+        let group = Binding(get: { activity.resolved(speakerGroup) }, set: { speakerGroup = $0 })
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(.bottom, 16)
+            header(activity, group: group).padding(.bottom, 16)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     tabs
@@ -50,7 +53,7 @@ struct MeetingDetail: View {
             Group {
                 switch app.tab {
                 case .summary: SummaryView(app: app, note: note)
-                case .transcript: TranscriptView(app: app, note: note, live: live)
+                case .transcript: TranscriptView(app: app, note: note, live: live, activity: activity, group: group)
                 case .notes: Notepad(app: app, note: note, live: live)
                 case .ask: AskView(app: app, note: note)
                 }
@@ -61,6 +64,7 @@ struct MeetingDetail: View {
         }
         .padding(.horizontal, 30).padding(.top, 18)
         .frame(maxWidth: 925, maxHeight: .infinity)
+        .onChange(of: activity.groups) { _, _ in speakerGroup = activity.resolved(speakerGroup) }
         .confirmationDialog(String(localized: "Replace the saved transcript and summary?"),
                             isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
                             titleVisibility: .visible, presenting: replacement) { plan in
@@ -107,7 +111,7 @@ struct MeetingDetail: View {
         .buttonStyle(.glass).controlSize(.large).fixedSize().help(job.help).disabled(busy)
     }
 
-    private var header: some View {
+    private func header(_ activity: SpeakerActivity, group: Binding<SpeakerGroup>) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 11) {
                 SourceBadge(note: note, size: 43)
@@ -140,14 +144,7 @@ struct MeetingDetail: View {
                 }
             }
             if !note.speakers.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 7) {
-                        ForEach(note.speakers) { SpeakerButton(note: note, id: $0.id, app: app) }
-                        if note.speakers.contains(where: \.needsName) && live == nil && !busy {
-                            Text(String(localized: "Click a speaker to name them")).font(.caption).foregroundStyle(.secondary).padding(.leading, 3)
-                        }
-                    }.padding(.vertical, 1)
-                }.scrollIndicators(.hidden)
+                SpeakerStrip(app: app, note: note, activity: activity, group: group)
             }
         }
     }
