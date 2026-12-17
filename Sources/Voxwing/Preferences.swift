@@ -138,6 +138,11 @@ struct Preferences: Codable, Equatable {
     var parakeet = false
     var speakerSeparation = false
     var matchVoices = false
+    private var learnOnConfirmation: Bool?
+    var learnVoices: Bool {
+        get { learnOnConfirmation ?? true }
+        set { learnOnConfirmation = newValue }
+    }
     var removeEcho = false
     var lifetime = AudioLifetime.keep
     var writer: Writer = .extracts

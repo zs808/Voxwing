@@ -1110,3 +1110,16 @@
 "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept." = "此设置也适用于已有录音。整理副本引用的原件和待确认拆分建议的录音会保留。";
 "Speaker merge skipped. Install speaker recognition in Settings." = "未合并说话人，需先在设置中安装本机说话人识别模型。";
 "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply." = "沿用现有转写，仅向 %@ 发送简短语音片段来合并说话人，可能产生费用。";
+"Learning from your confirmation" = "正在从确认的发言中学习";
+"Name saved. No new reliable voice sample." = "已保存姓名，本次没有可用的新声纹。";
+"Updated %@’s voiceprint on this Mac." = "已更新 %@ 的本机声纹。";
+"Name saved. Couldn’t update the voiceprint." = "已保存姓名，声纹未能更新。";
+"Improve %@’s local voiceprint with this speech" = "用本次发言完善 %@ 的本机声纹";
+"Only clear speech is used. Undo the update in Voices → Edit." = "只使用清晰的独立发言，可在「声纹 → 编辑」中撤销。";
+"Learn from confirmed speakers on this Mac" = "在本机从已确认的发言中学习";
+"When you confirm a contact, keep up to six recent voiceprints for that person. No new audio is stored." = "确认联系人时，每人最多保留最近 6 次学习的声纹，不另存录音。";
+"Learned · %@" = "已学习 %@ 次";
+"Keep" = "保留";
+"Undo last update" = "撤销上次学习";
+"Clear learned samples" = "清除学习记录";
+"Original samples and reference audio are kept when clearing learned samples." = "清除学习记录会保留原始样本和参考声音。";

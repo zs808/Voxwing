@@ -163,7 +163,7 @@ extension Workspace {
             }
             try validateWorkflowSource(source)
             guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
-            guard !matched || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+            guard !matched || (contacts.sameEnrollments(as: knownVoices) && preferences.matchVoices) else { throw WorkflowError.edited }
             updateTranscript(id, draft, replacing: job.replace, complete: false, createExcerpt: false)
             guard !dirty.contains(id) else { throw WorkflowError.unsaved }
         }
@@ -180,7 +180,7 @@ extension Workspace {
             let draft = try await refineModelDraft(note, draft: raw, settings: options, cues: cues, separate: cluster)
             try validateWorkflowSource(note)
             matched = cluster && matching
-            guard !matched || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+            guard !matched || (contacts.sameEnrollments(as: knownVoices) && preferences.matchVoices) else { throw WorkflowError.edited }
             let changed = draft.utterances != note.utterances || draft.speakers != note.speakers
             updateTranscript(id, draft, complete: false, savePrevious: changed && !job.replace)
         } else if !job.transcribe, cluster {

@@ -287,6 +287,27 @@ import Testing
             let match = try await transcriber.rematch(heldOut, vault: vault, contacts: [contact])
             #expect(match.count == 1)
             #expect(match.speakers[0].suggestedName == contact.name && match.speakers[1].suggestedName == nil)
+
+            // Only an explicit confirmation may teach the local directory.
+            app.preferences.matchVoices = true
+            app.knownVoices = [contact]
+            heldOut.speakers = match.speakers
+            try #require(app.insert(heldOut))
+            try #require(app.canLearnVoice(in: heldOut))
+            try app.confirmSpeaker(heldOut.speakers[0], in: heldOut, name: contact.name, learn: contact)
+            await app.jobs[heldOut.id]?.value
+            let learned = try #require(app.knownVoices.first)
+            #expect(learned.corrections?.count == 1)
+            #expect(learned.samples == contact.samples)
+            #expect(learned.referenceMP3 == nil)
+            #expect(try vault.loadVoices() == [learned])
+            let edited = try #require(app.meeting(heldOut.id))
+            #expect(edited.speakers[0].name == contact.name)
+            #expect(edited.utterances == heldOut.utterances)
+            try app.confirmSpeaker(edited.speakers[0], in: edited, name: "Guest", learn: nil)
+            #expect(try vault.loadVoices() == [contact])
+            #expect(app.knownVoices == [contact])
+            #expect(app.meeting(parts[2].id) == parts[2])
         }
     }
 

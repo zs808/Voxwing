@@ -24,6 +24,51 @@ public enum VoiceMatcher {
         consensus(samples)?.center
     }
 
+    /// Check every new observation against the original enrollment, never
+    /// against our own predictions. Reject a plausible competing contact.
+    public static func correction(_ samples: [[Float]], for id: UUID, originals: [VoiceProfile]) -> [Float]? {
+        let byID = Dictionary(grouping: originals, by: \.id)
+        guard let original = byID[id], let anchor = pooled(original.map(\.embedding)),
+              let accepted = consensus(samples) else { return nil }
+        let query = accepted.center
+        let score = cosine(query, anchor)
+        guard score >= (accepted.indices.count > 1 ? 0.45 : 0.65) else { return nil }
+        for (other, profiles) in byID where other != id {
+            guard let center = pooled(profiles.map(\.embedding)) else { continue }
+            if score - cosine(query, center) < minimumLead { return nil }
+        }
+        return query
+    }
+
+    /// Only expand local name suggestions. A short montage or a learned
+    /// template must never independently assign or replace an identity.
+    public static func identify(_ samples: [[Float]], supplemental: [[Float]], enrolled: [VoiceProfile],
+                                profiles: [VoiceProfile]) -> (id: UUID, score: Float)? {
+        guard let primary = pooled(samples) else { return nil }
+        let original = matchSamples(samples, profiles: enrolled)
+        let learned = matchSamples(samples, profiles: profiles)
+        if let original {
+            if let learned, learned.id != original.id { return nil }
+            return original
+        }
+        // New suggestions need a clear lead against the original directory
+        // even before adding the shorter turns or corrections.
+        let centers = Dictionary(grouping: enrolled, by: \.id).compactMapValues { pooled($0.map(\.embedding)) }
+        let ranked = centers.map { (id: $0.key, score: cosine(primary, $0.value)) }.sorted { $0.score > $1.score }
+        guard let anchor = ranked.first, anchor.score >= 0.50,
+              anchor.score - (ranked.dropFirst().first?.score ?? -1) >= minimumLead else { return nil }
+        if let learned {
+            guard learned.id == anchor.id else { return nil }
+            if learned.score >= 0.70 { return learned }
+        }
+        guard !supplemental.isEmpty, let group = consensus(samples + supplemental),
+              group.indices.contains(where: { $0 < samples.count }),
+              group.indices.contains(where: { $0 >= samples.count }),
+              let combined = matchSamples([group.center], profiles: profiles),
+              combined.id == anchor.id, combined.score >= 0.70 else { return nil }
+        return combined
+    }
+
     /// Only coalesce fragments if they independently clear the stronger
     /// identification threshold and also sound like each other. A directory
     /// containing just one attendee must not pull every guest into that group.

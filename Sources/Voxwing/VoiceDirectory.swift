@@ -81,6 +81,9 @@ struct VoiceDirectory: View {
                                 Text(person.samples.count == 1 ? String(localized: "1 voice sample") :
                                      String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
                                 Text(person.enrolled, style: .date)
+                                if let count = person.corrections?.count, count > 0 {
+                                    Text(String(format: String(localized: "Learned · %@"), count.formatted()))
+                                }
                                 if person.referenceMP3 != nil {
                                     Text(String(localized: "Voice reference"))
                                 } else {
@@ -128,6 +131,8 @@ struct VoiceDirectory: View {
     }
 }
 
+enum CorrectionChange { case keep, undo, clear }
+
 struct VoiceContactEditor: View {
     let app: Workspace
     let original: KnownVoice
@@ -135,6 +140,7 @@ struct VoiceContactEditor: View {
     @State private var name: String
     @State private var department: String
     @State private var removeReference = false
+    @State private var correctionChange: CorrectionChange = .keep
     @State private var error = ""
 
     init(app: Workspace, original: KnownVoice) {
@@ -161,6 +167,14 @@ struct VoiceContactEditor: View {
                 Toggle(String(localized: "Delete the voice reference and keep local voiceprints"), isOn: $removeReference)
                     .toggleStyle(.checkbox)
             }
+            if let count = original.corrections?.count, count > 0 {
+                Picker(String(format: String(localized: "Learned · %@"), count.formatted()), selection: $correctionChange) {
+                    Text(String(localized: "Keep")).tag(CorrectionChange.keep)
+                    Text(String(localized: "Undo last update")).tag(CorrectionChange.undo)
+                    if count > 1 { Text(String(localized: "Clear learned samples")).tag(CorrectionChange.clear) }
+                }
+                Hint(String(localized: "Original samples and reference audio are kept when clearing learned samples."))
+            }
             Hint(String(localized: "Changes apply to future matches. Confirmed names in past meetings stay unchanged."))
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
             HStack {
@@ -168,7 +182,8 @@ struct VoiceContactEditor: View {
                 Button(String(localized: "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(String(localized: "Save")) {
                     do {
-                        try app.editVoice(original, name: name, department: department, removeReference: removeReference)
+                        try app.editVoice(original, name: name, department: department, removeReference: removeReference,
+                                          corrections: correctionChange)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }.disabled(name.trimmed.isEmpty).keyboardShortcut(.defaultAction)
@@ -178,13 +193,19 @@ struct VoiceContactEditor: View {
 }
 
 extension Workspace {
-    func editVoice(_ original: KnownVoice, name: String, department: String, removeReference: Bool = false) throws {
+    func editVoice(_ original: KnownVoice, name: String, department: String, removeReference: Bool = false,
+                   corrections: CorrectionChange = .keep) throws {
         guard !screenLocked, let vault, !voiceStorageError, let name = name.nonEmpty,
               let index = knownVoices.firstIndex(of: original) else { throw WorkflowError.edited }
         var updated = knownVoices
         updated[index].name = String(name.prefix(120))
         updated[index].department = String(department.trimmed.prefix(80)).nonEmpty
         if removeReference { updated[index].referenceMP3 = nil }
+        switch corrections {
+        case .keep: break
+        case .undo: updated[index].undoCorrection()
+        case .clear: updated[index].corrections = nil
+        }
         try vault.saveVoices(updated)
         knownVoices = updated
     }
@@ -260,7 +281,7 @@ extension Workspace {
             let contacts = settings.matchVoices && preferences.matchVoices ? knownVoices : []
             merges = try await FileTranscriber(voices: voices).alignRecording(source, vault: vault, speakerLimit: speakerLimit,
                 enhanced: enhanced, contacts: contacts)
-            guard installed.contains(.speakers), contacts.isEmpty || (preferences.matchVoices && contacts == knownVoices)
+            guard installed.contains(.speakers), contacts.isEmpty || (preferences.matchVoices && contacts.sameEnrollments(as: knownVoices))
             else { throw WorkflowError.edited }
         case .astra(let engine):
             let result = try await compareWithAstra(source, engine: engine, vault: vault, speakerLimit: speakerLimit,
@@ -296,10 +317,13 @@ extension Workspace {
             let result = try await FileTranscriber(voices: voices).rematch(source, vault: vault, contacts: contacts,
                 enhanced: settings.workflow.voicesEnhanced, keepingSuggestions: true)
             try Task.checkCancellation()
-            guard !screenLocked, contacts == knownVoices, preferences.matchVoices,
+            guard !screenLocked, contacts.sameEnrollments(as: knownVoices), preferences.matchVoices,
                   let current = meeting(id), current.speakers == source.speakers, current.utterances == source.utterances,
-                  current.voiceContactIDs == source.voiceContactIDs else { throw WorkflowError.edited }
-            if result.count > 0 { change(id) { $0.speakers = result.speakers } }
+                  current.voiceContactIDs == source.voiceContactIDs, current.tracks == source.tracks,
+                  current.recordingEdit == source.recordingEdit else { throw WorkflowError.edited }
+            // A change to learned evidence invalidates only the pending
+            // suggestions. Let the rest of this meeting's workflow finish.
+            if result.count > 0, contacts == knownVoices { change(id) { $0.speakers = result.speakers } }
         } catch let error as WorkflowError { throw error }
         catch {
             try Task.checkCancellation()
@@ -318,7 +342,8 @@ extension Workspace {
             guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
                   contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,
                   current.utterances == note.utterances, current.tracks == note.tracks,
-                  current.voiceContactIDs == note.voiceContactIDs else { throw WorkflowError.edited }
+                  current.recordingEdit == note.recordingEdit, current.voiceContactIDs == note.voiceContactIDs
+            else { throw WorkflowError.edited }
             change(id) { $0.speakers = result.speakers }
             notify(String(format: String(localized: "%@ voice matches. Review suggestions in the transcript."), "\(result.count)"))
         }

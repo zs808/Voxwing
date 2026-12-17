@@ -239,6 +239,9 @@ private struct VoiceSettings: View {
         Section {
             Toggle(String(localized: "Suggest names from saved voices"), isOn: $app.preferences.matchVoices)
             Hint(String(localized: "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them."))
+            Toggle(String(localized: "Learn from confirmed speakers on this Mac"), isOn: $app.preferences.learnVoices)
+                .disabled(!app.preferences.matchVoices)
+            Hint(String(localized: "When you confirm a contact, keep up to six recent voiceprints for that person. No new audio is stored."))
             if !app.installed.contains(.speakers) { Hint(String(localized: "Install speaker recognition in Settings first.")) }
         }
         VoiceDirectory(app: app)

@@ -70,7 +70,13 @@ public actor VoiceEngine {
     /// A reviewed time range is better evidence than re-clustering the whole
     /// meeting. Read only these parts of the saved track, in memory.
     public func voiceSamples(_ file: URL, ranges: [Range<Double>]) async throws -> [[Float]?] {
-        guard !ranges.isEmpty else { return [] }
+        try await voiceSamples(file, groups: ranges.map { [$0] })
+    }
+
+    /// A short-turn probe concatenates only the selected speaker's solo
+    /// intervals. Gaps, other speakers and padding never count as evidence.
+    public func voiceSamples(_ file: URL, groups: [[Range<Double>]]) async throws -> [[Float]?] {
+        guard !groups.isEmpty else { return [] }
         let directory = try beginReading(.speakers)
         defer { readers[.speakers, default: 0] -= 1 }
         let input = try AVAudioFile(forReading: file)
@@ -84,16 +90,23 @@ public actor VoiceEngine {
         let manager = OfflineDiarizerManager(config: config)
         manager.initialize(models: try LocalDiarizer.load(directory))
         var result: [[Float]?] = []
-        for range in ranges {
+        for group in groups {
             try Task.checkCancellation()
-            let start = range.lowerBound
-            let length = min(10, range.upperBound - start, Double(input.length) / rate - start)
-            guard start >= 0, length >= 3,
-                  let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(length * rate))
-            else { result.append(nil); continue }
-            input.framePosition = AVAudioFramePosition(start * rate)
-            try input.read(into: buffer)
-            let audio = try converter.resampleBuffer(buffer)
+            var audio: [Float] = []
+            var end = 0.0
+            for range in group {
+                let start = range.lowerBound
+                let length = min(10 - Double(audio.count) / 16_000, range.upperBound - start, Double(input.length) / rate - start)
+                guard start.isFinite, start >= end, length > 0, length * rate >= 1,
+                      let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(length * rate))
+                else { continue }
+                input.framePosition = AVAudioFramePosition(start * rate)
+                try input.read(into: buffer)
+                audio += try converter.resampleBuffer(buffer).prefix(160_000 - audio.count)
+                end = range.upperBound
+                if audio.count >= 160_000 { break }
+            }
+            guard audio.count >= 48_000 else { result.append(nil); continue }
             do {
                 let analysis = try await manager.process(audio: audio)
                 let candidates = (analysis.chunkEmbeddings ?? []).filter { $0.endTimeSeconds - $0.startTimeSeconds >= 2 }

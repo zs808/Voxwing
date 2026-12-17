@@ -8,6 +8,21 @@ struct SpeakerSheet: View {
     private let activityDetail: String?
     @State private var name: String
     @State private var remember = false
+    @State private var selectedPerson: UUID?
+    @State private var learn = true
+    private var roster: [KnownVoice] { note.matchingContacts(app.knownVoices) }
+    private var learningTarget: KnownVoice? {
+        guard !remember, !preparing, app.canLearnVoice(in: note),
+              selectedPerson != nil || name.trimmed != speaker.name,
+              let person = VoiceLearning.contact(named: name, selected: selectedPerson, in: roster)
+        else { return nil }
+        return person
+    }
+
+    private func choose(_ label: String, person: UUID? = nil) {
+        name = label
+        selectedPerson = person
+    }
     @State private var contact: UUID?
     @State private var department = ""
     @State private var saveReference = false
@@ -48,11 +63,15 @@ struct SpeakerSheet: View {
             if let sample {
                 HStack(alignment: .top, spacing: 10) {
                     if !note.tracks.isEmpty {
-                        Button(playing && app.player.playing ? String(localized: "Pause") : String(localized: "Listen"),
-                               systemImage: playing && app.player.playing ? "pause.fill" : "play.fill") {
+                        Button {
                             if playing && app.player.playing { app.player.pause(); playing = false }
                             else { app.play(note, from: sample.start, for: min(12, max(2, sample.end - sample.start))); playing = true }
-                        }.labelStyle(.iconOnly).buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                        } label: {
+                            Label(playing && app.player.playing ? String(localized: "Pause") : String(localized: "Listen"),
+                                  systemImage: playing && app.player.playing ? "pause.fill" : "play.fill")
+                                .labelStyle(.iconOnly).foregroundStyle(.white).frame(width: 30, height: 30)
+                                .background(Circle().fill(Color.indigo)).contentShape(Circle())
+                        }.buttonStyle(.plain)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("“" + sample.text + "”").lineLimit(4).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
@@ -73,22 +92,34 @@ struct SpeakerSheet: View {
                             }
                         }
                         Spacer()
-                        Button(String(localized: "Use name")) { name = guess }.buttonStyle(.glass)
+                        Button(String(localized: "Use name")) { choose(guess) }.buttonStyle(.glass)
                     }
                 }
-                TextField(speaker.isMe ? String(localized: "You") : String(localized: "Speaker name"), text: $name).textFieldStyle(.roundedBorder)
+                TextField(speaker.isMe ? String(localized: "You") : String(localized: "Speaker name"),
+                          text: Binding(get: { name }, set: { choose($0) })).textFieldStyle(.roundedBorder)
                     .controlSize(.large).accessibilityLabel(String(localized: "Speaker name"))
                     .disabled(contact != nil)
                 let choices = app.nameOptions(for: note)
                 if !choices.isEmpty && contact == nil {
                     Menu(String(localized: "Choose a name")) {
-                        ForEach(choices, id: \.self) { person in
-                            Button(person) { name = person }
+                        ForEach(roster.sorted { $0.displayName < $1.displayName }) { person in
+                            Button(person.displayName) { choose(person.name, person: person.id) }
+                        }
+                        let other = choices.filter { label in !roster.contains { $0.name == label } }
+                        if !roster.isEmpty && !other.isEmpty { Divider() }
+                        ForEach(other, id: \.self) { person in
+                            Button(person) { choose(person) }
                         }
                     }.fixedSize()
                 }
+                if let target = learningTarget {
+                    Toggle(String(format: String(localized: "Improve %@’s local voiceprint with this speech"), target.displayName),
+                           isOn: $learn).toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+                }
                 VStack(alignment: .leading, spacing: 5) {
-                    if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
+                    if learningTarget != nil && learn {
+                        Text(String(localized: "Only clear speech is used. Undo the update in Voices → Edit."))
+                    } else if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
                         Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
                     } else if vector != nil && !app.voiceStorageError {
                         Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
@@ -156,7 +187,11 @@ struct SpeakerSheet: View {
         .confirmationDialog(String(localized: "Combine these speakers throughout this meeting?"), isPresented: $confirming, titleVisibility: .visible) {
             if let merge {
                 Button(String(format: String(localized: "Merge into %@"), "\(note.label(merge))"), role: .destructive) {
+                    let affected = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
                     app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
+                    if app.meeting(note.id)?.speaker(speaker.id) == nil {
+                        app.retireLearning(in: note.id, lines: affected, name: note.speaker(merge)?.name)
+                    }
                     app.vectors[note.id]?[speaker.id] = nil
                     app.vectors[note.id]?[merge] = nil
                     app.sheet = nil
@@ -198,6 +233,7 @@ struct SpeakerSheet: View {
         if remember {
             guard let vector, !app.screenLocked else { return }
             do {
+                try app.validateSpeaker(speaker, in: note)
                 var audio: Data?
                 if saveReference {
                     guard canSaveReference, let sample, let vault = app.vault, let current = app.meeting(note.id),
@@ -210,7 +246,11 @@ struct SpeakerSheet: View {
             }
             catch { app.report(error); return }
         }
-        app.change(note.id) { $0.rename(speaker.id, to: name) }
+        do {
+            try app.confirmSpeaker(speaker, in: note, name: name, selected: remember ? contact : selectedPerson,
+                                   learn: learn ? learningTarget : nil)
+        }
+        catch { app.report(error); return }
         app.sheet = nil
     }
 }
@@ -257,6 +297,7 @@ struct LineSheet: View {
             note.utterances[index].edited = true
         }
         if speaker != phrase.speaker {
+            app.retireLearning(in: note.id, lines: [phrase.id])
             app.vectors[note.id]?[phrase.speaker] = nil
             app.vectors[note.id]?[speaker] = nil
         }

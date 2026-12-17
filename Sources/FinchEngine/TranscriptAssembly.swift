@@ -1,8 +1,38 @@
 import Foundation
 
 extension Collection where Element == KnownVoice {
-    public var voiceProfiles: [VoiceProfile] {
+    public var enrolledProfiles: [VoiceProfile] {
         flatMap { person in person.samples.map { VoiceProfile(id: person.id, embedding: $0) } }
+    }
+
+    public var voiceProfiles: [VoiceProfile] {
+        flatMap { person -> [VoiceProfile] in
+            var profiles = person.samples.map { VoiceProfile(id: person.id, embedding: $0) }
+            // Keep the entire correction history to one extra vote so a run
+            // of similar meetings cannot outweigh explicit enrollment.
+            if let learned = person.corrections, let center = VoiceMatcher.pooled(learned.map(\.vector)) {
+                profiles.append(VoiceProfile(id: person.id, embedding: center))
+            }
+            return profiles
+        }
+    }
+}
+
+extension KnownVoice {
+    /// Associate each vote with its meeting and sampled utterances. A
+    /// reusable speaker number such as p1 cannot identify an observation.
+    @discardableResult
+    public mutating func learn(from samples: [[Float]], source: UUID, lines: Set<UUID> = [],
+                               originals: [VoiceProfile]) -> Bool {
+        guard let vector = VoiceMatcher.correction(samples, for: id, originals: originals),
+              !self.samples.contains(vector) else { return false }
+        var history = corrections ?? []
+        guard !history.contains(where: {
+            $0.vector == vector || ($0.source == source && (lines.isEmpty || !$0.lines.isDisjoint(with: lines)))
+        }) else { return false }
+        history.append(Correction(source: source, lines: lines, vector: vector))
+        corrections = Array(history.suffix(6))
+        return true
     }
 }
 
@@ -197,7 +227,7 @@ public struct FileTranscriber: Sendable {
                     let voicesFile = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhancedVoices)
                     defer { voicesFile.cleanUp() }
                     let voicesURL = voicesFile.url
-                    analysis = try await voices.diarize(voicesURL, profiles: note.matchingContacts(profiles).voiceProfiles)
+                    analysis = try await voices.diarize(voicesURL, profiles: note.matchingContacts(profiles).enrolledProfiles)
                 } catch {
                     try Task.checkCancellation()
                     warnings.append(String(format: String(localized: "Speaker separation for %@ was unavailable. %@"), "\(label)", "\(error.localizedDescription)"))
@@ -206,7 +236,7 @@ public struct FileTranscriber: Sendable {
             identities[track] = analysis.speakers
             var lines = engine == nil && analysis.turns.isEmpty ? original : analysis.attribute(text)
             if engine == nil && !analysis.turns.isEmpty {
-                lines = analysis.alignModelLines(original, attributed: lines, profiles: note.matchingContacts(profiles).voiceProfiles)
+                lines = analysis.alignModelLines(original, attributed: lines, profiles: note.matchingContacts(profiles).enrolledProfiles)
             }
             if engine != nil && text.isEmpty {
                 warnings.append(String(localized: "No transcript for this track. Audio retained for review: ") + label)

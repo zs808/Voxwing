@@ -480,6 +480,24 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
+    /// One vote per explicitly confirmed speaker, independent of how long
+    /// they spoke. Never replace the original enrollment or reference audio.
+    public struct Correction: Codable, Equatable, Sendable {
+        public let source: UUID
+        public let lines: Set<UUID>
+        public let vector: [Float]
+        public init(source: UUID, lines: Set<UUID>, vector: [Float]) {
+            self.source = source
+            self.lines = lines
+            self.vector = vector
+        }
+
+        public func uses(_ meeting: UUID, lines changed: Set<UUID>) -> Bool {
+            source == meeting && !lines.isDisjoint(with: changed)
+        }
+    }
+
+    public var corrections: [Correction]?
     public let id: UUID
     public var name: String
     public var vector: [Float]
@@ -504,6 +522,11 @@ public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
     public mutating func appendSample(_ sample: [Float]) {
         guard !samples.contains(sample) else { return }
         additionalSamples = (additionalSamples ?? []) + [sample]
+    }
+
+    public mutating func undoCorrection() {
+        _ = corrections?.popLast()
+        if corrections?.isEmpty == true { corrections = nil }
     }
 }
 

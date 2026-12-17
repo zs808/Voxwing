@@ -195,7 +195,7 @@ extension Workspace {
                 if let plan {
                     let options = plan.primary.options
                     guard !demo, !screenLocked else { throw WorkflowError.unavailable }
-                    guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.contains))
+                    guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.containsEnrollment))
                     else { throw IntelligenceFailure.privacy }
                     do {
                         try await analyzeImport(id, options: options,
@@ -265,7 +265,7 @@ extension Workspace {
         try Task.checkCancellation()
         guard !screenLocked, let latest = meeting(id), !latest.localOnly, latest.utterances == raw.utterances,
               latest.speakers == raw.speakers, latest.recap == note.recap,
-              !match || (contacts == knownVoices && preferences.matchVoices) else { throw WorkflowError.edited }
+              !match || (contacts.sameEnrollments(as: knownVoices) && preferences.matchVoices) else { throw WorkflowError.edited }
         updateTranscript(id, draft, savePrevious: raw.utterances != draft.utterances || raw.speakers != draft.speakers)
         if !merges.isEmpty {
             change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }

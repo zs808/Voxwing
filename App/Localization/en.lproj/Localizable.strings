@@ -1110,3 +1110,16 @@
 "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept." = "Retention also applies to saved recordings. Originals used by edited copies or pending split suggestions are kept.";
 "Speaker merge skipped. Install speaker recognition in Settings." = "Speaker merge skipped. Install speaker recognition in Settings.";
 "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply." = "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply.";
+"Learning from your confirmation" = "Learning from your confirmation";
+"Name saved. No new reliable voice sample." = "Name saved. No new reliable voice sample.";
+"Updated %@’s voiceprint on this Mac." = "Updated %@’s voiceprint on this Mac.";
+"Name saved. Couldn’t update the voiceprint." = "Name saved. Couldn’t update the voiceprint.";
+"Improve %@’s local voiceprint with this speech" = "Improve %@’s local voiceprint with this speech";
+"Only clear speech is used. Undo the update in Voices → Edit." = "Only clear speech is used. Undo the update in Voices → Edit.";
+"Learn from confirmed speakers on this Mac" = "Learn from confirmed speakers on this Mac";
+"When you confirm a contact, keep up to six recent voiceprints for that person. No new audio is stored." = "When you confirm a contact, keep up to six recent voiceprints for that person. No new audio is stored.";
+"Learned · %@" = "Learned · %@";
+"Keep" = "Keep";
+"Undo last update" = "Undo last update";
+"Clear learned samples" = "Clear learned samples";
+"Original samples and reference audio are kept when clearing learned samples." = "Original samples and reference audio are kept when clearing learned samples.";

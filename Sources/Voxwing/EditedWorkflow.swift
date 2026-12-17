@@ -118,7 +118,7 @@ extension Workspace {
         run(joined.id, String(localized: "Running workflow")) { [self] in
             defer { referenceJobs.remove(joined.id) }
             try Task.checkCancellation()
-            guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.contains))
+            guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.containsEnrollment))
             else { throw IntelligenceFailure.privacy }
             try await processEditedRecording(joined, job: job, engine: audio, recapEngine: plan?.engine,
                                               recapWriter: plan?.options.writer,

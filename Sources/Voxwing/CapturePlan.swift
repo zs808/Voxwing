@@ -213,7 +213,7 @@ extension Workspace {
             try Task.checkCancellation()
             guard live.delivering, !screenLocked, meeting(id)?.utterances == note.utterances,
                   meeting(id)?.speakers == note.speakers, meeting(id)?.recap == note.recap,
-                  !local || !plan.options.matchVoices || (preferences.matchVoices && knownVoices == contacts)
+                  !local || !plan.options.matchVoices || (preferences.matchVoices && knownVoices.sameEnrollments(as: contacts))
             else { throw WorkflowError.edited }
             let changed = refined.utterances != note.utterances || refined.speakers != note.speakers
             updateTranscript(id, refined, complete: draft != nil, savePrevious: changed && !preserveLiveDraft)

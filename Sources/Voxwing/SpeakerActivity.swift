@@ -131,6 +131,9 @@ extension Workspace {
             }
         }
         if !dirty.contains(note.id) {
+            if value {
+                retireLearning(in: note.id, lines: Set(note.utterances.lazy.filter { ids.contains($0.speaker) }.map(\.id)))
+            }
             notify(value ? String(localized: "Marked as noise. Restore from Noise at any time.")
                    : String(localized: "Restored to speakers"))
         }

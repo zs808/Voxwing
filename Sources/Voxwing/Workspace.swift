@@ -128,7 +128,7 @@ final class Workspace {
     var launchFailure: String?
     var meetings: [Meeting] = []
     var knownVoices: [KnownVoice] = [] {
-        didSet { if knownVoices != oldValue { revokeVoiceRequests() } }
+        didSet { if !knownVoices.sameEnrollments(as: oldValue) { revokeVoiceRequests() } }
     }
     @ObservationIgnored var referenceJobs: Set<UUID> = []
     @ObservationIgnored var automaticWorkflowJobs: Set<UUID> = []

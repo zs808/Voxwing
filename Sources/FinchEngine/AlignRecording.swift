@@ -26,7 +26,7 @@ extension FileTranscriber {
     public func alignRecording(_ note: Meeting, vault: NotebookVault, speakerLimit: Int? = nil,
                                enhanced: Bool = false, contacts: [KnownVoice] = []) async throws -> [String: String] {
         var merges: [String: String] = [:]
-        let profiles = note.matchingContacts(contacts).voiceProfiles
+        let profiles = note.matchingContacts(contacts).enrolledProfiles
         for track in note.comparisonTracks {
             try Task.checkCancellation()
             let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)

@@ -43,18 +43,39 @@ extension FileTranscriber {
         let roster = note.matchingContacts(contacts)
         guard !roster.isEmpty else { return (speakers, 0) }
         let profiles = roster.voiceProfiles
+        let enrolled = roster.enrolledProfiles
         let eligible = speakers.indices.filter {
             speakers[$0].needsName && (!keepingSuggestions || speakers[$0].voiceSuggestion != true)
         }
         guard !eligible.isEmpty else { return (speakers, 0) }
-        let choices = EnrollmentClip.candidates(in: note, limit: 3)
-        let excerpts = eligible.flatMap { choices[speakers[$0].id] ?? [] }
-        let extracted = try await samples(for: note, vault: vault, excerpts: excerpts, enhanced: enhanced)
-        let bySpeaker = Dictionary(grouping: extracted, by: { $0.excerpt.speaker })
+        let probes = VoiceProbe.candidates(in: note, for: Set(eligible.map { speakers[$0].id }))
+        var bySpeaker: [String: [[Float]]] = [:]
+        var supplemental: [String: [[Float]]] = [:]
+        for track in note.tracks {
+            let items = probes.filter { $0.track == track }
+            guard !items.isEmpty else { continue }
+            let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { rendered.cleanUp() }
+            let vectors = try await voices.voiceSamples(rendered.url, groups: items.map(\.ranges))
+            for (item, vector) in zip(items, vectors) {
+                guard let vector else { continue }
+                if item.ranges.count == 1 {
+                    bySpeaker[item.speaker, default: []].append(vector)
+                } else {
+                    supplemental[item.speaker, default: []].append(vector)
+                }
+            }
+        }
         var count = 0
         for index in eligible {
-            let vectors = bySpeaker[speakers[index].id]?.map(\.vector) ?? []
-            guard let match = VoiceMatcher.matchSamples(vectors, profiles: profiles),
+            let vectors = bySpeaker[speakers[index].id] ?? []
+            if speakers[index].voiceSuggestion == true, !vectors.isEmpty {
+                speakers[index].suggestedName = nil
+                speakers[index].suggestionReason = nil
+                speakers[index].voiceSuggestion = nil
+            }
+            guard let match = VoiceMatcher.identify(vectors, supplemental: supplemental[speakers[index].id] ?? [],
+                                                    enrolled: enrolled, profiles: profiles),
                   let person = roster.first(where: { $0.id == match.id }) else { continue }
             speakers[index].suggestVoice(person, similarity: match.score)
             count += 1
