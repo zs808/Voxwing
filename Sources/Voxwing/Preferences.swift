@@ -91,6 +91,21 @@ enum DisplayTheme: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 }
 
+enum MeetingTitlePolicy: String, Codable, CaseIterable {
+    case keep, defaults, always
+
+    func generatesTitle(for note: Meeting) -> Bool {
+        switch self {
+        case .keep: false
+        case .always: true
+        case .defaults:
+            // Older imports didn't record the origin of a generic recorder filename.
+            note.calendarTitle == nil && (note.defaultTitle == true ||
+                (note.defaultTitle == nil && note.origin == .imported && note.title.trimmed.lowercased() == "audio"))
+        }
+    }
+}
+
 struct Preferences: Codable, Equatable {
     var processingWorkflow: ProcessingWorkflow?
     var finishedSetup = false
@@ -128,9 +143,10 @@ struct Preferences: Codable, Equatable {
     var writer: Writer = .extracts
     var template = NoteTemplate.automatic
     private var generateDefaultTitles: Bool?
-    var autoTitle: Bool {
-        get { generateDefaultTitles ?? false }
-        set { generateDefaultTitles = newValue }
+    private var savedTitlePolicy: MeetingTitlePolicy?
+    var titlePolicy: MeetingTitlePolicy {
+        get { savedTitlePolicy ?? (generateDefaultTitles == false ? .keep : .defaults) }
+        set { savedTitlePolicy = newValue }
     }
     var instructions = ""
     var language = ""

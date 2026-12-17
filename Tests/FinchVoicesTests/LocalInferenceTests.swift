@@ -5,6 +5,23 @@ import Testing
 
 /// This opt-in test only uses models that are already installed.
 struct LocalInferenceTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
+    func shortIndependentSamples() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "sample.wav")
+        _ = try makeRecording([
+            ("Samantha", "Friday morning sounds good to me. I will send the updated calendar to everyone after this meeting. Thank you for your time.")
+        ], at: url)
+        let engine = VoiceEngine()
+        let samples = try await engine.voiceSamples(url, ranges: [0..<5, 0..<1, 0..<10])
+        #expect(samples.count == 3)
+        #expect(samples[0]?.count == 256)
+        #expect(samples[1] == nil)
+        #expect(samples[2]?.count == 256)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_VOICE_FIXTURE"] == "local"))
     func englishFrenchMeeting() async throws {
         let engine = VoiceEngine()

@@ -1,6 +1,26 @@
 import FinchEngine
 import SwiftUI
 
+struct TitlePolicyPicker: View {
+    @Binding var policy: MeetingTitlePolicy
+    var showIcon = false
+    var body: some View {
+        Picker(selection: $policy) {
+            Text(String(localized: "Keep current title")).tag(MeetingTitlePolicy.keep)
+            Text(String(localized: "Replace default titles only")).tag(MeetingTitlePolicy.defaults)
+            Text(String(localized: "Retitle with each summary")).tag(MeetingTitlePolicy.always)
+        } label: {
+            HStack(spacing: 9) {
+                if showIcon {
+                    Image(systemName: "textformat").foregroundStyle(.tint).frame(width: 20).accessibilityHidden(true)
+                }
+                Text(String(localized: "Meeting title"))
+            }
+        }
+        .help(String(localized: "Applies to all model summaries. Retitling also replaces custom titles."))
+    }
+}
+
 /// One editor, three triggers. Only closed files enter the expensive audio pipeline.
 struct WorkflowSettings: View {
     @Bindable var app: Workspace
@@ -25,7 +45,7 @@ struct WorkflowSettings: View {
     private var liveSettings: some View {
         let enabled = app.preferences.liveCaptions
         let device = app.preferences.workflow.liveEngine == .device
-        let references = app.preferences.workflow.liveEngine == .codex && app.preferences.workflow.liveLabels
+        let references = !device && app.preferences.workflow.liveLabels
         return Group {
             Section {
                 toggle("captions.bubble", String(localized: "Live transcription"), $app.preferences.liveCaptions)
@@ -116,7 +136,6 @@ struct WorkflowSettings: View {
         let engine = usesLiveProvider ? app.preferences.workflow.liveEngine : value.engine
         let local = engine == .device || !enabled && !usesLiveProvider
         let localClustering = value.merge == .automatic || value.merge == .local
-        let matching = value.supportsMatching(using: local ? .device : engine)
         return Section {
             if stage == .after {
                 HStack {
@@ -156,7 +175,7 @@ struct WorkflowSettings: View {
                 }.disabled(!value.separate)
             }
             if canProcessText {
-                let available = value.separate && matching && app.preferences.matchVoices
+                let available = value.separate && app.preferences.matchVoices
                 toggle("person.crop.circle.badge.checkmark", String(localized: "Match saved voices"),
                        available ? file.match : .constant(false))
                     .disabled(!available)
@@ -166,6 +185,9 @@ struct WorkflowSettings: View {
                 toggle("sparkles", String(localized: "Summarize imported text"), file.summarize)
             } else if canProcessText {
                 toggle("sparkles", String(localized: "Meeting summary"), file.summarize)
+            }
+            if value.summarize && (canProcessText || stage == .imported) {
+                TitlePolicyPicker(policy: $app.preferences.titlePolicy, showIcon: true)
             }
         } header: {
             Text(String(localized: "Transcript and summary"))
@@ -179,7 +201,7 @@ struct WorkflowSettings: View {
                     Hint(String(localized: "Reuse live text when available. Otherwise transcribe the recording once."))
                 }
                 if canProcessText && value.separate {
-                    if matching && !app.preferences.matchVoices {
+                    if !app.preferences.matchVoices {
                         link(String(localized: "Enable voice matching in Voices"), .voices)
                     }
                     if local && !app.preferences.speakerSeparation || (local || localClustering) && !app.installed.contains(.speakers) {

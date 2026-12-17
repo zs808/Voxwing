@@ -69,6 +69,7 @@ extension Meeting {
             copy.shareWithAgents = false
             copy.removeHistoryForExport()
             copy.invitees = []
+            copy.voiceContactIDs = nil
             copy.calendarTitle = nil
             copy.warnings = []
             for index in copy.speakers.indices {

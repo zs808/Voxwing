@@ -237,6 +237,9 @@ struct MeetingMenu: View {
             if !note.tracks.isEmpty {
                 Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
                 if !note.utterances.isEmpty {
+                    Button(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
+                        app.sheet = .enrollVoices(note.id)
+                    }.disabled(app.demo || app.voiceStorageError)
                     Button(String(localized: "Align speakers across clips…"), systemImage: "person.2") {
                         app.sheet = .mergeSpeakers(note.id)
                     }.disabled(app.demo || note.speakers.count < 2)

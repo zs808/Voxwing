@@ -56,13 +56,15 @@ struct AnalysisChoice {
         template = preferences.template
         originalTitle = note?.title
         title = note?.title ?? ""
-        automaticTitle = preferences.autoTitle && note?.defaultTitle == true && note?.calendarTitle == nil
+        automaticTitle = note.map(preferences.titlePolicy.generatesTitle) ?? false
     }
 
     func apply(_ recap: Recap, to meeting: inout Meeting) {
         // A rename made in Meeting Details while the model was running wins.
         let replacement = useModelTitle ? recap.proposedTitle : (title == originalTitle ? nil : title.nonEmpty)
-        meeting.replaceRecap(recap, renamingTo: meeting.title == originalTitle ? replacement : nil)
+        let rename = meeting.title == originalTitle && replacement != nil && replacement != meeting.title
+        meeting.replaceRecap(recap, renamingTo: rename ? replacement : nil)
+        if rename { meeting.defaultTitle = false }
     }
 
     var mode: Disclosure {
@@ -142,11 +144,11 @@ extension Workspace {
         do {
             let plan = try choice.plan(in: preferences, contacts: knownVoices, speakersInstalled: installed.contains(.speakers))
             sheet = nil
-            processImports([source], plan: plan)
+            processImports([source], plan: plan, participants: choice.participants)
         } catch { report(error) }
     }
 
-    private func processImports(_ urls: [URL], plan: ImportPlan? = nil) {
+    private func processImports(_ urls: [URL], plan: ImportPlan? = nil, participants: MeetingParticipants = .init()) {
         guard hasBooted, !screenLocked, let vault else { return }
         let snapshot = plan?.primary.options ?? preferences.forWorkflow(preferences.workflow.imported)
         for source in urls where source.isFileURL {
@@ -160,6 +162,7 @@ extension Workspace {
                 continue
             }
             var note = Meeting(title: title, origin: .imported, appName: ext.uppercased())
+            participants.apply(to: &note, contacts: knownVoices)
             note.defaultTitle = true
             note.state = .interrupted
             guard insert(note) else { continue }
@@ -268,6 +271,7 @@ extension Workspace {
             change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
             vectors[id] = nil
         }
+        try await matchRemainingVoices(id, settings: options)
         guard flow.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
@@ -503,6 +507,7 @@ extension Workspace {
         guard let note = meeting(id) else { return }
         let options = settings ?? preferences.forWorkflow(preferences.workflow.file(for: note))
         try await completeLocalTranscript(id, cues: cues, options: options)
+        try await matchRemainingVoices(id, settings: options)
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
         if options.workflow.file(for: result).summarize, result.recap.isEmpty {

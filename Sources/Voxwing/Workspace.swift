@@ -39,7 +39,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
-    case importRecording(URL), mergeSpeakers(UUID)
+    case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }
@@ -411,6 +411,10 @@ final class Workspace {
 
     /// Reuse a spelling by hand. Prior labels alone never identify a voice.
     func nameOptions(for note: Meeting) -> [String] {
+        if note.voiceContactIDs != nil {
+            let names = note.invitees + note.matchingContacts(knownVoices).map(\.name)
+            return Set(names.compactMap(\.nonEmpty)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
         var choices = Set((note.invitees + knownVoices.map(\.name)).compactMap(\.nonEmpty))
         var recent = Set<String>()
         for meeting in meetings where meeting.id != note.id && !meeting.localOnly &&

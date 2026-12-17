@@ -67,6 +67,45 @@ public actor VoiceEngine {
         }
     }
 
+    /// A reviewed time range is better evidence than re-clustering the whole
+    /// meeting. Read only these parts of the saved track, in memory.
+    public func voiceSamples(_ file: URL, ranges: [Range<Double>]) async throws -> [[Float]?] {
+        guard !ranges.isEmpty else { return [] }
+        let directory = try beginReading(.speakers)
+        defer { readers[.speakers, default: 0] -= 1 }
+        let input = try AVAudioFile(forReading: file)
+        let rate = input.processingFormat.sampleRate
+        let converter = AudioConverter()
+        var config = OfflineDiarizerConfig.default
+        // Each clip already fits one 10s window. Don't count the same voice
+        // again in the default overlapping windows every two seconds.
+        config.segmentationStepRatio = 1
+        config.exposeChunkEmbeddings = true
+        let manager = OfflineDiarizerManager(config: config)
+        manager.initialize(models: try LocalDiarizer.load(directory))
+        var result: [[Float]?] = []
+        for range in ranges {
+            try Task.checkCancellation()
+            let start = range.lowerBound
+            let length = min(10, range.upperBound - start, Double(input.length) / rate - start)
+            guard start >= 0, length >= 3,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(length * rate))
+            else { result.append(nil); continue }
+            input.framePosition = AVAudioFramePosition(start * rate)
+            try input.read(into: buffer)
+            let audio = try converter.resampleBuffer(buffer)
+            do {
+                let analysis = try await manager.process(audio: audio)
+                let candidates = (analysis.chunkEmbeddings ?? []).filter { $0.endTimeSeconds - $0.startTimeSeconds >= 2 }
+                // A second substantial voice makes this particular sample ambiguous.
+                result.append(candidates.count == 1 ? candidates[0].embedding256 : nil)
+            } catch OfflineDiarizationError.noSpeechDetected {
+                result.append(nil)
+            }
+        }
+        return result
+    }
+
     /// Local multilingual Parakeet transcription, at word resolution when timestamps exist.
     public func transcribe(_ file: URL) async throws -> [VoiceText] {
         let directory = try beginReading(.parakeet)

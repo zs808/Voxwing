@@ -37,6 +37,7 @@ struct WorkspaceTests {
 
     @Test func aPastedTranscriptIsSearchableAndSavedWithoutAI() throws {
         let app = Workspace(demo: true)
+        app.sessionGate = SessionGate(consoleReady: { true })
         app.bootstrap()
         defer { app.shutdown() }
         try app.importText("Ellis: I'll plant the acorns tomorrow.", title: "Orchard")

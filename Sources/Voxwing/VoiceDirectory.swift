@@ -5,6 +5,7 @@ struct VoiceDirectory: View {
     @Bindable var app: Workspace
     @State private var filter = ""
     @State private var editing: KnownVoice?
+    @State private var source: Meeting?
 
     private var people: [KnownVoice] {
         app.knownVoices.filter { filter.trimmed.isEmpty || $0.displayName.localizedStandardContains(filter.trimmed) }
@@ -13,6 +14,15 @@ struct VoiceDirectory: View {
 
     var body: some View {
         Section(String(localized: "Voice contacts")) {
+            Menu(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
+                let available = app.meetings.filter { !$0.tracks.isEmpty && $0.state != .recording &&
+                    $0.speakers.contains(where: { !$0.isNoise && !$0.name.trimmed.isEmpty }) }
+                if available.isEmpty { Text(String(localized: "Name a speaker in this meeting first.")) }
+                ForEach(available) { note in
+                    Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) { source = note }
+                        .disabled(app.busy[note.id] != nil)
+                }
+            }.disabled(app.demo || app.voiceStorageError)
             if app.knownVoices.isEmpty {
                 Hint(String(localized: "There are no saved voices on this Mac."))
             } else {
@@ -23,7 +33,8 @@ struct VoiceDirectory: View {
                         VStack(alignment: .leading) {
                             Text(person.displayName).fontWeight(.medium).lineLimit(2)
                             HStack {
-                                Text(String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
+                                Text(person.samples.count == 1 ? String(localized: "1 voice sample") :
+                                     String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
                                 Text(person.enrolled, style: .date)
                                 if person.referenceMP3 != nil { Text(String(localized: "Voice reference")) }
                             }.font(.caption).foregroundStyle(.secondary)
@@ -38,6 +49,9 @@ struct VoiceDirectory: View {
         }
         .sheet(item: $editing) { person in
             VoiceContactEditor(app: app, original: person)
+        }
+        .sheet(item: $source) { note in
+            VoiceEnrollmentSheet(app: app, note: note)
         }
     }
 }
@@ -147,6 +161,34 @@ extension Workspace {
         }
     }
 
+    /// Matching is independent of the selected cross-clip merge method. A
+    /// missing voice sample must not prevent finishing the recap.
+    func matchRemainingVoices(_ id: UUID, settings: Preferences) async throws {
+        if var note = meeting(id), note.voiceContactIDs != nil, settings.workflow.file(for: note).separate {
+            let original = note.speakers
+            note.suggestParticipants()
+            if note.speakers != original { change(id) { $0.speakers = note.speakers } }
+        }
+        guard settings.matchVoices, preferences.matchVoices, installed.contains(.speakers),
+              let source = meeting(id), let vault, !source.matchingContacts(knownVoices).isEmpty,
+              source.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) else { return }
+        let contacts = knownVoices
+        busy[id] = String(localized: "Matching saved voices locally")
+        do {
+            let result = try await FileTranscriber(voices: voices).rematch(source, vault: vault, contacts: contacts,
+                enhanced: settings.workflow.voicesEnhanced, keepingSuggestions: true)
+            try Task.checkCancellation()
+            guard !screenLocked, contacts == knownVoices, preferences.matchVoices,
+                  let current = meeting(id), current.speakers == source.speakers, current.utterances == source.utterances,
+                  current.voiceContactIDs == source.voiceContactIDs else { throw WorkflowError.edited }
+            if result.count > 0 { change(id) { $0.speakers = result.speakers } }
+        } catch let error as WorkflowError { throw error }
+        catch {
+            try Task.checkCancellation()
+            change(id) { $0.warn(error.localizedDescription) }
+        }
+    }
+
     func rematchVoices(_ id: UUID) {
         guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
               installed.contains(.speakers), preferences.matchVoices, !knownVoices.isEmpty else { return }
@@ -157,7 +199,8 @@ extension Workspace {
             try Task.checkCancellation()
             guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
                   contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,
-                  current.utterances == note.utterances, current.tracks == note.tracks else { throw WorkflowError.edited }
+                  current.utterances == note.utterances, current.tracks == note.tracks,
+                  current.voiceContactIDs == note.voiceContactIDs else { throw WorkflowError.edited }
             change(id) { $0.speakers = result.speakers }
             notify(String(format: String(localized: "%@ voice matches. Review suggestions in the transcript."), "\(result.count)"))
         }

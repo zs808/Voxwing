@@ -50,10 +50,7 @@ struct ProviderSettings: View {
                     EditorBox(text: $app.preferences.instructions, hint: String(localized: "What should your recaps focus on?"))
                 }
                 TextField(String(localized: "Output language"), text: $app.preferences.language, prompt: Text(String(localized: "Same as meeting")))
-                Toggle(String(localized: "Automatically title new meetings"), isOn: $app.preferences.autoTitle)
-                if app.preferences.autoTitle {
-                    Hint(String(localized: "When summarizing, replace file names and default titles only. Keep custom and calendar titles."))
-                }
+                TitlePolicyPicker(policy: $app.preferences.titlePolicy)
             }
         }
         if provider.supportsAudio && provider != .ollama {

@@ -4,6 +4,7 @@ import SwiftUI
 struct ReferencePicker: View {
     let contacts: [KnownVoice]
     @Binding var selection: Set<UUID>
+    let provider: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -22,7 +23,7 @@ struct ReferencePicker: View {
                 if !selection.isEmpty {
                     Text(available.filter { selection.contains($0.id) }.map(\.displayName).joined(separator: "、"))
                         .font(.callout).lineLimit(2)
-                    Hint(String(localized: "Each matching request sends these numbered audio samples to Codex. Their speech is audible. Select only with permission."))
+                    Hint(String(format: String(localized: "Each clip sends these numbered voice samples to %@. The audio is audible."), provider))
                 }
             }
         }
@@ -50,10 +51,11 @@ struct ImportChoice {
         didSet { if merge != oldValue { confirmed = false } }
     }
     var confirmed = false
+    var participants = MeetingParticipants()
     var usesAPI: Bool { source == .openAI || apiRecap }
     var sendsData: Bool { source != .local || apiRecap }
     var canImport: Bool {
-        (source == .codex || selected.isEmpty) && (source != .local || merge != .astra) && (!sendsData || confirmed)
+        (source != .local || selected.isEmpty) && (source != .local || merge != .astra) && (!sendsData || confirmed)
     }
 
     func supportsComparison(_ endpoint: Endpoint) -> Bool {
@@ -66,8 +68,10 @@ struct ImportChoice {
         guard canImport else { throw IntelligenceFailure.privacy }
         guard sendsData else { return nil }
         let flow = settings.workflow.imported
+        let roster = participants.candidates(contacts)
         guard flow.transcribe != .off, !apiRecap || flow.summarize,
-              (flow.separate || merge == nil), (flow.canMatch || selected.isEmpty)
+              (flow.separate || merge == nil), (flow.canMatch || selected.isEmpty),
+              selected.isSubset(of: roster.map(\.id))
         else { throw IntelligenceFailure.privacy }
         var options = settings.forWorkflow(flow)
         if source == .codex {
@@ -132,6 +136,7 @@ struct ImportSheet: View {
     }
 
     private var flow: FileWorkflow { app.preferences.workflow.imported }
+    private var roster: [KnownVoice] { choice.participants.candidates(app.knownVoices) }
     private var selectedEndpoint: Endpoint {
         let provider: Writer = choice.source == .codex ? .codex : .openAI
         return app.preferences.endpoints[provider.rawValue] ?? provider.defaultSettings
@@ -189,8 +194,13 @@ struct ImportSheet: View {
                         Hint(String(localized: "The selected model compares short voice samples in separate requests. Local clustering stays off."))
                     }
                 }
-                if choice.source == .codex && flow.canMatch && app.preferences.matchVoices && app.knownVoices.contains(where: { $0.referenceMP3 != nil }) {
-                    ReferencePicker(contacts: app.knownVoices, selection: $choice.selected)
+            }
+            if flow.separate && flow.transcribe != .off {
+                ParticipantPicker(contacts: app.knownVoices, participants: $choice.participants)
+                if choice.source != .local && flow.canMatch && app.preferences.matchVoices &&
+                    selectedEndpoint.acceptsAudio && selectedEndpoint.speech == nil {
+                    ReferencePicker(contacts: roster, selection: $choice.selected,
+                                    provider: choice.source == .codex ? "Codex" : "OpenAI API")
                 }
             }
             if flow.summarize && flow.transcribe != .off && (choice.source == .codex || (choice.source == .local && localAvailable)) {
@@ -205,11 +215,15 @@ struct ImportSheet: View {
         .onChange(of: flow) { _, _ in
             choice.confirmed = false
             choice.selected = []
+            if !flow.separate || flow.transcribe == .off { choice.participants = .init() }
             if !flow.separate { choice.merge = nil }
             if flow.transcribe == .off { choice.source = .local }
             if flow.transcribe == .off || !flow.summarize { choice.apiRecap = false }
         }
-        .onChange(of: selectedEndpoint) { _, _ in choice.confirmed = false }
+        .onChange(of: selectedEndpoint) { _, _ in choice.confirmed = false; choice.selected = [] }
+        .onChange(of: choice.participants) { _, _ in
+            choice.selected.formIntersection(roster.map(\.id))
+        }
         .onChange(of: choice.source) { _, value in
             choice.merge = value == .local || !flow.separate ? nil : flow.merge.method(
                 installed: app.installed.contains(.speakers), supportsAstra: choice.supportsComparison(selectedEndpoint))
@@ -241,6 +255,9 @@ struct ImportSheet: View {
     }
 
     private var consent: String {
+        if choice.source == .openAI && !choice.selected.isEmpty {
+            return String(localized: "Send this recording and selected reference audio to the OpenAI API for processing.")
+        }
         if !flow.summarize && choice.source == .openAI {
             return String(localized: "I have permission to send this audio to the OpenAI API.")
         }
@@ -268,7 +285,7 @@ struct ImportSheet: View {
                 if !hasKey { saveKeyRow }
                 Hint(!flow.summarize ? String(localized: "Audio is sent for transcription. No recap will be requested.")
                      : choice.source == .openAI
-                     ? String(localized: "The API transcribes audio clips and summarizes the transcript. Voice references stay on this Mac. API charges may apply after credits run out.")
+                     ? String(localized: "The API transcribes audio clips and summarizes the transcript. API charges may apply after credits run out.")
                      : String(localized: "Only the transcript goes to the OpenAI API for the recap. API charges may apply after credits run out."))
             } else {
                 Hint(flow.summarize

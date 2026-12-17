@@ -4,7 +4,8 @@ struct HTTPProvider {
     let configuration: ModelConfiguration
     let sendRequest: ModelClient.Transport
 
-    func generate(instructions: String, input: String, audioURL: URL?, onPhase: ModelClient.PhaseHandler? = nil,
+    func generate(instructions: String, input: String, audioURL: URL?, references: [AudioClip] = [],
+                  onPhase: ModelClient.PhaseHandler? = nil,
                   onDelta: ModelClient.AnswerDelta?) async throws -> String {
         guard !configuration.model.isEmpty else { throw ModelError.missingModel }
         if configuration.provider.isLocal, Self.isCloudAlias(configuration.model) { throw ModelError.localModelUnavailable }
@@ -31,17 +32,23 @@ struct HTTPProvider {
         }
         if responses {
             var parts = [["type": "input_text", "text": input]]
-            if let audio { parts.append(["type": "input_audio", "audio_url": audio.dataURL]) }
+            if let audio {
+                // R1…Rn follow the contact order. Only the last recording is transcribed.
+                for clip in references + [audio] {
+                    parts.append(["type": "input_audio", "audio_url": clip.dataURL])
+                }
+            }
             body["instructions"] = instructions
             body["input"] = [["role": "user", "content": parts]] as [[String: Any]]
             body["store"] = false
         } else {
             var content: Any = input
             if let audio {
-                content = [
-                    ["type": "text", "text": input],
-                    ["type": "input_audio", "input_audio": ["format": audio.format, "data": audio.base64]],
-                ] as [[String: Any]]
+                var parts: [[String: Any]] = [["type": "text", "text": input]]
+                for clip in references + [audio] {
+                    parts.append(["type": "input_audio", "input_audio": ["format": clip.format, "data": clip.base64]])
+                }
+                content = parts
             }
             body["messages"] = [
                 ["role": "system", "content": instructions],

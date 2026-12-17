@@ -238,8 +238,8 @@ private struct VoiceSettings: View {
     var body: some View {
         Section {
             Toggle(String(localized: "Suggest names from saved voices"), isOn: $app.preferences.matchVoices)
-            Hint(String(localized: "After speaker separation, click a speaker and choose to remember their voice. Store a profile only with permission. Similar voices and noisy calls can lead to incorrect suggestions."))
-            if !app.preferences.speakerSeparation { Hint(String(localized: "Turn on speaker separation under Speech to match future recordings.")) }
+            Hint(String(localized: "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them."))
+            if !app.installed.contains(.speakers) { Hint(String(localized: "Install speaker recognition in Settings first.")) }
         }
         VoiceDirectory(app: app)
     }

@@ -57,6 +57,7 @@ struct ModelClientTests {
     }
 
     @Test func openAIResponsesUsesInlineAudioAndDoesNotStore() async throws {
+        let reference = Data("ID3".utf8) + Data(repeating: 7, count: 1024)
         let config = ModelConfiguration(
             provider: .openAI, model: "gpt-6.3-astra", api: .responses,
             baseURL: "https://different.example/v1", apiKey: "fixture"
@@ -75,6 +76,9 @@ struct ModelClientTests {
             let parts = try #require(user["content"] as? [[String: String]])
             #expect(parts.contains(["type": "input_text", "text": "Clip one."]))
             #expect(parts.contains(["type": "input_audio", "audio_url": "data:audio/wav;base64," + fixtureWAV]))
+            #expect(parts.compactMap { $0["audio_url"] } == [
+                "data:audio/mpeg;base64," + reference.base64EncodedString(), "data:audio/wav;base64," + fixtureWAV
+            ])
             return (Data("""
             {"status":"completed","output":[
                 {"type":"reasoning","summary":[{"text":"private"}]},
@@ -87,7 +91,11 @@ struct ModelClientTests {
         }
         let url = try makeClip()
         defer { try? FileManager.default.removeItem(at: url) }
-        let text = try await client.generate(instructions: "Transcribe.", input: "Clip one.", audioURL: url)
+        await #expect(throws: ModelError.audioUnsupported) {
+            try await client.generate(instructions: "Transcribe.", input: "Clip one.", references: [reference])
+        }
+        let text = try await client.generate(instructions: "Transcribe.", input: "Clip one.", audioURL: url,
+                                             references: [reference])
         #expect(text == "One.\nTwo.")
     }
 

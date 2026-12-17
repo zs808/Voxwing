@@ -44,9 +44,6 @@ struct FileWorkflow: Codable, Equatable {
     var canMerge: Bool { separate && merge != .off }
     var canMatch: Bool { separate && match }
 
-    func supportsMatching(using provider: WorkflowEngine) -> Bool {
-        provider != .openAI || merge == .automatic || merge == .local
-    }
     func shouldArchive(seconds: Double) -> Bool {
         compress == .always || compress == .automatic && seconds >= 30
     }

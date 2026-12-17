@@ -209,6 +209,9 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public var appName: String
     public var calendarTitle: String?
     public var invitees: [String] = []
+    /// Nil keeps automatic matching against the directory. An explicit roster
+    /// stays local and never grants permission to send reference audio.
+    public var voiceContactIDs: Set<UUID>?
     public var duration: Double = 0
     /// Wall-clock time of the first turn in a transcript without a recording.
     /// Utterance offsets, bookmarks and subtitles remain relative to the meeting.

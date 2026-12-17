@@ -85,7 +85,7 @@ enum TranscriptAssembly {
 
     /// The roster is never evidence by itself. A direct address or a consistent
     /// active-speaker indicator can offer a suggestion for the user to confirm.
-    private static func applyHints(to note: inout Meeting, invitees: [String], cues: [SpeakerCue]) {
+    static func applyHints(to note: inout Meeting, invitees: [String], cues: [SpeakerCue]) {
         var addresses: [String: Set<String>] = [:]
         var signals: [String: [String: Int]] = [:]
         let names = Dictionary(grouping: invitees.filter { !$0.trimmed.isEmpty }) {
@@ -100,12 +100,12 @@ enum TranscriptAssembly {
             guard i > 0 else { continue }
             let prior = note.utterances[i - 1]
             guard prior.speaker != line.speaker, line.start - prior.end < 4,
-                  line.start - prior.end >= -0.5, prior.text.trimmed.hasSuffix("?"),
-                  let first = prior.text.split(separator: ",", maxSplits: 1).first,
+                  line.start - prior.end >= -0.5, prior.text.trimmed.last.map({ "?？".contains($0) }) == true,
+                  let first = prior.text.split(maxSplits: 1, whereSeparator: { ",，".contains($0) }).first,
                   let candidates = names[String(first).trimmed.normalized], candidates.count == 1 else { continue }
             addresses[line.speaker, default: []].insert(candidates[0])
         }
-        for i in note.speakers.indices where !note.speakers[i].isMe && note.speakers[i].suggestedName == nil {
+        for i in note.speakers.indices where note.speakers[i].needsName && note.speakers[i].suggestedName == nil {
             let id = note.speakers[i].id
             let votes = signals[id] ?? [:]
             if let best = votes.max(by: { $0.value < $1.value }), best.value >= 3, best.value * 5 >= votes.values.reduce(0, +) * 4 {
@@ -193,7 +193,7 @@ public struct FileTranscriber: Sendable {
                 await progress(String(format: String(localized: "Identifying voices in %@"), "\(label)"))
                 do {
                     let voicesURL = vault.audio(track, for: note.id, enhanced: enhancedVoices)
-                    analysis = try await voices.diarize(voicesURL, profiles: profiles.voiceProfiles)
+                    analysis = try await voices.diarize(voicesURL, profiles: note.matchingContacts(profiles).voiceProfiles)
                 } catch {
                     try Task.checkCancellation()
                     warnings.append(String(format: String(localized: "Speaker separation for %@ was unavailable. %@"), "\(label)", "\(error.localizedDescription)"))

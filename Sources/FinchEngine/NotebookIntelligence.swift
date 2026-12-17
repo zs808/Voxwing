@@ -181,7 +181,7 @@ public struct NotebookIntelligence: Sendable {
         guard useReferences, !references.isEmpty else {
             return AudioTranscript.instructions
         }
-        guard config.provider == .codex, config.supportsAudio != false, references.count <= 6
+        guard config.supportsVoiceReferences, references.count <= 6
         else { throw IntelligenceFailure.privacy }
         let prompt = """
         The first \(references.count) audio attachments are anonymous reference voices R1 through R\(references.count), in order.

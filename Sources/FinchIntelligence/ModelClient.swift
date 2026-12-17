@@ -30,6 +30,9 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     public let supportsAudio: Bool?
     let apiKey: String
     public var hasKey: Bool { !apiKey.isEmpty }
+    public var supportsVoiceReferences: Bool {
+        (provider == .codex || provider == .openAI) && supportsAudio != false && speech == nil
+    }
 
     public init(
         provider: ModelProvider, model: String = "", api: ModelAPI = .chatCompletions,
@@ -166,7 +169,7 @@ public struct ModelClient: Sendable {
         try await requesting {
             onPhase?(.connecting)
             guard audioURL == nil || configuration.supportsAudio != false else { throw ModelError.audioUnsupported }
-            guard references.isEmpty || (configuration.provider == .codex
+            guard references.isEmpty || (configuration.supportsVoiceReferences
                 && audioURL != nil && references.count <= 6) else { throw ModelError.audioUnsupported }
             let result: String
             switch configuration.provider {
@@ -203,7 +206,8 @@ public struct ModelClient: Sendable {
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)
-                    .generate(instructions: instructions, input: input, audioURL: audioURL, onPhase: onPhase, onDelta: onDelta)
+                    .generate(instructions: instructions, input: input, audioURL: audioURL,
+                              references: try Self.referenceClips(references), onPhase: onPhase, onDelta: onDelta)
             }
             let text = result.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw ModelError.noText }

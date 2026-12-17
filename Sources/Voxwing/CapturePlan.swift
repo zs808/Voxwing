@@ -42,7 +42,7 @@ struct CaptureChoice {
             ? settings.matchVoices && settings.workflow.liveLabels && settings.workflow.liveReferences
             : options.matchVoices
         guard referenceIDs.isEmpty || (selected.count == referenceIDs.count && selected.count <= 6 &&
-            writer == .codex && options.endpoint.acceptsAudio && mode != .recap && allowReferences)
+            config.supportsVoiceReferences && mode != .recap && allowReferences)
         else { throw IntelligenceFailure.privacy }
         let engine = NotebookIntelligence(config: config, uploadKbps: options.uploadKbps, references: selected)
         var plan = CapturePlan(mode: mode, options: options, engine: engine,
@@ -58,7 +58,7 @@ struct CaptureChoice {
             else { throw IntelligenceFailure.privacy }
             plan.compareAstra = true
         }
-        plan.resolveUnknown = resolveUnknown && writer == .codex && options.endpoint.acceptsAudio
+        plan.resolveUnknown = resolveUnknown && config.supportsVoiceReferences
         return plan
     }
 }
@@ -165,6 +165,7 @@ extension Workspace {
             try await finishSpeakers(live, plan: plan, draft: nil)
         }
         try Task.checkCancellation()
+        if live.delivering { try await matchRemainingVoices(id, settings: plan.options) }
         guard live.delivering, !screenLocked, let current = meeting(id) else { return }
         guard flow.summarize, current.recap.isEmpty else {
             try cleanupAfterSuccess(id)

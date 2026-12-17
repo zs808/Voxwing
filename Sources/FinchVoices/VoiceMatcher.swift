@@ -2,10 +2,49 @@ import Foundation
 
 /// Identification is deliberately conservative. These cutoffs are heuristics for
 /// labeling a transcript, never an identity or authentication guarantee.
-enum VoiceMatcher {
+public enum VoiceMatcher {
     static let minimumSoloSeconds = 3.0
     static let minimumCosine: Float = 0.78
     static let minimumLead: Float = 0.10
+
+    /// Score a small group of reviewed clips. Unlike whole-track clustering,
+    /// multiple anonymous labels can legitimately refer to the same contact.
+    public static func matchSamples(_ samples: [[Float]], profiles: [VoiceProfile]) -> (id: UUID, score: Float)? {
+        guard let query = pooled(samples) else { return nil }
+        let candidates = Dictionary(grouping: profiles, by: \.id).compactMap { id, samples -> (UUID, Float)? in
+            guard let center = pooled(samples.map(\.embedding)) else { return nil }
+            return (id, cosine(query, center))
+        }.sorted { $0.1 > $1.1 }
+        guard let best = candidates.first, best.1 >= 0.65 else { return nil }
+        if candidates.count > 1 && best.1 - candidates[1].1 < minimumLead { return nil }
+        return best
+    }
+
+    public static func pooled(_ samples: [[Float]]) -> [Float]? {
+        consensus(samples)?.center
+    }
+
+    /// Keep the association between the accepted embeddings and the actual audio clips.
+    public static func consensus(_ samples: [[Float]]) -> (center: [Float], indices: [Int])? {
+        let valid = samples.indices.compactMap { i in normalized(samples[i]).map { (index: i, vector: $0) } }
+        guard !valid.isEmpty else { return nil }
+        guard let centroid = center(valid.map(\.vector)) else { return nil }
+        // One bad excerpt must not poison an otherwise consistent profile.
+        guard let closest = valid.max(by: { cosine($0.vector, centroid) < cosine($1.vector, centroid) }) else { return nil }
+        let agreeing = valid.filter { cosine($0.vector, closest.vector) >= 0.40 }
+        guard agreeing.count * 2 > valid.count else { return nil }
+        if agreeing.count == valid.count { return (centroid, agreeing.map(\.index)) }
+        guard let filtered = center(agreeing.map(\.vector)) else { return nil }
+        return (filtered, agreeing.map(\.index))
+    }
+
+    private static func center(_ vectors: [[Float]]) -> [Float]? {
+        var sum = [Float](repeating: 0, count: 256)
+        for vector in vectors {
+            for i in sum.indices { sum[i] += vector[i] }
+        }
+        return normalized(sum)
+    }
 
     static func speakers(
         turns: [VoiceTurn], embeddings: [Int: [Float]], profiles: [VoiceProfile],

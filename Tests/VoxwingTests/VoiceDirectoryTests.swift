@@ -16,6 +16,97 @@ import Testing
         return app
     }
 
+    @Test func enrollmentRejectsAnOutlierEvenWhenItIsTheFirstClip() {
+        var a = [Float](repeating: 0, count: 256)
+        var b = a
+        a[0] = 1
+        b[1] = 1
+        #expect(VoiceMatcher.consensus([b, a, a])?.indices == [1, 2])
+        #expect(VoiceMatcher.consensus([a, b]) == nil)
+        let profiles = [KnownVoice(name: "A", vector: a), KnownVoice(name: "B", vector: a)].voiceProfiles
+        #expect(VoiceMatcher.matchSamples([a], profiles: profiles) == nil)
+    }
+
+    @Test func enrollmentClipsAndParticipantScopeRespectLabels() throws {
+        var note = Meeting(title: "audio", origin: .imported)
+        note.tracks = [.imported]
+        let a = note.addSpeaker(name: "Alex")
+        let b = note.addSpeaker(name: "Bo")
+        note.speakers[1].isNoise = true
+        let unknown = note.addSpeaker()
+        for (who, start, end) in [(a, 0.0, 2.0), (a, 2.1, 4), (a, 6, 10), (b, 7, 11), (unknown, 13, 16)] {
+            note.utterances.append(Utterance(speaker: who, start: start, end: end, text: "Test", track: .imported))
+        }
+        let alex = KnownVoice(name: "Alex", vector: [1])
+        let bo = KnownVoice(name: "Bo", vector: [2])
+        let contacts = [alex, bo]
+        let rows = EnrollmentRow.rows(note, contacts: contacts)
+        #expect(rows.count == 1)
+        #expect(rows.first?.contact == alex.id && rows.first?.chosen.count == 1)
+        #expect(rows.first?.chosen.first?.id == note.utterances.first?.id)
+        var people = MeetingParticipants(selected: [alex.id], additional: " 丙，丁、丙")
+        people.apply(to: &note, contacts: contacts)
+        #expect(note.invitees == ["Alex", "丙", "丁"])
+        #expect(note.matchingContacts(contacts) == [alex])
+        #expect(!note.export(.json).contains(alex.id.uuidString))
+        #expect(MeetingParticipants.from(note, contacts: contacts).selected == [alex.id])
+        note.speakers[2].suggestVoice(alex, similarity: 0.9)
+        people = .init(additional: "丙")
+        people.apply(to: &note, contacts: contacts)
+        #expect(note.speakers[2].suggestedName == nil && note.speakers[2].voiceSuggestion == nil)
+        #expect(note.speakers[0].name == "Alex")
+        #expect(note.matchingContacts(contacts).isEmpty)
+        MeetingParticipants().apply(to: &note, contacts: contacts)
+        #expect(note.matchingContacts(contacts) == contacts)
+    }
+
+    @Test func chineseAddressIsASuggestionEvenWithoutClustering() {
+        var note = Meeting(title: "audio", origin: .imported)
+        let a = note.addSpeaker(name: "小林")
+        let b = note.addSpeaker()
+        note.utterances = [
+            Utterance(speaker: a, start: 0, end: 2, text: "小夏，你怎么看？", track: .imported),
+            Utterance(speaker: b, start: 2, end: 4, text: "我觉得可以。", track: .imported)
+        ]
+        MeetingParticipants(additional: "小夏，小林").apply(to: &note, contacts: [])
+        #expect(note.speakers[1].suggestedName == "小夏" && note.speakers[1].name.isEmpty)
+        MeetingParticipants(additional: "小林").apply(to: &note, contacts: [])
+        #expect(note.speakers[1].suggestedName == nil && note.speakers[0].name == "小林")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
+    func syntheticDirectoryRoundTrip() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.preferences.speakerSeparation = false
+        var note = Meeting(title: "audio", origin: .imported)
+        note.tracks = [.imported]
+        let id = note.addSpeaker(name: "Alex")
+        let text = "Friday morning sounds good to me. I will send the updated calendar to everyone after this meeting. Thank you for your time."
+        note.utterances = [Utterance(speaker: id, start: 0, end: 5, text: text, track: .imported)]
+        try #require(app.insert(note))
+        let audio = vault.audio(.imported, for: note.id)
+        let say = Process()
+        say.executableURL = URL(filePath: "/usr/bin/say")
+        say.arguments = ["-v", "Samantha", "-o", audio.path, "--file-format=caff", "--data-format=LEI16@16000", text]
+        try say.run()
+        say.waitUntilExit()
+        try #require(say.terminationStatus == 0)
+        let batch = try await EnrollmentBatch.prepare(EnrollmentRow.rows(note, contacts: []), note: note,
+            voices: app.voices, vault: vault, enhanced: false, saveReference: true)
+        #expect(try app.storeEnrollment(batch, source: note) == 1)
+        let voices = try vault.loadVoices()
+        #expect(voices.first?.samples.first?.count == 256)
+        #expect((voices.first?.referenceMP3?.count ?? 0) > 1000)
+        #expect(app.meeting(note.id)?.utterances == note.utterances)
+        note.speakers[0].name = ""
+        let result = try await FileTranscriber(voices: app.voices).rematch(note, vault: vault, contacts: voices)
+        #expect(result.count == 1 && result.speakers[0].suggestedName == "Alex")
+        #expect(result.speakers[0].name.isEmpty)
+        #expect(app.meeting(note.id)?.speakers.first?.name == "Alex")
+    }
+
     @Test func contactsMigrateAndRequireDeliberateSampleSelection() throws {
         let app = try scratch()
         let vault = try #require(app.vault)
@@ -110,7 +201,7 @@ import Testing
         #expect(choice.canImport)
         choice.selected = [UUID()]
         choice.confirmed = true
-        #expect(!choice.canImport)
+        #expect(choice.canImport)
         choice.source = .local
         #expect(!choice.usesAPI && !choice.sendsData && choice.canImport)
         choice.apiRecap = true

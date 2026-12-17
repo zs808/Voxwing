@@ -5,8 +5,27 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct MeetingTitleTests {
+    @Test func legacyImportsAndExplicitChoices() throws {
+        var prefs = Preferences()
+        prefs.writer = .openAI
+        var note = Meeting(title: "audio", origin: .imported)
+        #expect(AnalysisChoice(prefs, for: note).useModelTitle)
+        var payload = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(prefs)) as? [String: Any])
+        payload["generateDefaultTitles"] = false
+        prefs = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(!AnalysisChoice(prefs, for: note).useModelTitle)
+        prefs.titlePolicy = .defaults
+        note.defaultTitle = false
+        #expect(!AnalysisChoice(prefs, for: note).useModelTitle)
+        prefs.titlePolicy = .always
+        #expect(AnalysisChoice(prefs, for: note).useModelTitle)
+        note.localOnly = true
+        #expect(!AnalysisChoice(prefs, for: note).useModelTitle)
+    }
+
     @Test func manualTitleIsSavedWithTheSummaryAndSearchIndex() async throws {
         let app = Workspace(demo: true)
+        app.sessionGate = SessionGate(consoleReady: { true })
         app.bootstrap()
         defer { app.shutdown() }
         try app.importText("Ellis: I'll plant the acorns tomorrow.", title: "Orchard")
@@ -31,8 +50,7 @@ struct MeetingTitleTests {
         note.recap = Recap(overview: "Old")
         var prefs = Preferences()
         prefs.writer = .codex
-        #expect(!AnalysisChoice(prefs, for: note).useModelTitle)
-        prefs.autoTitle = true
+        #expect(prefs.titlePolicy == .defaults)
         let choice = AnalysisChoice(prefs, for: note)
         #expect(choice.useModelTitle)
         var result = Recap(overview: "New")
@@ -55,7 +73,7 @@ struct MeetingTitleTests {
     @Test func customCalendarAndLegacyTitlesAreProtectedUnlessExplicitlySelected() throws {
         var prefs = Preferences()
         prefs.writer = .codex
-        prefs.autoTitle = true
+        prefs.titlePolicy = .defaults
         prefs = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
         var note = Meeting(title: "Keep", origin: .room)
         #expect(!AnalysisChoice(prefs, for: note).useModelTitle)

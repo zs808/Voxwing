@@ -8,6 +8,8 @@ struct SheetView: View {
     @ViewBuilder var body: some View {
         switch item {
         case .importRecording(let url): ImportSheet(app: app, source: url)
+        case .enrollVoices(let id):
+            if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }
         case .mergeSpeakers(let id):
             if let note = app.meeting(id) { SpeakerMergeSheet(app: app, note: note) } else { missing }
         case .settings(let page): SettingsPanel(app: app, page: page)
@@ -254,10 +256,10 @@ private struct CaptureSheet: View {
         if choice.mode != .recap && !endpoint.canTranscribe {
             Hint(String(localized: "Choose a model with audio input in Intelligence."))
         }
-        if choice.writer == .codex && endpoint.acceptsAudio && choice.mode != .recap {
+        if (choice.writer == .codex || choice.writer == .openAI) && endpoint.acceptsAudio && endpoint.speech == nil && choice.mode != .recap {
             if app.preferences.matchVoices && (choice.mode == .live
                 ? workflow.liveReferences && workflow.liveLabels : workflow.after.canMatch) {
-                ReferencePicker(contacts: app.knownVoices, selection: $choice.referenceIDs)
+                ReferencePicker(contacts: app.knownVoices, selection: $choice.referenceIDs, provider: choice.writer.title)
             }
         }
         if choice.mode == .live && workflow.after.transcribe != .off {
@@ -316,6 +318,7 @@ private struct CaptureSheet: View {
 struct OrganizeSheet: View {
     let app: Workspace
     let note: Meeting
+    @State private var participants: MeetingParticipants
     @State private var title: String
     @State private var tags: String
     @State private var local: Bool
@@ -326,6 +329,7 @@ struct OrganizeSheet: View {
         self.note = note
         _title = State(initialValue: note.title)
         _tags = State(initialValue: note.tags.joined(separator: ", "))
+        _participants = State(initialValue: .from(note, contacts: app.knownVoices))
         _local = State(initialValue: note.localOnly)
         _share = State(initialValue: note.shareWithAgents)
     }
@@ -339,6 +343,10 @@ struct OrganizeSheet: View {
             VStack(alignment: .leading) {
                 Text(String(localized: "Tags")).font(.headline)
                 TextField(String(localized: "Separate tags with commas"), text: $tags).textFieldStyle(.roundedBorder)
+            }
+            if !note.tracks.isEmpty {
+                ParticipantPicker(contacts: app.knownVoices, participants: $participants)
+                    .disabled(app.busy[note.id] != nil || note.state == .recording)
             }
             Toggle(String(localized: "Private meeting"), isOn: $local).toggleStyle(.switch).onChange(of: local) { _, flag in if flag { share = false } }
             Text(String(localized: "Block cloud requests and agent access for this meeting. Changing this can stop pending work. It can’t recall data already sent."))
@@ -356,8 +364,15 @@ struct OrganizeSheet: View {
         let labels = tags.split(separator: ",").compactMap { String($0.prefix(50)).nonEmpty }
         app.setPrivacy(note.id, local: local, share: share)
         app.change(note.id) {
-            $0.title = String(title.trimmed.prefix(320))
+            let newTitle = String(title.trimmed.prefix(320))
+            if newTitle != $0.title {
+                $0.title = newTitle
+                $0.defaultTitle = false
+            }
             $0.tags = Array(Set(labels)).sorted()
+            if app.busy[note.id] == nil, participants != .from(note, contacts: app.knownVoices) {
+                participants.apply(to: &$0, contacts: app.knownVoices)
+            }
         }
         app.sheet = nil
     }

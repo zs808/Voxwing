@@ -24,7 +24,6 @@ struct RecordingWorkflow: Equatable {
             flow.summarize = imported && flow.summarize
         }
         let configured = imported ? flow.engine : source.afterEngine
-        if !flow.supportsMatching(using: configured) { flow.match = false }
         self.flow = flow
         transcribe = flow.transcribe != .off && (note.utterances.isEmpty || flow.transcribe == .always)
         replace = transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
@@ -165,13 +164,7 @@ extension Workspace {
             vectors[id] = nil
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
-        if matching && !matched, let current = meeting(id), preferences.matchVoices && contacts == knownVoices {
-            busy[id] = String(localized: "Matching saved voices locally")
-            let result = try await transcriber.rematch(current, vault: vault, contacts: contacts, enhanced: enhanced)
-            try validateWorkflowSource(current)
-            guard contacts == knownVoices, preferences.matchVoices, installed.contains(.speakers) else { throw WorkflowError.edited }
-            change(id) { $0.speakers = result.speakers }
-        }
+        if matching { try await matchRemainingVoices(id, settings: options) }
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }

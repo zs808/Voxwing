@@ -124,7 +124,7 @@ struct RecordingWorkflowTests {
         var p = settings()
         p.matchVoices = true
         p.workflow.imported.merge = .astra
-        #expect(!RecordingWorkflow(note, settings: p).settings.matchVoices)
+        #expect(RecordingWorkflow(note, settings: p).settings.matchVoices)
         p.workflow.imported.transcribe = .off
         p.workflow.imported.summarize = false
         let job = RecordingWorkflow(note, settings: p)
