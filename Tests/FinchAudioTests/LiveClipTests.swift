@@ -5,6 +5,54 @@ import Testing
 @testable import FinchAudio
 
 struct LiveClipTests {
+    @Test func modelWindowCountsRecordedTimeAndDrainsOnlyTheRemainder() async throws {
+        let fixture = RecordingFixture()
+        defer { fixture.cleanUp() }
+        let recorder = fixture.recorder()
+        let output = Mutex<[RecordedClip]>([])
+        try await recorder.start(folder: fixture.folder, target: .systemWide,
+                                 clipSeconds: [.microphone: 20, .system: 20]) { clip in
+            output.withLock { $0.append(clip) }
+        }
+        for i in 0..<470 {
+            if i == 119 {
+                await recorder.setPaused(true)
+                fixture.advance(50)
+                await recorder.setPaused(false)
+            }
+            fixture.send(mic: i < 200 ? 0.2 : 0, system: (90..<150).contains(i) ? 0 : 0.5)
+            await recorder.tick()
+            if i == 180 { #expect(output.withLock { $0.isEmpty }) }
+            if i == 210 { #expect(output.withLock { $0.count } == 2) }
+        }
+        #expect(output.withLock { $0.count } == 3)
+        let result = await recorder.stop()
+        #expect(abs(result.duration - 47) < 0.01)
+        let system = output.withLock { $0.filter { $0.source == .system } }
+        #expect(system.map(\.start) == [0, 20, 40])
+        #expect(system.map(\.duration) == [20, 20, 7])
+        #expect(output.withLock { $0.filter { $0.source == .microphone }.count } == 1)
+    }
+
+    @Test func aFractionalWindowSplitsInsideBlocksAndSkipsSilentIntervals() throws {
+        let output = Mutex<[RecordedClip]>([])
+        let collector = ClipAccumulator(source: .system, seconds: 1.05) { clip in
+            output.withLock { $0.append(clip) }
+        }
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                                 channels: 1, interleaved: false))
+        let block = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 50_400))
+        block.frameLength = 50_400
+        let samples = try #require(block.int16ChannelData?[0])
+        for i in 0..<50_400 { samples[i] = i < 16_800 ? 111 : i < 33_600 ? 0 : 222 }
+        collector.append(block, frame: 0)
+        collector.flush()
+        let clips = output.withLock { $0 }
+        #expect(clips.map(\.start) == [0, 2.1])
+        #expect(clips.map(\.duration) == [1.05, 1.05])
+        #expect(clips.last?.wav.dropFirst(44).first == 222)
+    }
+
     @Test func modelClipsHaveTheSavedClockAndNeverIncludePausedOrMutedVoice() async throws {
         let fixture = RecordingFixture()
         defer { fixture.cleanUp() }
@@ -73,5 +121,20 @@ struct LiveClipTests {
             Issue.record("Overflow must be explicit.")
         } catch { #expect(error is ClipFailure) }
         #expect(received == 8)
+    }
+
+    @Test func overflowPreventsUploadingBufferedAudioOnBothTracks() async throws {
+        let queue = LiveClipQueue(separateMicrophone: true, byteLimit: 64_000)
+        let mic = RecordedClip(source: .microphone, frame: 0, pcm: Data(repeating: 5, count: 32_000))
+        let system = RecordedClip(source: .system, frame: 0, pcm: Data(repeating: 5, count: 32_000))
+        #expect(queue.send(mic))
+        #expect(queue.send(system))
+        var iterator = queue.stream.makeAsyncIterator()
+        let first = try #require(try await iterator.next())
+        try queue.beginDelivery(first)
+        #expect(queue.send(system))
+        #expect(!queue.send(system))
+        #expect(throws: ClipFailure.behind) { try queue.beginDelivery(mic) }
+        #expect(throws: ClipFailure.behind) { try queue.beginDelivery(system) }
     }
 }

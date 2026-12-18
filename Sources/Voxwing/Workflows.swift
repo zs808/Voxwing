@@ -388,12 +388,13 @@ extension Workspace {
         return true
     }
 
-    func run(_ id: UUID, _ label: String, operation: @escaping @MainActor () async throws -> Void) {
+    func run(_ id: UUID, _ label: String, journal existing: RequestJournal? = nil,
+             operation: @escaping @MainActor () async throws -> Void) {
         guard jobs[id] == nil else { notify(String(localized: "This meeting already has a task running.")); return }
         let jobID = UUID()
         jobIDs[id] = jobID
         busy[id] = label
-        let journal = meeting(id) == nil ? nil : vault.map { RequestJournal(vault: $0, id: id) }
+        let journal = existing ?? (meeting(id) == nil ? nil : vault.map { RequestJournal(vault: $0, id: id) })
         requestJournals[id] = journal
         jobs[id] = Task {
             defer {

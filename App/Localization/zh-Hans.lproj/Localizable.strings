@@ -102,7 +102,7 @@
 "Cancel" = "取消";
 "Cancelling…" = "正在取消…";
 "Captioning paused for privacy." = "为保护隐私，字幕已暂停。";
-"Captions arrive in short batches as you speak." = "发言时，字幕会分批显示。";
+"Transcribing in batches · up to %@ per clip" = "录音中分段转写 · 每段最长 %@";
 "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording." = "更改说话人也会更新关联任务的负责人。重新生成纪要可以更新表述。";
 "Check expired sessions on a fresh install and on an upgrade.\n\nBring the weekend rota to tomorrow’s stand-up." = "在全新安装和升级安装两种情况下检查会话过期问题。\n\n明天站会带上周末值班表。";
 "Check for a single voice in these lines. Nothing is saved until you choose to remember it." = "检查这些片段是否来自同一人。在选择记住声音前不会保存。";
@@ -307,7 +307,7 @@
 "Live audio requests fell behind. Your recording is safe. Transcribe the saved tracks to recover the rest." = "实时音频请求积压，录音已保留。转写已保存的音轨可补齐其余内容。";
 "Live captions · %@" = "实时字幕 · %@";
 "Live captions" = "实时字幕";
-"Live model captions + recap" = "模型实时字幕与纪要";
+"Transcribe in batches while recording + recap" = "边录边转写与纪要";
 "Live transcription fell behind on the %@ track. Transcribe the saved audio to recover the remaining speech." = "%@ 音轨的实时转写滞后。请转写已保存的录音以补齐内容。";
 "Live transcription stopped. %@ You can transcribe the saved audio later." = "实时转写已停止。%@ 稍后可转写已保存的录音。";
 "Live transcription timed out on the %@ track. Transcribe the saved audio to recover the final words." = "%@ 音轨的实时转写超时。请转写已保存的录音以补齐末尾内容。";
@@ -925,7 +925,7 @@
 "Analyzing and balancing speech" = "正在分析并均衡人声";
 "Audio analysis failed. Using the original track." = "音频分析失败，已使用原始音轨。";
 "Compressing audio" = "正在压缩音频";
-"Live model captions" = "实时模型转写";
+"Transcribe in batches while recording" = "边录边转写";
 "Transcribe after recording" = "录音结束后转写";
 "Choose a model with audio input in Intelligence." = "请在「智能」中选择支持音频输入的模型。";
 "The selected model will also receive short anonymous voice samples to merge speakers." = "所选模型还会接收匿名声音片段，用于跨段合并说话人。";
@@ -947,7 +947,7 @@
 "Use live provider" = "沿用实时转写服务";
 "Choosing a cloud provider after local captions sends the recording for full transcription once confirmed." = "本机实时字幕仅供预览。选择云端服务并确认后，会将整场录音发送给该服务重新转写。";
 "Local speaker separation analyzes the full track. No cross-clip merge is needed." = "本机按整条音轨区分说话人，无需跨段合并。";
-"Short audio clips are sent as you speak." = "录音时分段发送音频。";
+"Send audio in batches while recording." = "录音时分段发送音频。";
 "Full tracks are sent after recording for transcription." = "录音结束后发送完整音轨进行转写。";
 "The transcript is sent for a recap." = "发送转写稿生成纪要。";
 "Audio is sent for transcription. No recap will be requested." = "发送音频进行转写，不生成纪要。";
@@ -1071,7 +1071,9 @@
 "Replace the saved transcript and summary?" = "替换现有转写稿和纪要？";
 "Restore the previous version from the More menu." = "可在「更多」菜单中恢复上一版。";
 "Processed locally. Enable automatic calls in Workflow → After recording to use the provider." = "本次仅在本机处理。可在「工作流 → 录音结束」开启自动录音的云端处理。";
-"Audio processing and summaries wait until recording stops. Automatic calls never stream to a provider." = "录音结束后再处理音频和生成纪要。自动录音期间不会向服务商实时发送音频。";
+"Model transcription uses Audio per request while recording. Summaries wait until you stop. Automatic calls never stream to a provider." = "录音时按「每次请求的音频时长」分段转写，结束后生成纪要。自动录音期间不会向服务商发送音频。";
+"Finishing the remaining audio clips…" = "正在完成剩余片段的转写…";
+"Send up to %@ per clip and finish the last clip when you stop." = "每段最长 %@，录满即发送，停止时补发尾段。";
 "Automatic calls" = "白名单自动录音";
 "Process automatic calls with %@" = "自动录音结束后使用 %@";
 "Set up automatic recording and the allowlist" = "设置通话自动录音与白名单";
@@ -1301,7 +1303,7 @@
 "If turns move, this will replace the previous undo copy. Your voice contacts stay unchanged." = "如有发言改组，将覆盖现有的撤销副本。不会修改声纹库。";
 "Regrouping speakers on this Mac" = "正在本机按声纹重新分组";
 "No confident changes. Previous version kept." = "未发现有把握的改动，已保留原分组和撤销副本。";
-"Regrouped %@ turns · %@ speakers · Undo in transcript" = "已调整 %@ 句发言 · 共 %@ 位说话人 · 可在转写稿中撤销";
+"Matched %@ turns · moved %@ · %@ still unnamed · Undo in transcript" = "匹配 %@ 句 · 调整 %@ 句 · 仍未识别 %@ 句 · 可在转写稿中撤销";
 "Restore version before regrouping" = "恢复分组前版本";
 "Restored the version before regrouping" = "已恢复分组前版本";
 "Regrouped locally using voice contacts." = "已在本机按声纹重新分组。";

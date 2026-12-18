@@ -88,6 +88,7 @@ final class ActiveRecording {
     private var closed = false
 
     init(folder: URL, target: AudioTarget, microphone: Bool, speech: SpeechSettings?,
+         clipSeconds: [AudioSource: Double] = [:],
          clips: (@Sendable (RecordedClip) -> Void)?,
          events: RecordingEvents, environment: RecorderEnvironment) throws {
         self.folder = folder
@@ -115,7 +116,7 @@ final class ActiveRecording {
         }
         for track in tracks.values {
             let analyzer = speech.map { LiveSpeech(source: track.source, settings: $0, events: events) }
-            let collector = clips.map { ClipAccumulator(source: track.source, send: $0) }
+            let collector = clips.map { ClipAccumulator(source: track.source, seconds: clipSeconds[track.source], send: $0) }
             track.analyzer = analyzer
             track.clips = collector
             track.writer.onBlock = { block, frame in

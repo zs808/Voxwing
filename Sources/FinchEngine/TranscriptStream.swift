@@ -307,7 +307,7 @@ struct ClipFailure: Sendable {
     }
 }
 
-private extension ModelError {
+extension ModelError {
     var canSplitAudio: Bool {
         switch self {
         case .audioDuration, .audioTooLarge, .http(413), .contextExceeded, .outputLimit, .clipCompression: true

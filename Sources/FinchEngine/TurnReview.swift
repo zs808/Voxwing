@@ -119,6 +119,33 @@ public struct TurnReview: Sendable {
         return hit
     }
 
+    static func candidate(_ first: Hit) -> Bool { first.score >= 0.38 && first.gap >= 0.08 }
+
+    static func corroborated(_ first: Hit, _ second: Hit, length: Double) -> Bool {
+        length >= 0.8 && first.id == second.id && candidate(first) && second.score >= 0.32 && second.gap >= 0.06
+    }
+
+    /// Only independent, strict matches from the original group count as
+    /// evidence. A supported turn can never become a vote in this pass.
+    static func withGroupSupport(_ note: Meeting, directory: [KnownVoice], strict: [UUID: UUID],
+                                 candidates: [UUID: UUID]) -> [UUID: UUID] {
+        guard !candidates.isEmpty else { return strict }
+        let index = VoiceIdentityIndex(directory)
+        let disputed = Set((note.voiceChecks ?? []).map(\.speaker))
+        var matches = strict
+        let groups = Dictionary(grouping: note.utterances, by: \.speaker)
+        for speaker in note.speakers where speaker.canAlignByVoice && !disputed.contains(speaker.id) {
+            guard let lines = groups[speaker.id] else { continue }
+            let votes = lines.compactMap { strict[$0.id] }
+            guard votes.count >= 2, let person = votes.first, votes.allSatisfy({ $0 == person }),
+                  speaker.suggestedName == nil || index.suggested(speaker)?.id == person else { continue }
+            for line in lines where candidates[line.id] == person && strict[line.id] == nil {
+                matches[line.id] = person
+            }
+        }
+        return matches
+    }
+
     /// Unlike a review, regrouping does not need a known identity for the old
     /// group. Verify each proposed assignment against the selected roster.
     @concurrent public static func regroup(_ note: Meeting, vault: NotebookVault, directory: [KnownVoice],
@@ -136,9 +163,15 @@ public struct TurnReview: Sendable {
         let bank = try profiles(roster, primary: primary, verifier: verifier)
         guard bank.count == roster.count else { throw VoiceRegrouping.Failure.audio }
         let protected = VoiceRegrouping.protectedLines(note, directory: directory, timelines: timelines)
-        let probes = note.tracks.flatMap { Self.probes(note, track: $0) }
-            .filter { $0.length >= 1.5 && !protected.contains($0.line.id) }
+        let available = note.tracks.flatMap { Self.probes(note, track: $0) }
+            .filter { $0.length >= 0.8 && !protected.contains($0.line.id) }
+        let longCounts = available.reduce(into: [String: Int]()) { counts, probe in
+            if probe.length >= 1.5 { counts[probe.line.speaker, default: 0] += 1 }
+        }
+        let eligible = Set(note.speakers.filter { $0.canAlignByVoice && longCounts[$0.id, default: 0] >= 2 }.map(\.id))
+        let probes = available.filter { $0.length >= 1.5 || eligible.contains($0.line.speaker) }
         var verified: [UUID: UUID] = [:]
+        var candidates: [UUID: UUID] = [:]
         var index = 0
         for track in note.tracks {
             let items = probes.filter { $0.line.track == track }
@@ -156,17 +189,23 @@ public struct TurnReview: Sendable {
                 let pcm = try reader.read(probe.range)
                 guard let vector = primary.embedding(pcm) else { continue }
                 let first = scores(vector, against: bank, verify: false)
-                guard first.count == roster.count, let hit = best(first),
-                      challenge(hit, duration: probe.length, against: nil),
-                      let second = verifier.embedding(pcm) else { continue }
+                guard first.count == roster.count, let hit = best(first) else { continue }
+                let strict = challenge(hit, duration: probe.length, against: nil)
+                let supporting = eligible.contains(probe.line.speaker) && candidate(hit)
+                guard strict || supporting, let second = verifier.embedding(pcm) else { continue }
                 let verifiedScores = scores(second, against: bank, verify: true)
-                guard verifiedScores.count == roster.count, agrees(hit, best(verifiedScores)) else { continue }
-                verified[probe.line.id] = hit.id
+                guard verifiedScores.count == roster.count, let check = best(verifiedScores) else { continue }
+                if strict && agrees(hit, check) {
+                    verified[probe.line.id] = hit.id
+                } else if supporting && corroborated(hit, check, length: probe.length) {
+                    candidates[probe.line.id] = hit.id
+                }
             }
         }
         try Task.checkCancellation()
+        let matches = withGroupSupport(note, directory: directory, strict: verified, candidates: candidates)
         return VoiceRegrouping.apply(to: note, directory: directory, selected: selected,
-                                     verified: verified, protected: protected)
+                                     verified: matches, protected: protected)
     }
 
     @concurrent static func analyze(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice],

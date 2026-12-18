@@ -102,7 +102,7 @@
 "Cancel" = "Cancel";
 "Cancelling…" = "Cancelling…";
 "Captioning paused for privacy." = "Captioning paused for privacy.";
-"Captions arrive in short batches as you speak." = "Captions arrive in short batches as you speak.";
+"Transcribing in batches · up to %@ per clip" = "Transcribing in batches · up to %@ per clip";
 "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording." = "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording.";
 "Check expired sessions on a fresh install and on an upgrade.\n\nBring the weekend rota to tomorrow’s stand-up." = "Check expired sessions on a fresh install and on an upgrade.\n\nBring the weekend rota to tomorrow’s stand-up.";
 "Check for a single voice in these lines. Nothing is saved until you choose to remember it." = "Check for a single voice in these lines. Nothing is saved until you choose to remember it.";
@@ -307,7 +307,7 @@
 "Live audio requests fell behind. Your recording is safe. Transcribe the saved tracks to recover the rest." = "Live audio requests fell behind. Your recording is safe. Transcribe the saved tracks to recover the rest.";
 "Live captions · %@" = "Live captions · %@";
 "Live captions" = "Live captions";
-"Live model captions + recap" = "Live model captions + recap";
+"Transcribe in batches while recording + recap" = "Transcribe in batches while recording + recap";
 "Live transcription fell behind on the %@ track. Transcribe the saved audio to recover the remaining speech." = "Live transcription fell behind on the %@ track. Transcribe the saved audio to recover the remaining speech.";
 "Live transcription stopped. %@ You can transcribe the saved audio later." = "Live transcription stopped. %@ You can transcribe the saved audio later.";
 "Live transcription timed out on the %@ track. Transcribe the saved audio to recover the final words." = "Live transcription timed out on the %@ track. Transcribe the saved audio to recover the final words.";
@@ -925,7 +925,7 @@
 "Analyzing and balancing speech" = "Analyzing and balancing speech";
 "Audio analysis failed. Using the original track." = "Audio analysis failed. Using the original track.";
 "Compressing audio" = "Compressing audio";
-"Live model captions" = "Live model captions";
+"Transcribe in batches while recording" = "Transcribe in batches while recording";
 "Transcribe after recording" = "Transcribe after recording";
 "Choose a model with audio input in Intelligence." = "Choose a model with audio input in Intelligence.";
 "The selected model will also receive short anonymous voice samples to merge speakers." = "The selected model will also receive short anonymous voice samples to merge speakers.";
@@ -947,7 +947,7 @@
 "Use live provider" = "Use live provider";
 "Choosing a cloud provider after local captions sends the recording for full transcription once confirmed." = "Choosing a cloud provider after local captions sends the recording for full transcription once confirmed.";
 "Local speaker separation analyzes the full track. No cross-clip merge is needed." = "Local speaker separation analyzes the full track. No cross-clip merge is needed.";
-"Short audio clips are sent as you speak." = "Short audio clips are sent as you speak.";
+"Send audio in batches while recording." = "Send audio in batches while recording.";
 "Full tracks are sent after recording for transcription." = "Full tracks are sent after recording for transcription.";
 "The transcript is sent for a recap." = "The transcript is sent for a recap.";
 "Audio is sent for transcription. No recap will be requested." = "Audio is sent for transcription. No recap will be requested.";
@@ -1071,7 +1071,9 @@
 "Replace the saved transcript and summary?" = "Replace the saved transcript and summary?";
 "Restore the previous version from the More menu." = "Restore the previous version from the More menu.";
 "Processed locally. Enable automatic calls in Workflow → After recording to use the provider." = "Processed locally. Enable automatic calls in Workflow → After recording to use the provider.";
-"Audio processing and summaries wait until recording stops. Automatic calls never stream to a provider." = "Audio processing and summaries wait until recording stops. Automatic calls never stream to a provider.";
+"Model transcription uses Audio per request while recording. Summaries wait until you stop. Automatic calls never stream to a provider." = "Model transcription uses Audio per request while recording. Summaries wait until you stop. Automatic calls never stream to a provider.";
+"Finishing the remaining audio clips…" = "Finishing the remaining audio clips…";
+"Send up to %@ per clip and finish the last clip when you stop." = "Send up to %@ per clip and finish the last clip when you stop.";
 "Automatic calls" = "Automatic calls";
 "Process automatic calls with %@" = "Process automatic calls with %@";
 "Set up automatic recording and the allowlist" = "Set up automatic recording and the allowlist";
@@ -1301,7 +1303,7 @@
 "If turns move, this will replace the previous undo copy. Your voice contacts stay unchanged." = "If turns move, this will replace the previous undo copy. Your voice contacts stay unchanged.";
 "Regrouping speakers on this Mac" = "Regrouping speakers on this Mac";
 "No confident changes. Previous version kept." = "No confident changes. Previous version kept.";
-"Regrouped %@ turns · %@ speakers · Undo in transcript" = "Regrouped %@ turns · %@ speakers · Undo in transcript";
+"Matched %@ turns · moved %@ · %@ still unnamed · Undo in transcript" = "Matched %@ turns · moved %@ · %@ still unnamed · Undo in transcript";
 "Restore version before regrouping" = "Restore version before regrouping";
 "Restored the version before regrouping" = "Restored the version before regrouping";
 "Regrouped locally using voice contacts." = "Regrouped locally using voice contacts.";

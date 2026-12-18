@@ -107,10 +107,11 @@ struct RequestDetailsSheet: View {
                     let stored = try await RequestJournal.load(id, vault: vault)
                     try Task.checkCancellation()
                     guard !app.screenLocked else { return }
-                    let active = app.requestJournals[id]?.active ?? []
+                    let live = app.session.flatMap { $0.id == id ? $0.journal : nil }
+                    let active = (app.requestJournals[id] ?? live)?.active ?? []
                     rows = (active + stored).sorted { $0.started > $1.started }
                     loaded = true
-                    guard app.jobs[id] != nil else { break }
+                    guard app.jobs[id] != nil || live != nil else { break }
                     try await Task.sleep(for: .seconds(1))
                 } while !Task.isCancelled
             } catch { if !Task.isCancelled { failed = true } }

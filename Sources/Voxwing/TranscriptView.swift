@@ -232,9 +232,15 @@ private struct LiveCaptionTail: View {
                     }.padding(12)
                 }
             }
-            if empty && live.interim.isEmpty {
-                Text(live.clips != nil && live.delivering ? String(localized: "Captions arrive in short batches as you speak.")
-                     : live.clips == nil && live.settings.liveCaptions
+            if live.delivering, let journal = live.journal, !live.clipSeconds.isEmpty {
+                HStack(spacing: 10) {
+                    Text(String(format: String(localized: "Transcribing in batches · up to %@ per clip"),
+                                CapturePlan.intervalLabel(live.clipSeconds)))
+                        .foregroundStyle(.secondary)
+                    RequestActivityButton(journal: journal) { app.sheet = .requestDetails(live.id) }
+                }.font(.callout).padding(10)
+            } else if empty && live.interim.isEmpty {
+                Text(live.clips == nil && live.settings.liveCaptions
                          && live.settings.workflow.liveEngine == .device && app.speechStatus == .installed
                      ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
                     .foregroundStyle(.secondary).padding(10)

@@ -87,7 +87,7 @@ struct WorkflowSettings: View {
             }
             Section {
                 Label(String(localized: "Save power while recording"), systemImage: "leaf")
-                Hint(String(localized: "Audio processing and summaries wait until recording stops. Automatic calls never stream to a provider."))
+                Hint(String(localized: "Model transcription uses Audio per request while recording. Summaries wait until you stop. Automatic calls never stream to a provider."))
             }
         }
     }

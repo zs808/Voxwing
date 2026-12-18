@@ -7,7 +7,7 @@ Choose **Settings → Intelligence**. The first selection is **Local excerpts**,
 | Processing choice | During the call | After you stop |
 |---|---|---|
 | On this Mac | Save the selected tracks. Use Apple Speech for live captions if enabled and available. | Transcribe with available local speech assets. Automatic summaries use the configured local option or local excerpts. |
-| Live model captions + recap | Send short audio clips (MP3 for Codex when enabled and available, otherwise WAV) from each selected track to the chosen provider as speech arrives. | Finish queued clips, optionally send the tracks again for a full pass, then summarize the transcript. |
+| Transcribe in batches while recording + recap | Send each non-silent window as it fills, using the selected provider’s audio settings. | Send any remaining audio, wait for outstanding clips, then summarize the accumulated transcript. A full second pass is optional. |
 | Send audio after recording + recap | Save the tracks locally. Apple Speech can show captions if available. | Send each track in clips, then send the resulting transcript for a recap. |
 | Local transcript + model recap | Keep audio here. This choice requires an available local speech engine. | Send the transcript with speaker codes for the recap. |
 
@@ -15,7 +15,9 @@ In the recording sheet, the provider choice applies to one recording. Cloud mode
 
 **Run workflow** on a saved recording starts one job with the provider shown on the button. For countdown recordings, a separate **Process automatic calls** switch in **Settings → Workflow → After recording** authorizes the selected provider for the current eligible apps. The switch is off by default. These two workflows exclude personal notes and voice contact samples.
 
-Live model captions arrive in batches. Voxwing looks for a quiet boundary after about eight seconds and normally closes the clip by fifteen seconds. Network time comes on top of that. It skips silent batches and stops delivery if requests fall too far behind. The saved tracks remain available for a later full transcription. A second pass uses more quota.
+During recording, **Audio per request** sets the maximum for each track. Automatic uses the same model, upload, context, reference and previously verified limits as file transcription. The starting interval appears on the recording sheet. With a 15-minute window, a 37-minute recording sends two full windows and a seven-minute tail. Pauses do not count. Microphone and system audio use independent queues and separate requests. Silent windows are skipped. The transcript updates as each batch finishes. Open AI request details to see its track, time range and status.
+
+An explicit size or duration rejection can split just that window. A disconnect or overloaded queue stops delivery and preserves the audio and completed text. Enable the second pass only when you want the full tracks transcribed again, which uses additional quota. Automatic call recording still waits until the call ends before any configured cloud processing.
 
 ## Start with an existing local server
 

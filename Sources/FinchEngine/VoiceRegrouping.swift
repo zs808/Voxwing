@@ -7,6 +7,11 @@ public struct VoiceRegrouping: Sendable {
     public let protectedCount: Int
     public let matched: Int
 
+    public var unnamed: Int {
+        let missing = Set(meeting.speakers.filter { $0.needsName && $0.suggestedName?.nonEmpty == nil }.map(\.id))
+        return meeting.utterances.count { missing.contains($0.speaker) }
+    }
+
     public enum Failure: LocalizedError {
         case participants, audio
         public var errorDescription: String? {
@@ -138,7 +143,7 @@ public struct VoiceRegrouping: Sendable {
         // the destination's old name on those residual groups.
         for i in note.speakers.indices {
             let speaker = note.speakers[i]
-            guard let contact = index.suggested(speaker), used.contains(contact.id),
+            guard replacements[speaker.id] != nil, let contact = index.suggested(speaker), used.contains(contact.id),
                   destinations[contact.id] != speaker.id else { continue }
             note.speakers[i].suggestedName = nil
             note.speakers[i].suggestionReason = nil

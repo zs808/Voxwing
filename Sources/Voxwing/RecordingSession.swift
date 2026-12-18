@@ -13,6 +13,8 @@ final class LiveSession {
     let plan: CapturePlan?
     let settings: Preferences
     let clips: LiveClipQueue?
+    var clipSeconds: [AudioSource: Double] = [:]
+    var journal: RequestJournal?
     private(set) var delivering: Bool
     @ObservationIgnored var captionTask: Task<Void, Never>?
     let recorder = MeetingRecorder()
@@ -47,7 +49,8 @@ final class LiveSession {
         self.settings = settings
         self.plan = plan
         self.delivering = plan != nil
-        self.clips = plan?.mode == .live ? LiveClipQueue() : nil
+        self.clips = plan?.mode == .live
+            ? LiveClipQueue(separateMicrophone: microphone && !room) : nil
     }
 
     func updateLevels(elapsed: Double, microphone: Float, system: Float) {
@@ -69,6 +72,15 @@ final class LiveSession {
         delivering = false
         captionTask?.cancel()
         clips?.finish()
+    }
+
+    func finishCaptions() async throws {
+        guard let captionTask else { return }
+        try await withTaskCancellationHandler {
+            await captionTask.value
+            try Task.checkCancellation()
+        } onCancel: { captionTask.cancel() }
+        self.captionTask = nil
     }
 
     var canControl: Bool { phase == .recording || phase == .paused }
@@ -132,8 +144,16 @@ extension Workspace {
         let speech = live.clips == nil && preferences.liveCaptions && preferences.workflow.liveEngine == .device &&
             speechStatus == .installed ? preferences.speech : nil
         let clipHandler: (@Sendable (RecordedClip) -> Void)?
-        if let clips = live.clips { clipHandler = { clips.send($0) } }
-        else { clipHandler = nil }
+        if let clips = live.clips {
+            clipHandler = { [weak self, weak live] clip in
+                if !clips.send(clip) {
+                    Task { @MainActor in
+                        guard let self, let live else { return }
+                        self.stopDelivery(live, reason: ClipFailure.behind.localizedDescription)
+                    }
+                }
+            }
+        } else { clipHandler = nil }
         beginCaptioning(live)
         show(id, tab: .transcript)
         live.listener = Task { [weak self, weak live, recorder = live.recorder] in
@@ -144,8 +164,14 @@ extension Workspace {
         }
         Task {
             do {
+                if let plan, plan.mode == .live {
+                    let windows = await plan.liveWindows(room: room, microphone: microphone)
+                    guard session === live, live.phase == .starting else { return }
+                    live.clipSeconds = windows
+                }
                 try await live.recorder.start(folder: vault.directory(for: id), target: target,
-                                              microphone: microphone, speech: speech, clips: clipHandler)
+                                              microphone: microphone, speech: speech,
+                                              clipSeconds: live.clipSeconds, clips: clipHandler)
                 guard session === live, live.phase == .starting else { return }
                 live.phase = .recording
                 if preferences.floatingControls { panels.showControls(self, live: live) }
@@ -287,11 +313,16 @@ extension Workspace {
                     referenceJobs.insert(id)
                     pendingVoiceSessions[id] = live
                 }
-                run(id, String(localized: "Finalizing the recording")) { [self] in
+                run(id, String(localized: "Finalizing the recording"), journal: live.journal) { [self] in
                     defer {
                         referenceJobs.remove(id)
                         pendingVoiceSessions[id] = nil
                         live.revoke()
+                    }
+                    if live.captionTask != nil {
+                        busy[id] = String(localized: "Finishing the remaining audio clips…")
+                        try await live.finishCaptions()
+                        busy[id] = String(localized: "Finalizing the recording")
                     }
                     try await prepareTracks(id, settings: live.settings)
                     try await compressTracks(id, settings: live.settings)

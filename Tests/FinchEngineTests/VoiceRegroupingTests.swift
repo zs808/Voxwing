@@ -86,6 +86,49 @@ struct VoiceRegroupingTests {
         #expect(undone.speakers == note.speakers)
     }
 
+    @Test func untouchedVoiceHintsSurviveARegroupElsewhere() {
+        var note = fixture(["", "", ""], count: 6)
+        note.speakers[2].suggestVoice(a, similarity: 0.75)
+        let hits = Dictionary(uniqueKeysWithValues: note.utterances.filter { $0.speaker != "p3" }.map { ($0.id, a.id) })
+        let result = VoiceRegrouping.apply(to: note, directory: [a,b], selected: [a.id,b.id], verified: hits, protected: [])
+        #expect(result.meeting.speaker("p3") == note.speaker("p3"))
+        #expect(result.unnamed == 0)
+        #expect(result.matched == 4 && result.changed == 2)
+    }
+
+    @Test func shortTurnsRequireBothModelsAndUnanimousIndependentEvidence() {
+        var note = fixture([""], count: 5)
+        let lines = note.utterances
+        let p = TurnReview.Hit(id: a.id, score: 0.40, gap: 0.09)
+        let q = TurnReview.Hit(id: a.id, score: 0.35, gap: 0.07)
+        #expect(TurnReview.corroborated(p, q, length: 0.8))
+        #expect(!TurnReview.corroborated(p, q, length: 0.79))
+        #expect(!TurnReview.corroborated(p, .init(id: b.id, score: 0.8, gap: 0.4), length: 1.0))
+        #expect(!TurnReview.corroborated(p, .init(id: a.id, score: 0.8, gap: 0.03), length: 1.0))
+        let weak = [lines[2].id:a.id, lines[3].id:b.id, lines[4].id:a.id]
+        let solo = [lines[0].id:a.id]
+        let strict = [lines[0].id:a.id, lines[1].id:a.id]
+        let mixed = [lines[0].id:a.id, lines[1].id:a.id, lines[3].id:b.id]
+        func support(_ source: Meeting, _ confirmed: [UUID:UUID]) -> [UUID:UUID] {
+            TurnReview.withGroupSupport(source, directory: [a,b], strict: confirmed, candidates: weak)
+        }
+        #expect(support(note, solo) == solo)
+        #expect(support(note, mixed) == mixed)
+        let hits = support(note, strict)
+        #expect(hits.count == 4 && hits[lines[3].id] == nil)
+        let result = VoiceRegrouping.apply(to: note, directory: [a,b], selected: [a.id,b.id],
+                                            verified: hits, protected: [lines[4].id])
+        #expect(result.matched == 3 && result.unnamed == 2)
+        #expect(result.meeting.utterances[4] == lines[4])
+        note.voiceChecks = [VoiceCheck(line: lines[0], contact: b.id, primary: 0.7, verifier: 0.6)]
+        #expect(support(note, strict) == strict)
+        note.voiceChecks = nil
+        note.speakers[0].suggestVoice(b, similarity: 0.7)
+        #expect(support(note, strict) == strict)
+        note.speakers[0].name = "Manual"
+        #expect(support(note, strict) == strict)
+    }
+
     @Test func voiceGroupsRequireContactIdentityAndRespectRosterAndManualReview() throws {
         var note = fixture(["","","","","","","",""], count: 8)
         let other = KnownVoice(name: a.name, vector: [0.3,0.7])

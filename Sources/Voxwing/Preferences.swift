@@ -254,8 +254,14 @@ struct Preferences: Codable, Equatable {
     }
 
     func configuration() throws -> ModelConfiguration? {
-        guard let provider = writer.provider else { return nil }
+        guard writer.provider != nil else { return nil }
         let key = writer.supportsKey ? try SecureStore.readString(keyAccount) : ""
+        return configuration(key: key)
+    }
+
+    // A duration preview only needs the model metadata, never Keychain access.
+    func configuration(key: String) -> ModelConfiguration? {
+        guard let provider = writer.provider else { return nil }
         let config = endpoint
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
                                   baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,

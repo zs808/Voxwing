@@ -11,6 +11,48 @@ import Testing
 /// No device, provider, Keychain or live notebook is used.
 @MainActor @Suite
 struct ProviderCaptureTests {
+    @Test func liveWindowsShareFileLimitsAndRespectTheChosenWriter() async throws {
+        var settings = Preferences()
+        settings.writer = .codex
+        settings.transcriptionSeconds = 30
+        settings.writer = .openAI
+        settings.transcriptionSeconds = 900
+        let engine = NotebookIntelligence(config: .init(provider: .openAI, model: "test", maxAudioSeconds: 600))
+        let plan = CapturePlan(mode: .live, options: settings, engine: engine, fullPass: false)
+        #expect(await plan.liveWindows(room: true, microphone: true) == [.microphone: 600])
+        #expect(await plan.liveWindows(room: false, microphone: false) == [.system: 600])
+        settings.transcriptionSeconds = 120
+        let manual = CapturePlan(mode: .live, options: settings, engine: engine, fullPass: false)
+        #expect(await manual.liveWindows(room: false, microphone: true) == [.system: 120, .microphone: 120])
+        let limited = NotebookIntelligence(config: .init(provider: .codex, model: "test", maxOutputTokens: 4_000))
+        #expect(await limited.liveClipSeconds(requested: 0, mine: false) == 180)
+    }
+
+    @Test func sizeRejectionDividesOnlyThatWindowAndKeepsAbsoluteTime() async throws {
+        let calls = Mutex<[Range<Double>]>([])
+        let engine = NotebookIntelligence(config: .init(provider: .openAI, model: "test")) { _, _, url in
+            let range = try #require(ModelRequest.clips.first?.range)
+            calls.withLock { $0.append(range) }
+            let file = try #require(url)
+            #expect(try AudioFiles.duration(file) == range.upperBound - range.lowerBound)
+            if range == 20..<40 { throw ModelError.audioDuration }
+            return #"{"segments":[{"start":0,"end":0.5,"text":"Speech"}]}"#
+        }
+        let starts = Mutex<[Double]>([])
+        let note = Meeting(title: "Sample", origin: .room)
+        for offset in [0, 20, 40] {
+            let clip = RecordedClip(source: .microphone, frame: Int64(offset * 16_000),
+                                    pcm: Data(repeating: 5, count: offset == 40 ? 224_000 : 640_000))
+            try await engine.transcribeLive(clip, for: note, requested: 0) { lines in
+                starts.withLock { $0.append(contentsOf: lines.map(\.start)) }
+            }
+        }
+        #expect(calls.withLock { $0 } == [0..<20,20..<40,20..<30,30..<40,40..<47])
+        #expect(starts.withLock { $0 } == [0,20,30,40])
+        #expect(await engine.liveClipSeconds(requested: 0, mine: false) == 10)
+        #expect(await engine.liveClipSeconds(requested: 60, mine: false) == 60)
+    }
+
     @Test(arguments: [CaptureMode.live, .after])
     func endOfCallProcessesEveryPendingClipBeforeSummary(mode: CaptureMode) async throws {
         let path = URL.temporaryDirectory.appending(path: UUID().uuidString)

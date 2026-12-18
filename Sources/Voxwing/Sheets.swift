@@ -146,6 +146,20 @@ private struct CaptureSheet: View {
     @State private var consent = false
     @State private var local = false
     @State private var choice: CaptureChoice
+    @State private var windows: [AudioSource: Double] = [:]
+    private struct WindowPreview: Equatable {
+        let options: Preferences
+        let references: Set<UUID>
+        let room: Bool
+        let microphone: Bool
+    }
+    private var windowPreview: WindowPreview? {
+        guard choice.mode == .live else { return nil }
+        var options = app.preferences.forWorkflow(workflow.after)
+        options.writer = choice.writer
+        return WindowPreview(options: options, references: choice.referenceIDs, room: source == Self.room,
+                             microphone: source == Self.room || mic)
+    }
     private static let room = "#room"
     private static let system = "#mac"
 
@@ -181,7 +195,7 @@ private struct CaptureSheet: View {
     }
     private func modeTitle(_ mode: CaptureMode) -> String {
         if !workflow.after.summarize {
-            if mode == .live { return String(localized: "Live model captions") }
+            if mode == .live { return String(localized: "Transcribe in batches while recording") }
             if mode == .after { return String(localized: "Transcribe after recording") }
         }
         return NSLocalizedString(mode.rawValue, comment: "")
@@ -266,6 +280,15 @@ private struct CaptureSheet: View {
             }
             Toggle(String(localized: "Everyone has agreed to be recorded."), isOn: $consent).toggleStyle(.checkbox).fontWeight(.medium)
         }
+        .task(id: windowPreview) {
+            windows = [:]
+            guard let job = windowPreview, let config = job.options.configuration(key: "") else { return }
+            let engine = NotebookIntelligence(config: config, uploadKbps: job.options.uploadKbps,
+                                              references: app.knownVoices.filter { job.references.contains($0.id) })
+            let plan = CapturePlan(mode: .live, options: job.options, engine: engine, fullPass: false)
+            let limits = await plan.liveWindows(room: job.room, microphone: job.microphone)
+            if !Task.isCancelled { windows = limits }
+        }
         .onChange(of: local) { _, flag in
             if flag && !choice.writer.isLocal { choice.writer = .localCompatible; choice.mode = .device }
             choice.confirmed = false
@@ -335,7 +358,14 @@ private struct CaptureSheet: View {
     private var deliveryDescription: String {
         if choice.mode == .recap { return String(localized: "Only the transcript after you stop. Audio stays here.") }
         var parts: [String] = []
-        if choice.mode == .live { parts.append(String(localized: "Short audio clips are sent as you speak.")) }
+        if choice.mode == .live {
+            if !windows.isEmpty {
+                parts.append(String(format: String(localized: "Send up to %@ per clip and finish the last clip when you stop."),
+                                    CapturePlan.intervalLabel(windows)))
+            } else {
+                parts.append(String(localized: "Send audio in batches while recording."))
+            }
+        }
         if choice.mode == .after || (choice.refine && workflow.after.transcribe != .off) {
             parts.append(String(localized: "Full tracks are sent after recording for transcription."))
         }

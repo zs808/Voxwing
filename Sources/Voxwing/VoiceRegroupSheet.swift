@@ -149,8 +149,8 @@ extension Workspace {
                     notify(String(localized: "Updated voice suggestions. Speaker assignments are unchanged."))
                     return
                 }
-                notify(String(format: String(localized: "Regrouped %@ turns · %@ speakers · Undo in transcript"),
-                              result.changed.formatted(), result.meeting.speakers.count.formatted()))
+                notify(String(format: String(localized: "Matched %@ turns · moved %@ · %@ still unnamed · Undo in transcript"),
+                              result.matched.formatted(), result.changed.formatted(), result.unnamed.formatted()))
             } catch {
                 if !Task.isCancelled { report(error) }
             }

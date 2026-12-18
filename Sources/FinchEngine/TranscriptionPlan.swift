@@ -51,9 +51,13 @@ struct TranscriptionPlan: Sendable {
         key = SHA256.hash(data: Data(identity.joined(separator: "\u{0}").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    func window(learned: Double?) -> Double {
+        automatic ? min(maximum, max(1, learned ?? maximum)) : maximum
+    }
+
     func ranges(duration: Double, learned: Double? = nil) -> [Range<Double>] {
         guard duration.isFinite, duration > 0, duration <= 86_400 * 365 else { return [] }
-        let size = automatic ? min(maximum, max(1, learned ?? maximum)) : maximum
+        let size = window(learned: learned)
         let count = Int(ceil(duration / size))
         let step = automatic ? duration / Double(count) : size
         var start = 0.0

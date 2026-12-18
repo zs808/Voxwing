@@ -100,9 +100,7 @@ extension Workspace {
     }
 
     func finishContinuation(_ live: LiveSession, parent: UUID) async throws {
-        if let task = live.captionTask {
-            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        }
+        try await live.finishCaptions()
         try Task.checkCancellation()
         guard let next = meeting(live.id), !screenLocked, next.state == .ready else { throw WorkflowError.edited }
         var parts = [next]

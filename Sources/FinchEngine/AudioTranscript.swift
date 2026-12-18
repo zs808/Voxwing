@@ -22,8 +22,54 @@ extension NotebookIntelligence {
         }
     }
 
+    private func livePlan(requested: Int, mine: Bool) -> TranscriptionPlan {
+        TranscriptionPlan(config: config.transcriber, kbps: transcriptionKbps,
+                          requested: Double(requested), references: mine ? 0 : references.count)
+    }
+
+    /// The duration of a live recording isn't known yet. Fill each available
+    /// window instead of rebalancing the track as we do for closed files.
+    public func liveClipSeconds(requested: Int, mine: Bool) async -> Double {
+        let plan = livePlan(requested: requested, mine: mine)
+        return plan.window(learned: await transcriptionLimits.maximum(plan.key))
+    }
+
+    /// Settle each accepted subrange once, even if the next one fails. An
+    /// ambiguous transport error never triggers another upload.
+    @concurrent public func transcribeLive(_ clip: RecordedClip, for meeting: Meeting, requested: Int,
+        accept: @Sendable ([VoiceLine]) async throws -> Void) async throws {
+        let mine = clip.source == .microphone && meeting.origin == .call
+        let plan = livePlan(requested: requested, mine: mine)
+        var limit = plan.window(learned: await transcriptionLimits.maximum(plan.key))
+        var verifiedSize: Double?
+        var pending = [clip]
+        while let next = pending.popLast() {
+            try Task.checkCancellation()
+            // A preceding request can have learned a smaller limit while this
+            // window was already being recorded.
+            if let (left, right) = next.split(atFrame: Int((limit * AudioFiles.rate).rounded())) {
+                pending.append(contentsOf: [right, left])
+                continue
+            }
+            let lines: [VoiceLine]
+            do {
+                lines = try await captionTurns(next, for: meeting)
+            } catch let error as ModelError where error.canSplitAudio && next.duration >= 10 {
+                limit = TranscriptionPlan.frame(next.duration / 2)
+                if error != .clipCompression { verifiedSize = limit }
+                pending.append(next)
+                continue
+            }
+            try Task.checkCancellation()
+            try await accept(lines)
+        }
+        if plan.automatic, let verifiedSize {
+            await transcriptionLimits.verified(plan.key, seconds: verifiedSize)
+        }
+    }
+
     /// Positive labels only exist inside one clip. Negative labels index the authorized references.
-    public func captionTurns(_ clip: RecordedClip, for meeting: Meeting) async throws -> [VoiceLine] {
+    @concurrent public func captionTurns(_ clip: RecordedClip, for meeting: Meeting) async throws -> [VoiceLine] {
         try authorize([meeting], mode: .audio)
         try Task.checkCancellation()
         guard clip.duration > 0, clip.start >= 0 else { throw IntelligenceFailure.noAudio }
@@ -33,8 +79,11 @@ extension NotebookIntelligence {
         let url = scratch.appending(path: "clip.wav")
         try clip.wav.write(to: url, options: .withoutOverwriting)
         try Task.checkCancellation()
-        return try await recognize(url, range: clip.start..<(clip.start + clip.duration), clip: 0,
-                                   useReferences: !(clip.source == .microphone && meeting.origin == .call)).lines
+        let range = clip.start..<(clip.start + clip.duration)
+        return try await ModelRequest.$clips.withValue([.init(clip.source.rawValue, range)]) {
+            try await recognize(url, range: range, clip: 0,
+                                useReferences: !(clip.source == .microphone && meeting.origin == .call)).lines
+        }
     }
 
     /// Explicit, user-initiated transcription. A track and its sibling share an

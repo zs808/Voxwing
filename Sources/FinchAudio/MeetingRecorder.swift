@@ -41,7 +41,8 @@ public actor MeetingRecorder {
     }
 
     public func start(folder: URL, target: AudioTarget, microphone: Bool = true,
-                      speech: SpeechSettings? = nil, clips: (@Sendable (RecordedClip) -> Void)? = nil) async throws {
+                      speech: SpeechSettings? = nil, clipSeconds: [AudioSource: Double] = [:],
+                      clips: (@Sendable (RecordedClip) -> Void)? = nil) async throws {
         guard !used else { throw RecordingError.alreadyUsed }
         used = true
         do {
@@ -55,7 +56,7 @@ public actor MeetingRecorder {
             // A stop while the privacy prompt was open cancels the pending start.
             guard completion == nil else { throw CancellationError() }
             recording = try ActiveRecording(folder: folder, target: target, microphone: microphone,
-                                              speech: speech, clips: clips, events: publisher, environment: environment)
+                                              speech: speech, clipSeconds: clipSeconds, clips: clips, events: publisher, environment: environment)
             let interval = environment.pollInterval
             ticker = Task { [weak self] in
                 while !Task.isCancelled {

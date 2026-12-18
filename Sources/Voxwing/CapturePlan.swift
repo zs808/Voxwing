@@ -5,7 +5,7 @@ import Foundation
 /// to deliver future audio is saved in Preferences.
 enum CaptureMode: String, CaseIterable {
     case device = "On this Mac"
-    case live = "Live model captions + recap"
+    case live = "Transcribe in batches while recording + recap"
     case after = "Send audio after recording + recap"
     case recap = "Local transcript + model recap"
 }
@@ -74,6 +74,35 @@ struct CapturePlan {
     var resolveUnknown = false
     var compareAstra = false
 
+    static func intervalLabel(_ windows: [AudioSource: Double]) -> String {
+        func duration(_ seconds: Double) -> String {
+            if seconds == 60 { return String(localized: "1 minute") }
+            if seconds.truncatingRemainder(dividingBy: 60) == 0 {
+                return String(format: String(localized: "%@ minutes"), "\(Int(seconds / 60))")
+            }
+            if seconds < 60 { return String(format: String(localized: "%@ seconds"), "\(Int(seconds))") }
+            return ClockText.time(seconds)
+        }
+        if let first = windows.values.first, windows.values.allSatisfy({ $0 == first }) {
+            return duration(first)
+        }
+        return AudioSource.allCases.compactMap { source in
+            windows[source].map { NSLocalizedString(source.rawValue, comment: "") + " " + duration($0) }
+        }.joined(separator: " · ")
+    }
+
+    func liveWindows(room: Bool, microphone: Bool) async -> [AudioSource: Double] {
+        guard mode == .live else { return [:] }
+        var result = [AudioSource: Double]()
+        if microphone {
+            result[.microphone] = await engine.liveClipSeconds(requested: options.transcriptionSeconds, mine: !room)
+        }
+        if !room {
+            result[.system] = await engine.liveClipSeconds(requested: options.transcriptionSeconds, mine: false)
+        }
+        return result
+    }
+
     var summary: RecapOptions {
         options.recapOptions(mode: options.writer.isLocal ? .device : .transcript)
     }
@@ -81,21 +110,37 @@ struct CapturePlan {
 
 extension Workspace {
     func beginCaptioning(_ live: LiveSession) {
-        guard let plan = live.plan, let clips = live.clips, !demo else { return }
-        live.captionTask = Task { [weak self, weak live] in
+        guard let plan = live.plan, let clips = live.clips, !demo, let vault else { return }
+        let journal = RequestJournal(vault: vault, id: live.id)
+        live.journal = journal
+        // Each source keeps its own order. Slow system audio must not block
+        // delivery of the microphone window that ended at the same time.
+        let consume: @MainActor @Sendable (AsyncThrowingStream<RecordedClip, Error>?) async -> Void = { [weak self, weak live] stream in
+            guard let stream else { return }
             do {
-                for try await clip in clips.stream {
+                for try await clip in stream {
                     try Task.checkCancellation()
+                    try clips.beginDelivery(clip)
                     guard let self, let live, let meeting = self.meeting(live.id),
                           live.delivering, !self.screenLocked else { throw CancellationError() }
-                    let lines = try await plan.engine.captionTurns(clip, for: meeting)
-                    try Task.checkCancellation()
-                    guard live.delivering, !self.screenLocked else { throw CancellationError() }
-                    self.acceptTurns(lines, source: clip.source, in: live, references: plan.references)
+                    try await plan.engine.transcribeLive(clip, for: meeting, requested: plan.options.transcriptionSeconds) { lines in
+                        try await MainActor.run {
+                            try Task.checkCancellation()
+                            guard live.delivering, !self.screenLocked else { throw CancellationError() }
+                            self.acceptTurns(lines, source: clip.source, in: live, references: plan.references)
+                        }
+                    }
                 }
             } catch {
                 guard let self, let live, live.delivering, !Task.isCancelled else { return }
                 self.stopDelivery(live, reason: error is CancellationError ? String(localized: "Captioning paused for privacy.") : error.localizedDescription)
+            }
+        }
+        live.captionTask = Task {
+            await ModelRequest.$observe.withValue({ journal.record($0) }) {
+                async let microphone: Void = consume(clips.microphoneStream)
+                await consume(clips.stream)
+                await microphone
             }
         }
     }
@@ -131,12 +176,7 @@ extension Workspace {
             try await finishLocally(id, cues: live.cues, settings: live.settings)
             return
         }
-        if let captionTask = live.captionTask {
-            try await withTaskCancellationHandler {
-                await captionTask.value
-                try Task.checkCancellation()
-            } onCancel: { captionTask.cancel() }
-        }
+        try await live.finishCaptions()
         guard live.delivering, !screenLocked, !demo, let note = meeting(id), let vault else { return }
         try Task.checkCancellation()
         let flow = plan.options.workflow.after
