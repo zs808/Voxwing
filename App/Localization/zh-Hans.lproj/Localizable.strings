@@ -981,6 +981,13 @@
 "%@ of %@ clips saved" = "已保留 %@/%@ 段转写";
 "%@ s" = "%@ 秒";
 "AI request details…" = "AI 请求详情…";
+"Upload %@" = "上传 %@";
+"Wait after upload %@" = "上传后等首响应 %@";
+"First response includes connection and upload. The wait after upload includes network and server time." = "首个响应时间包含连接和上传。上传后的等待时间包括网络传输、排队和服务端处理。";
+"Not recorded" = "未记录";
+"Error code" = "错误码";
+"Original error (redacted)" = "错误原文（脱敏）";
+"Copy request details" = "复制请求详情";
 "First reasoning event at %@" = "第 %@ 收到首个推理事件";
 "Part %@" = "第 %@ 部分";
 "The provider reported a server error. Try again later." = "服务商报告服务器异常，请稍后重试。";

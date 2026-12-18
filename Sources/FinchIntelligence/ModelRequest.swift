@@ -1,8 +1,8 @@
 import Foundation
 import Synchronization
 
-/// A content-free receipt. Only locally defined reasons and recognized error
-/// codes are retained. Never persist prompts, provider messages or headers.
+/// A private receipt. Only selected, sanitized diagnostics from OpenAI can
+/// accompany the local reason. Never serialize a response body or headers.
 public struct ModelRequest: Codable, Identifiable, Sendable {
     public struct Clip: Codable, Sendable {
         public let track: String
@@ -29,10 +29,14 @@ public struct ModelRequest: Codable, Identifiable, Sendable {
     public internal(set) var running = true
     public internal(set) var reasoningStarted: Double?
     public internal(set) var firstResponse: Double?
+    public internal(set) var uploadDuration: Double?
+    public internal(set) var afterUpload: Double?
     public internal(set) var firstText: Double?
     public internal(set) var status: Int?
     public internal(set) var error: String?
     public internal(set) var code: String?
+    public internal(set) var requestID: String?
+    public internal(set) var providerMessage: String?
     public internal(set) var input: Int?
     public internal(set) var output: Int?
     public internal(set) var reasoning: Int?
@@ -47,24 +51,38 @@ public struct ModelRequest: Codable, Identifiable, Sendable {
 
 final class RequestProbe: Sendable {
     private let started = ProcessInfo.processInfo.systemUptime
+    private let openAI: Bool
+    private let credential: String
     private let state: Mutex<ModelRequest>
     private var seconds: Double { max(0, ProcessInfo.processInfo.systemUptime - started) }
 
-    init(provider: ModelProvider, audio: Bool, offset: Int = 0) {
+    init(provider: ModelProvider, audio: Bool, offset: Int = 0, credential: String = "") {
+        self.openAI = provider == .openAI
+        self.credential = openAI ? credential : ""
         let clips = ModelRequest.clips
         state = Mutex(ModelRequest(id: UUID(), started: Date(), provider: provider, audio: audio,
                                    clip: clips.indices.contains(offset) ? clips[offset] : nil))
         ModelRequest.observe?(state.withLock { $0 })
     }
 
-    func response(_ status: Int? = nil) {
+    func response(_ status: Int? = nil, requestID: String? = nil) {
+        let identifier = openAI ? diagnosticID(requestID) : nil
         let update = state.withLock { value -> ModelRequest? in
             if let status { value.status = status }
+            if let identifier { value.requestID = identifier }
             guard value.firstResponse == nil else { return nil }
             value.firstResponse = seconds
             return value
         }
         if let update { ModelRequest.observe?(update) }
+    }
+
+    func networkTiming(start: Date?, end: Date?, firstByte: Date?) {
+        guard let start, let end, end >= start else { return }
+        state.withLock {
+            $0.uploadDuration = end.timeIntervalSince(start)
+            if let firstByte, firstByte >= end { $0.afterUpload = firstByte.timeIntervalSince(end) }
+        }
     }
 
     func reasoning() {
@@ -88,8 +106,59 @@ final class RequestProbe: Sendable {
     func issue(_ reason: String, code: String? = nil) {
         state.withLock {
             $0.error = reason
-            if let code, Self.safeCodes.contains(code) { $0.code = code }
+            if !openAI, let code, Self.safeCodes.contains(code) { $0.code = code }
         }
+    }
+
+    /// Handles flat stream errors and nested response.error or HTTP error
+    /// envelopes. A response ID, event ID or local UUID is not a request ID.
+    func openAIError(_ envelope: [String: Any]) {
+        guard openAI else { return }
+        let response = envelope["response"] as? [String: Any]
+        let error = (response?["error"] as? [String: Any]) ?? (envelope["error"] as? [String: Any])
+        let code = diagnosticID(error?["code"] as? String ?? envelope["code"] as? String)
+        let requestID = diagnosticID(error?["request_id"] as? String ?? response?["request_id"] as? String
+            ?? envelope["request_id"] as? String)
+        let message = error?["message"] as? String ?? envelope["message"] as? String ?? envelope["error"] as? String
+        let safe = message.flatMap(sanitized)
+        state.withLock {
+            if let code { $0.code = code }
+            if let safe { $0.providerMessage = safe }
+            if $0.requestID == nil { $0.requestID = requestID }
+        }
+    }
+
+    private func diagnosticID(_ value: String?) -> String? {
+        guard let value, (1...192).contains(value.utf8.count),
+              value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || [45, 46, 58, 95].contains($0) }),
+              value.range(of: Self.sensitivePrefix, options: .regularExpression) == nil,
+              credential.isEmpty || !value.contains(credential) else { return nil }
+        return value
+    }
+
+    private static let sensitivePrefix = #"(?i)(?<![a-z0-9])(?:sk-|sess-|org-|proj_)"#
+
+    private func sanitized(_ source: String) -> String? {
+        let mask = "[redacted]"
+        // Avoid retaining a partially cut credential or inline audio payload.
+        guard source.utf8.count <= 32_768 else { return mask }
+        var text = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !credential.isEmpty { text = text.replacingOccurrences(of: credential, with: mask) }
+        for pattern in [
+            #"(?i)\b(?:bearer|basic)\s+[^\s,;]+"#,
+            Self.sensitivePrefix + #"[a-z0-9_.*\-]+"#,
+            #"(?i)\b(?:api[_ -]?key|access[_ -]?token|authorization|password|secret)["']?\s*[:=]\s*["']?[^\s,;}"']+"#,
+            #"(?i)\b(?:https?://|data:)[^\s"']+"#,
+            #"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b"#,
+            #"[A-Za-z0-9_+/=-]{80,}"#,
+            #"(?i)\b(?:prompt|transcript|input_text|audio_url|instructions|input|input_audio|messages|content|text|audio)["']?\s*[:=]\s*[\s\S]*"#,
+            #"[\x00-\x08\x0B-\x1F\x7F\u202A-\u202E\u2066-\u2069]"#,
+        ] {
+            text = text.replacingOccurrences(of: pattern, with: mask, options: .regularExpression)
+        }
+        return text.count > 2_048 ? String(text.prefix(2_048)) + "…" : text
     }
 
     static let safeCodes: Set<String> = [

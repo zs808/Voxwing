@@ -69,6 +69,26 @@ struct RecordingWorkflowTests {
         }
     }
 
+    @Test func copiedOpenAIDiagnosticsPreserveIdentifiersAndDisplayOnlyRedactedFields() throws {
+        let records = Mutex<[ModelRequest]>([])
+        let identifier = "req_" + String(repeating: "e14798ab", count: 10)
+        ModelRequest.$observe.withValue({ row in records.withLock { $0.append(row) } }) {
+            let probe = RequestProbe(provider: .openAI, audio: true)
+            probe.response(200, requestID: identifier)
+            probe.openAIError(["code": "unknown_stream_error", "message": "Try later. Bearer sample_value",
+                               "request_id": "req_body", "id": "resp_private", "input": "transcript_private"])
+            probe.finish(ModelError.invalidResponse)
+        }
+        let rows = records.withLock { $0 }
+        let failure = try #require(rows.last)
+        let text = failure.diagnosticText
+        #expect(rows.first?.diagnostics.isEmpty == true)
+        #expect(rows[1].diagnostics.map(\.value) == [identifier])
+        #expect(failure.diagnostics.map(\.value) == ["unknown_stream_error", "Try later. [redacted]", identifier])
+        #expect(text.contains("HTTP 200") && text.contains(identifier) && text.contains("unknown_stream_error"))
+        #expect(!text.contains("sample_value") && !text.contains("private") && !text.contains("req_body"))
+    }
+
     @Test func failedRetranscriptionKeepsOriginalAudioAndRequestDetails() async throws {
         try await fixture { app, note, _ in
             let vault = try #require(app.vault)

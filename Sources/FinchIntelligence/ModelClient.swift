@@ -311,7 +311,7 @@ public struct ModelClient: Sendable {
             guard let audio, ModelRequest.observe != nil, configuration.provider != .codex else {
                 return try await timedRequest(operation, turns: turns)
             }
-            let probe = RequestProbe(provider: configuration.provider, audio: audio)
+            let probe = RequestProbe(provider: configuration.provider, audio: audio, credential: configuration.apiKey)
             do {
                 let result = try await ModelRequest.$current.withValue(probe) {
                     try await timedRequest(operation, turns: turns)

@@ -29,9 +29,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, body):
+    def reply(self, body, status=200):
         content = json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
+        self.send_header("X-Request-Id", "req_json_" + str(status))
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
@@ -67,6 +68,12 @@ class Handler(BaseHTTPRequestHandler):
             assert body["stream"] is True and body["store"] is False
             parts = body["input"][0]["content"]
             prompt = parts[0]["text"]
+            if prompt == "Server failure":
+                return self.reply({"error": {"code": "backend_error", "message": "Service temporarily unavailable."}}, 503)
+            if prompt == "Flat error":
+                return self.reply({"type": "error", "code": "server_error", "message": "Error in JSON."})
+            if prompt == "Denied":
+                return self.reply({"error": {"code": "invalid_api_key", "message": "Incorrect API key provided: sk-example123"}}, 401)
             if prompt == "JSON error":
                 return self.reply({"error": {"code": "insufficient_quota", "message": "private"}})
             if prompt == "JSON partial":
@@ -83,7 +90,16 @@ class Handler(BaseHTTPRequestHandler):
                 verify_audio(base64.b64decode(audio))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("x-ReQuEsT-iD", "req_stream_" + prompt.replace(" ", "_"))
             self.end_headers()
+            if prompt == "Stream failure":
+                error = {"code": "stream_error", "message": "Failed to start stream.", "request_id": "req_body"}
+                event = {"type": "response.failed", "response": {"error": error, "id": "resp_example"}}
+                self.wfile.write(("data: " + json.dumps(event) + "\r\n\r\n").encode())
+                return
+            if prompt == "Named failure":
+                self.wfile.write(b'event: error\ndata: {"message":"Named error.","code":"request_timeout"}\n\n')
+                return
             events = [{"type": "response.output_text.delta", "delta": text} for text in ["第", "一句"]]
             if prompt != "Interrupt":
                 events.append({"type": "response.completed",

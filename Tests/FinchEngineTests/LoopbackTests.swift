@@ -30,12 +30,34 @@ struct LoopbackTests {
         let data = pipe.fileHandleForReading.availableData
         let port = try #require(UInt16(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         let server = "http://localhost:\(port)"
-        try await checkResponsesStream(server: server, directory: root)
         var original = Meeting(title: "Private event", origin: .imported)
         original.notes = "Do not disclose"
         original.localOnly = true
         original.tracks = [.imported]
         try vault.save(original)
+        let journal = RequestJournal(vault: vault, id: original.id)
+        try await ModelRequest.$observe.withValue({ journal.record($0) }) {
+            try await checkResponsesStream(server: server, directory: root)
+        }
+        let history = try await RequestJournal.load(original.id, vault: vault)
+        #expect(history.map(\.requestID) == ["req_stream_Recap", "req_stream_Stream_failure", "req_json_503",
+                                             "req_json_401", "req_json_200", "req_stream_Interrupt",
+                                             "req_stream_Named_failure", "req_json_200"])
+        try #require(history.count == 8)
+        for row in history {
+            let upload = try #require(row.uploadDuration)
+            let wait = try #require(row.afterUpload)
+            #expect(upload >= 0 && wait >= 0 && upload + wait <= row.elapsed + 0.05)
+        }
+        #expect(history[0].error == nil && history[0].providerMessage == nil)
+        #expect(history[1].status == 200 && history[1].code == "stream_error")
+        #expect(history[1].providerMessage == "Failed to start stream.")
+        #expect(history[2].providerMessage == "Service temporarily unavailable." && history[2].code == "backend_error")
+        #expect(history[3].providerMessage == "Incorrect API key provided: [redacted]")
+        #expect(history[4].code == "insufficient_quota" && history[4].providerMessage == "private")
+        #expect(history[5].error != nil && history[5].providerMessage == nil)
+        #expect(history[6].providerMessage == "Named error." && history[6].code == "request_timeout")
+        #expect(history[7].providerMessage == "Error in JSON." && history[7].code == "server_error")
         let track = vault.audio(.imported, for: original.id)
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let file = try AVAudioFile(forWriting: track, settings: format.settings)
@@ -90,18 +112,32 @@ struct LoopbackTests {
                                                  onDelta: { delta in deltas.withLock { $0.append(delta) } })
         #expect(deltas.withLock { $0 } == ["第", "一句"])
         #expect(result == "completed")
-        let recap = try await provider.generate(instructions: "", input: "Recap", audioURL: nil, onDelta: nil)
+        let observed: (String) async throws -> String = { input in
+            let probe = RequestProbe(provider: .openAI, audio: false)
+            do {
+                let value = try await ModelRequest.$current.withValue(probe) {
+                    try await provider.generate(instructions: "", input: input, audioURL: nil, onDelta: nil)
+                }
+                probe.finish()
+                return value
+            } catch {
+                probe.finish(error)
+                throw error
+            }
+        }
+        let recap = try await observed("Recap")
         #expect(recap == "completed")
         let full = try await provider.generate(instructions: "", input: "JSON complete", audioURL: nil, onDelta: nil)
         #expect(full == "verified")
-        for (input, error) in [("JSON error", ModelError.apiBalance), ("JSON partial", .outputLimit),
-                               ("JSON missing completion", .invalidResponse)] {
+        for (input, error) in [("Stream failure", ModelError.invalidResponse), ("Server failure", .http(503)),
+                               ("Denied", .http(401)), ("JSON error", .apiBalance), ("Interrupt", .incomplete),
+                               ("Named failure", .timedOut), ("Flat error", .serviceUnavailable)] {
+            await #expect(throws: error) { try await observed(input) }
+        }
+        for (input, error) in [("JSON partial", ModelError.outputLimit), ("JSON missing completion", .invalidResponse)] {
             await #expect(throws: error) {
                 try await provider.generate(instructions: "", input: input, audioURL: nil, onDelta: nil)
             }
-        }
-        await #expect(throws: ModelError.incomplete) {
-            try await provider.generate(instructions: "", input: "Interrupt", audioURL: nil, onDelta: nil)
         }
     }
 }

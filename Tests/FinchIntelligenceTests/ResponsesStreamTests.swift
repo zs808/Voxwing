@@ -119,12 +119,12 @@ struct ResponsesStreamTests {
         #expect(!log.contains("private") && !log.contains("sensitive"))
     }
 
-    @Test func streamErrorsPreserveSafeCodesWithoutServerText() async throws {
+    @Test func otherProvidersPreserveSafeCodesWithoutServerText() async throws {
         for (code, expected) in [("rate_limit_exceeded", ModelError.http(429)), ("insufficient_quota", .apiBalance),
                                  ("server_error", .serviceUnavailable), ("private-name", .invalidResponse)] {
             let receipts = Mutex<[ModelRequest]>([])
             await ModelRequest.$observe.withValue({ value in receipts.withLock { $0.append(value) } }) {
-                let probe = RequestProbe(provider: .openAI, audio: true)
+                let probe = RequestProbe(provider: .compatible, audio: true)
                 let stream = bytes([#"{"type":"response.failed","response":{"error":{"code":"\#(code)","message":"private words"}}}"#])
                 await ModelRequest.$current.withValue(probe) {
                     await #expect(throws: expected) {
@@ -138,6 +138,91 @@ struct ResponsesStreamTests {
             #expect(receipt.total == nil && receipt.error != nil)
             #expect(!String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self).contains("private"))
         }
+    }
+
+    @Test func openAIErrorsKeepOnlyRedactedDiagnostics() async throws {
+        let secret = UUID().uuidString
+        let events = [
+            #"{"type":"error","code":"stream_timeout","message":"Timed out. Bearer sample_value. [\#(secret)]","request_id":"req_flat"}"#,
+            #"{"type":"response.failed","response":{"id":"resp_not_request","error":{"code":"unexpected_upstream","message":"Service failed. sk-proj-example123 org-example45 a@example.net data:audio/wav;base64,ABCDE prompt: private source"}}}"#,
+        ]
+        for (index, event) in events.enumerated() {
+            let receipts = Mutex<[ModelRequest]>([])
+            await ModelRequest.$observe.withValue({ value in receipts.withLock { $0.append(value) } }) {
+                let probe = RequestProbe(provider: .openAI, audio: true, credential: secret)
+                probe.response(200)
+                let stream = bytes([event])
+                await ModelRequest.$current.withValue(probe) {
+                    await #expect(throws: ModelError.invalidResponse) {
+                        _ = try await ResponsesStream.read(stream, limit: 4096) { _ in }
+                    }
+                }
+                probe.finish(ModelError.invalidResponse)
+            }
+            let value = try #require(receipts.withLock { $0.last })
+            #expect(value.code == (index == 0 ? "stream_timeout" : "unexpected_upstream"))
+            #expect(value.requestID == (index == 0 ? "req_flat" : nil))
+            let message = try #require(value.providerMessage)
+            #expect(message.hasPrefix(index == 0 ? "Timed out." : "Service failed."))
+            #expect(message.contains("[redacted]"))
+            let saved = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+            for privateValue in [secret, "sample_value", "example", "private source", "ABCDE", "resp_not_request"] {
+                #expect(!saved.contains(privateValue))
+            }
+        }
+    }
+
+    @Test func networkTimingDoesNotCountUploadAsWaitingOrInferMissingMeasurements() throws {
+        let records = Mutex<[ModelRequest]>([])
+        let start = Date(timeIntervalSince1970: 0)
+        ModelRequest.$observe.withValue({ row in records.withLock { if !row.running { $0.append(row) } } }) {
+            for (end, response) in [(3.0, 45.0), (5, 47), (5, 2), (-1, 3)] {
+                let probe = RequestProbe(provider: .openAI, audio: true)
+                probe.networkTiming(start: start, end: start.addingTimeInterval(end), firstByte: start.addingTimeInterval(response))
+                probe.finish()
+            }
+        }
+        let rows = records.withLock { $0 }
+        #expect(rows.map(\.uploadDuration) == [3, 5, 5, nil])
+        #expect(rows.map(\.afterUpload) == [42, 42, nil, nil])
+        #expect(rows.allSatisfy { $0.reasoningStarted == nil })
+    }
+
+    @Test func metadataAndEchoedRequestBodiesCannotBypassRedaction() throws {
+        for marker in ["sess-example", "org-example45", "proj_example", "nested_sk-example"] {
+            for echo in [#"{"type":"input_text","text":"private"}"#, #"{"input":"private"}"#,
+                         #"{"messages":[{"content":"private"}]}"#] {
+                let records = Mutex<[ModelRequest]>([])
+                ModelRequest.$observe.withValue({ value in records.withLock { $0.append(value) } }) {
+                    let probe = RequestProbe(provider: .openAI, audio: true)
+                    probe.response(400, requestID: marker)
+                    probe.openAIError(["code": marker, "message": "Invalid value: \(echo)", "request_id": marker])
+                    probe.finish(ModelError.http(400))
+                }
+                let row = try #require(records.withLock { $0.last })
+                #expect(row.requestID == nil && row.code == nil)
+                let message = try #require(row.providerMessage)
+                #expect(message.hasPrefix("Invalid value:") && !message.contains("private"))
+            }
+        }
+    }
+
+    @Test func oldReceiptsRemainReadableAndMalformedIDsAreNotSaved() throws {
+        let receipts = Mutex<[ModelRequest]>([])
+        ModelRequest.$observe.withValue({ value in receipts.withLock { $0.append(value) } }) {
+            let probe = RequestProbe(provider: .openAI, audio: true)
+            probe.response(502, requestID: "bad\nheader")
+            probe.openAIError(["error": ["message": String(repeating: "故障", count: 2_000),
+                                          "code": "private words", "request_id": "not an id"]])
+            probe.finish(ModelError.http(502))
+        }
+        let values = receipts.withLock { $0 }
+        let final = try #require(values.last)
+        #expect(final.code == nil && final.requestID == nil && final.providerMessage?.count == 2049)
+        let old = try JSONEncoder().encode(values[0])
+        #expect(!String(decoding: old, as: UTF8.self).contains("requestID"))
+        let restored = try JSONDecoder().decode(ModelRequest.self, from: old)
+        #expect(restored.requestID == nil && restored.providerMessage == nil)
     }
 
     @Test func transportAndServiceLimitsBothStopScheduling() async throws {

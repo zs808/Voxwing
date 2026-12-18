@@ -38,6 +38,7 @@ enum ResponsesStream {
         var count = 0
         var line = Data()
         var payload = Data()
+        var namedFailure: String?
         var ignored = Set<String>()
         var reasoningStarted = false
         var answerStarted = false
@@ -52,15 +53,21 @@ enum ResponsesStream {
             if line.last == 13 { line.removeLast() }
             defer { line.removeAll(keepingCapacity: true) }
             if !line.isEmpty {
+                if line.starts(with: "event:".utf8) {
+                    let name = String(decoding: line.dropFirst(6), as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                    namedFailure = name == "error" || name == "response.failed" ? name : nil
+                    continue
+                }
                 guard line.starts(with: "data:".utf8) else { continue }
                 if !payload.isEmpty { payload.append(10) }
                 payload.append(line.dropFirst(5))
                 continue
             }
+            defer { namedFailure = nil }
             guard !payload.isEmpty else { continue }
             defer { payload.removeAll(keepingCapacity: true) }
             guard let event = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                  let type = event["type"] as? String else {
+                  let type = namedFailure ?? (event["type"] as? String) else {
                 ModelRequest.current?.issue(String(localized: "The response stream contained an unreadable event."))
                 throw ModelError.invalidResponse
             }
@@ -99,16 +106,21 @@ enum ResponsesStream {
             case "response.cancelled":
                 throw ModelError.incomplete
             case "response.failed", "error":
-                let error = (response?["error"] ?? event["error"]) as? [String: Any]
-                let code = (error?["code"] ?? event["code"]) as? String
-                let failure = ModelError.serviceFailure(error ?? event) ?? ModelError.audioLimit(error ?? event)
-                    ?? (code == "context_length_exceeded" ? ModelError.contextExceeded : nil)
-                ModelRequest.current?.issue(failure?.localizedDescription ?? String(localized: "The provider reported a failed streaming request."), code: code)
-                if let failure { throw failure }
-                throw ModelError.invalidResponse
+                throw failure(event)
             default: break
             }
         }
         throw ModelError.incomplete
+    }
+
+    static func failure(_ event: [String: Any]) -> ModelError {
+        ModelRequest.current?.openAIError(event)
+        let response = event["response"] as? [String: Any]
+        let error = (response?["error"] ?? event["error"]) as? [String: Any]
+        let code = (error?["code"] ?? event["code"]) as? String
+        let failure = ModelError.serviceFailure(error ?? event) ?? ModelError.audioLimit(error ?? event)
+            ?? (code == "context_length_exceeded" ? ModelError.contextExceeded : nil)
+        ModelRequest.current?.issue(failure?.localizedDescription ?? String(localized: "The provider reported a failed streaming request."), code: code)
+        return failure ?? .invalidResponse
     }
 }

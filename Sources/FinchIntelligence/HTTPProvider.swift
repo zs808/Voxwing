@@ -157,8 +157,9 @@ struct HTTPProvider {
         let (data, status) = try await sendRequest(request, onPhase, onDelta)
         if request.httpMethod == "POST" { ModelRequest.current?.response(status) }
         guard (200...299).contains(status) else {
-            if let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let error = body["error"] as? [String: Any], let code = error["code"] as? String {
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let body, request.httpMethod == "POST" { ModelRequest.current?.openAIError(body) }
+            if let body, let error = body["error"] as? [String: Any], let code = error["code"] as? String {
                 var reason = ModelError.serviceFailure(error)
                 // A generic intermediary error must not mask a transport-level
                 // rate limit or cause the scheduler to keep sending clips.
@@ -167,7 +168,7 @@ struct HTTPProvider {
                 ModelRequest.current?.issue((reason ?? .http(status)).localizedDescription, code: code)
                 if let reason { throw reason }
             }
-            if [400, 422].contains(status), let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if [400, 422].contains(status), let body {
                 let error = body["error"] as? [String: Any]
                 if let limit = ModelError.audioLimit(error ?? body) { throw limit }
                 let message = (error?["message"] as? String ?? body["error"] as? String ?? "").lowercased()
@@ -188,6 +189,7 @@ struct HTTPProvider {
         }
         ModelRequest.current?.usage(body["usage"] ?? body)
         if let error = body["error"], !(error is NSNull) {
+            if request.httpMethod == "POST" { ModelRequest.current?.openAIError(body) }
             let details = error as? [String: Any] ?? [:]
             let overContext = details["code"] as? String == "context_length_exceeded"
             let failure = ModelError.serviceFailure(details) ?? ModelError.audioLimit(details)
@@ -246,19 +248,39 @@ struct HTTPProvider {
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        let delegate = NoRedirect()
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         onPhase?(.waiting)
+        let result: Result<(Data, Int), Error>
+        do { result = .success(try await receive(request, session: session, onPhase: onPhase, onDelta: onDelta)) }
+        catch { result = .failure(error) }
+        // A terminal SSE event can precede EOF. End the transfer before
+        // collecting transport metrics, without waiting for a proxy to close.
+        session.invalidateAndCancel()
+        if let probe = ModelRequest.current, request.httpMethod == "POST", !Task.isCancelled {
+            await delegate.reportTiming(to: probe)
+        }
+        return try result.get()
+    }
+
+    private static func receive(_ request: URLRequest, session: URLSession, onPhase: ModelClient.PhaseHandler?,
+                                onDelta: ModelClient.AnswerDelta?) async throws -> (Data, Int) {
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw ModelError.invalidResponse }
-        if request.httpMethod == "POST" { ModelRequest.current?.response(response.statusCode) }
-        let errorResponse = [400, 422, 429].contains(response.statusCode)
+        if request.httpMethod == "POST" {
+            ModelRequest.current?.response(response.statusCode, requestID: response.value(forHTTPHeaderField: "x-request-id"))
+        }
+        let errorResponse = [400, 422, 429].contains(response.statusCode) ||
+            (request.httpMethod == "POST" && (400...599).contains(response.statusCode))
         guard (200...299).contains(response.statusCode) || errorResponse else {
             return (Data(), response.statusCode)
         }
         let streaming = request.value(forHTTPHeaderField: "Accept") == "text/event-stream"
         let limit = errorResponse ? 65_536 : (streaming ? 64 : 8) * 1_024 * 1_024
-        guard response.expectedContentLength <= limit else { throw ModelError.invalidResponse }
+        if response.expectedContentLength > limit {
+            if errorResponse { return (Data(), response.statusCode) }
+            throw ModelError.invalidResponse
+        }
         if streaming && !errorResponse && response.mimeType == "text/event-stream" {
             return (try await ResponsesStream.read(bytes, limit: limit, onPhase: onPhase,
                                                    onDelta: onDelta ?? { _ in }), response.statusCode)
@@ -269,14 +291,21 @@ struct HTTPProvider {
         }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < limit else { throw ModelError.invalidResponse }
+            if data.count >= limit {
+                if errorResponse { return (Data(), response.statusCode) }
+                throw ModelError.invalidResponse
+            }
             data.append(byte)
         }
         if streaming && !errorResponse {
             // Some intermediaries return a single JSON error with status 200.
             // Accept a non-streamed answer only with explicit completion.
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  object["error"] is [String: Any] || ["completed", "incomplete", "cancelled"].contains(object["status"] as? String ?? "") else {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let object, let type = object["type"] as? String, type == "error" || type == "response.failed" {
+                throw ResponsesStream.failure(object)
+            }
+            guard let object, object["error"] is [String: Any] || object["error"] is String ||
+                ["completed", "incomplete", "cancelled"].contains(object["status"] as? String ?? "") else {
                 ModelRequest.current?.issue(String(localized: "The provider returned JSON without a completed response."))
                 throw ModelError.invalidResponse
             }
@@ -286,6 +315,41 @@ struct HTTPProvider {
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    private struct Timing: Sendable {
+        let start, end, firstByte: Date?
+    }
+    private let timing = AsyncStream.makeStream(of: Timing.self, bufferingPolicy: .bufferingNewest(1))
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        // Keep dates only. Transactions may also contain credentials and URLs.
+        if let t = metrics.transactionMetrics.last(where: { $0.request.httpMethod == "POST" }) {
+            timing.continuation.yield(Timing(start: t.requestStartDate, end: t.requestEndDate, firstByte: t.responseStartDate))
+        }
+        timing.continuation.finish()
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+        timing.continuation.finish()
+    }
+
+    func reportTiming(to probe: RequestProbe) async {
+        // Diagnostics are optional, even if a system callback goes missing.
+        await withTaskGroup(of: Timing?.self) { group in
+            group.addTask { [stream = timing.stream] in
+                for await value in stream { return value }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(100))
+                return nil
+            }
+            defer { group.cancelAll() }
+            if let value = await group.next() ?? nil {
+                probe.networkTiming(start: value.start, end: value.end, firstByte: value.firstByte)
+            }
+        }
+    }
+
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest

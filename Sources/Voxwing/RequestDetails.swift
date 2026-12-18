@@ -19,6 +19,27 @@ extension ModelRequest {
         }
         return provider + " · " + (audio ? String(localized: "Audio request") : String(localized: "Text request"))
     }
+
+    var diagnostics: [(label: String, value: String)] {
+        guard provider == .openAI else { return [] }
+        let missing = String(localized: "Not recorded")
+        var fields: [(String, String)] = []
+        if error != nil {
+            fields.append((String(localized: "Error code"), code ?? missing))
+            fields.append((String(localized: "Original error (redacted)"), providerMessage ?? missing))
+        }
+        if requestID != nil || error != nil {
+            fields.append(("Request ID", requestID ?? missing))
+        }
+        return fields
+    }
+
+    var diagnosticText: String {
+        var lines = [title, started.ISO8601Format()]
+        if let status { lines.append("HTTP \(status)") }
+        if let error { lines.append(error) }
+        return (lines + diagnostics.map { $0.label + "  " + $0.value }).joined(separator: "\n")
+    }
 }
 
 struct RequestActivityButton: View {
@@ -64,9 +85,17 @@ struct RequestDetailsSheet: View {
                 ContentUnavailableView(String(localized: "No requests recorded yet"), systemImage: "waveform.path.ecg",
                     description: Text(String(localized: "New requests will appear here. Earlier requests are unavailable.")))
             } else {
-                List(rows) { row in
-                    RequestDetailRow(row: row).listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-                }.listStyle(.inset).clipShape(.rect(cornerRadius: 10))
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in
+                            RequestDetailRow(row: row, copy: app.copy)
+                                .fixedSize(horizontal: false, vertical: true).padding(.vertical, 10)
+                            if row.id != rows.last?.id { Divider() }
+                        }
+                    }.padding(.horizontal, 14)
+                }
+                .background(.background, in: .rect(cornerRadius: 10))
+                .clipShape(.rect(cornerRadius: 10))
             }
             Spacer(minLength: 0)
         }
@@ -91,6 +120,7 @@ struct RequestDetailsSheet: View {
 
 struct RequestDetailRow: View {
     let row: ModelRequest
+    let copy: (String) -> Void
 
     private func duration(_ seconds: Double) -> String {
         String(format: String(localized: "%@ s"), seconds.formatted(.number.precision(.fractionLength(1))))
@@ -106,6 +136,7 @@ struct RequestDetailRow: View {
     }
 
     var body: some View {
+        let fields = row.diagnostics
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: row.running ? "clock" : row.error == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -113,6 +144,11 @@ struct RequestDetailRow: View {
                 Text(row.title).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Text(duration(row.running ? max(0, Date().timeIntervalSince(row.started)) : row.elapsed)).monospacedDigit()
+                if !fields.isEmpty {
+                    SmallAction(title: String(localized: "Copy request details"), symbol: "doc.on.doc") {
+                        copy(row.diagnosticText)
+                    }
+                }
             }
             HStack(spacing: 12) {
                 Text(row.started.formatted(date: .abbreviated, time: .standard))
@@ -124,13 +160,37 @@ struct RequestDetailRow: View {
                     Text(String(format: String(localized: "First text %@"), duration(first)))
                 }
             }.monospacedDigit().font(.callout).foregroundStyle(.secondary)
+            if let upload = row.uploadDuration {
+                HStack(spacing: 12) {
+                    Text(String(format: String(localized: "Upload %@"), duration(upload)))
+                    if let wait = row.afterUpload {
+                        Text(String(format: String(localized: "Wait after upload %@"), duration(wait)))
+                    }
+                }
+                .monospacedDigit().font(.callout).foregroundStyle(.secondary)
+                .help(String(localized: "First response includes connection and upload. The wait after upload includes network and server time."))
+            }
             if let reasoning = row.reasoningStarted {
                 Text(String(format: String(localized: "First reasoning event at %@"), duration(reasoning)))
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
             if row.error != nil || row.running {
-                Text([row.phase, row.code].compactMap { $0 }.joined(separator: " · "))
+                Text([row.phase, row.provider == .openAI ? nil : row.code].compactMap { $0 }.joined(separator: " · "))
                     .foregroundStyle(row.running ? Color.accentColor : .orange).fixedSize(horizontal: false, vertical: true)
+            }
+            if !fields.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+                    ForEach(fields.indices, id: \.self) { index in
+                        GridRow(alignment: .firstTextBaseline) {
+                            Text(fields[index].label).foregroundStyle(.secondary).fixedSize()
+                            let identifier = fields[index].label != String(localized: "Original error (redacted)")
+                            Text(verbatim: fields[index].value)
+                                .typesettingLanguage(Locale.Language(identifier: "zxx"), isEnabled: identifier)
+                                .fontDesign(identifier ? .monospaced : .default)
+                                .fixedSize(horizontal: false, vertical: true).lineLimit(nil)
+                        }
+                    }
+                }.font(.callout)
             }
             if !row.running {
                 Text(totals).font(.callout.monospacedDigit()).foregroundStyle(.secondary)

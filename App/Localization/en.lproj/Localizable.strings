@@ -981,6 +981,13 @@
 "%@ of %@ clips saved" = "%@ of %@ clips saved";
 "%@ s" = "%@ s";
 "AI request details…" = "AI request details…";
+"Upload %@" = "Upload %@";
+"Wait after upload %@" = "Wait after upload %@";
+"First response includes connection and upload. The wait after upload includes network and server time." = "First response includes connection and upload. The wait after upload includes network and server time.";
+"Not recorded" = "Not recorded";
+"Error code" = "Error code";
+"Original error (redacted)" = "Original error (redacted)";
+"Copy request details" = "Copy request details";
 "First reasoning event at %@" = "First reasoning event at %@";
 "Part %@" = "Part %@";
 "The provider reported a server error. Try again later." = "The provider reported a server error. Try again later.";

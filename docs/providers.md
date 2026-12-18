@@ -102,6 +102,10 @@ Choose **Retry unfinished clips** in the meeting to reuse completed clips. You c
 
 Open **More → AI request details** to see timing, status and usage when available. The first response and the first text can be far apart. Voxwing only shows reasoning when the provider signals it. Waiting alone cannot identify a timeout or time spent reasoning. Output tokens already include reasoning tokens.
 
+When macOS provides network metrics, **Upload** measures sending the HTTP request. **Wait after upload** measures time from the end of that transfer to the first response byte. It includes network transit, queueing and server work. First response, first reasoning event and first text all use the same request start as their origin.
+
+For OpenAI, check the request ID and any error code and redacted message on the relevant clip. An HTTP 200 stream can still report a failure. The ID comes from the `x-request-id` header or an explicit `request_id` in the error. Missing fields and older receipts can show **Not recorded**. The copy button copies that request's diagnostic details. Review them before sharing, since error messages may include parts of your input.
+
 - **No eligible models** can mean the server omits capabilities. Check the API type, account and model ID. For Codex and Ollama, the catalog must confirm audio support.
 - **Unreadable recap** means the model didn't produce usable structured output. Try a model that follows JSON instructions or use local excerpts.
 - **Unsupported format** often means the chat model accepts text only or the speech model cannot return the requested timing format. Try transcript-only summarization or plain speech output.
