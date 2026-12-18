@@ -6,6 +6,69 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct MeetingPageTests {
+    @Observable fileprivate final class Choices {
+        var draft: EnrollmentDraft
+        var expanded: String?
+
+        init(_ rows: [EnrollmentRow]) {
+            draft = EnrollmentDraft(rows)
+            expanded = rows.first?.id
+        }
+    }
+
+    @Test func enrollmentScrollExtentStaysStableWhenCheckingAndPreviewing() async throws {
+        _ = NSApplication.shared
+        var note = Meeting(title: "Review", origin: .room)
+        note.tracks = [.microphone]
+        let contacts = (0..<9).map { KnownVoice(name: "Guest \($0)", vector: [1, 0]) }
+        let ids = contacts.map { note.addSpeaker(name: $0.name) }
+        for i in 0..<90 {
+            let start = Double(i * 80)
+            note.utterances.append(Utterance(speaker: ids[i % ids.count], start: start, end: start + 5,
+                                              text: "Review a sample from the meeting.", track: .microphone))
+        }
+        let rows = EnrollmentRow.rows(note, contacts: contacts, select: false)
+        try #require(rows.count == 9 && rows.allSatisfy { $0.clips.count == 10 })
+        let ranks = Dictionary(uniqueKeysWithValues: rows.flatMap(\.clips).map {
+            ($0.id, VoiceQuality.Rank(score: 90, issue: false, duplicate: false))
+        })
+        @Bindable var choices = Choices(rows)
+        choices.draft.finishRanking(ranks, for: choices.draft.targets)
+        func list(playing: UUID?) -> EnrollmentList {
+            EnrollmentList(rows: rows, contacts: contacts, draft: $choices.draft,
+                           expanded: $choices.expanded, playing: playing, listen: { _ in })
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 497, height: 330),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: list(playing: nil))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+        let scroll = try #require(scrollViews(host).first)
+        let document = try #require(scroll.documentView)
+        let height = document.frame.height
+        // One expanded speaker, eight compact headers. A lazy stack used to
+        // extrapolate the expanded row across the entire scroll document.
+        #expect(height < 3 * scroll.frame.height)
+        for index in 0..<3 {
+            let row = rows[index]
+            choices.expanded = row.id
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(50 * index + 12)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            for clip in row.clips.prefix(5) {
+                host.rootView = list(playing: clip.id)
+                let checked = $choices.draft[row.id][includes: clip.id]
+                checked.wrappedValue = true
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(5))
+                #expect(checked.wrappedValue)
+                #expect(abs(document.frame.height - height) <= 1)
+            }
+        }
+        #expect(choices.draft.confirmed(rows).map { $0.chosen.count } == [5, 5, 5])
+    }
+
     private struct Detail: View {
         let app: Workspace
 

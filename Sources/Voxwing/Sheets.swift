@@ -49,6 +49,38 @@ struct SheetView: View {
     }
 }
 
+// A toggle must read the live set even after the row has been reordered or reused.
+extension Set {
+    subscript(includes element: Element) -> Bool {
+        get { contains(element) }
+        set {
+            guard newValue != contains(element) else { return }
+            if newValue { insert(element) } else { remove(element) }
+        }
+    }
+}
+
+// Reuse native rows for long pickers. Mixing dividers, changing row heights and
+// toggles in a lazy stack can keep macOS re-estimating its scroll position.
+// Key filtered lists by their query so AppKit doesn't update a scrolling table
+// reentrantly when replacing its contents. Keep selections outside that identity.
+struct SheetList<Content: View>: View {
+    var horizontal: CGFloat = 0
+    var vertical: CGFloat = 0
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        List {
+            content
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal))
+                .listRowBackground(Color.clear)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+}
+
 struct EditorSheet<Content: View>: View {
     let title: String
     let icon: String

@@ -69,17 +69,19 @@ struct VoiceSampleManager: View {
                 }
             }
             if !linkStatus.isEmpty { Hint(linkStatus) }
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(original.samples.indices, id: \.self) { i in
+            SheetList(horizontal: 14) {
+                ForEach(original.samples.indices, id: \.self) { i in
+                    VStack(spacing: 0) {
                         row(i, item: original.evidence?[i], correction: false)
                         Divider()
                     }
-                    ForEach((original.corrections ?? []).indices, id: \.self) { i in
+                }
+                ForEach((original.corrections ?? []).indices, id: \.self) { i in
+                    VStack(spacing: 0) {
                         row(i, item: original.corrections?[i].evidence, correction: true)
                         Divider()
                     }
-                }.padding(.horizontal, 14)
+                }
             }.frame(height: 232).background(.background.secondary, in: .rect(cornerRadius: 12))
             Hint(String(localized: "Higher self and lower rival scores are better. A dash means no comparison. Keep at least one original sample."))
             if let index = original.referenceSample, originals.contains(index) {
@@ -137,16 +139,13 @@ struct VoiceSampleManager: View {
     }
 
     private func row(_ i: Int, item: KnownVoice.Evidence?, correction: Bool) -> some View {
-        let marked = correction ? learned.contains(i) : originals.contains(i)
+        let selection = correction ? $learned : $originals
+        let marked = selection.wrappedValue.contains(i)
         let position = correction ? original.samples.count + i : i
         let title = correction ? String(localized: "Learned sample %@") : String(localized: "Sample %@")
         let source = item.flatMap { app.meeting($0.source) }
         return HStack(spacing: 10) {
-            Toggle(String(localized: "Remove"), isOn: Binding(get: { marked }, set: { selected in
-                if correction {
-                    if selected { learned.insert(i) } else { learned.remove(i) }
-                } else if selected { originals.insert(i) } else { originals.remove(i) }
-            })).toggleStyle(.checkbox)
+            Toggle(String(localized: "Remove"), isOn: selection[includes: i]).toggleStyle(.checkbox)
                 .disabled(!correction && !marked && originals.count + 1 >= original.samples.count)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {

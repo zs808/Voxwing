@@ -22,6 +22,47 @@ struct EnrollmentRow: Identifiable, Sendable {
     }
 }
 
+// The sheet starts with no confirmed clips. Keep the draft separate from the
+// ranked rows so a checkbox never replaces the collection being laid out.
+struct EnrollmentDraft {
+    var targets: [String: UUID] {
+        didSet { if oldValue != targets { ratings = nil } }
+    }
+    // nil while waiting for this set of contacts, empty if ranking failed.
+    private(set) var ratings: [UUID: VoiceQuality.Rank]?
+    private var picks: [String: Set<UUID>] = [:]
+    var count: Int { picks.count }
+
+    init(_ rows: [EnrollmentRow]) {
+        targets = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.contact.map { (row.id, $0) } })
+    }
+
+    subscript(_ speaker: String) -> Set<UUID> {
+        get { picks[speaker] ?? [] }
+        set { picks[speaker] = newValue.isEmpty ? nil : newValue }
+    }
+
+    mutating func finishRanking(_ scores: [UUID: VoiceQuality.Rank], for contacts: [String: UUID]) {
+        if contacts == targets { ratings = scores }
+    }
+
+    func rankedClips(_ row: EnrollmentRow) -> [EnrollmentClip] {
+        guard let ratings, !ratings.isEmpty else { return row.clips }
+        return row.clips.sorted { (ratings[$0.id]?.score ?? -1) > (ratings[$1.id]?.score ?? -1) }
+    }
+
+    func confirmed(_ rows: [EnrollmentRow]) -> [EnrollmentRow] {
+        rows.compactMap { row in
+            guard let selected = picks[row.id] else { return nil }
+            var result = row
+            result.clips = rankedClips(row)
+            result.selected = selected
+            result.contact = targets[row.id]
+            return result
+        }
+    }
+}
+
 struct EnrollmentBatch: Sendable {
     struct Entry: Sendable {
         let name: String
@@ -161,27 +202,29 @@ extension Workspace {
 
 struct VoiceEnrollmentSheet: View {
     let app: Workspace
-    let note: Meeting
+    // Validate against the same meeting snapshot that supplied the candidates.
+    @State private var note: Meeting
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [EnrollmentRow]
+    @State private var draft: EnrollmentDraft
     @State private var expanded: String?
     @State private var playing: UUID?
     @State private var preview = Playback()
     @State private var reference = true
-    @State private var ranking = true
-    @State private var ranks: [UUID: VoiceQuality.Rank] = [:]
     @State private var task: Task<Void, Never>?
     @State private var error: String?
 
     init(app: Workspace, note: Meeting) {
         self.app = app
-        self.note = note
+        _note = State(initialValue: note)
         let choices = EnrollmentRow.rows(note, contacts: app.knownVoices, select: false)
         _rows = State(initialValue: choices)
+        _draft = State(initialValue: EnrollmentDraft(choices))
         _expanded = State(initialValue: choices.first(where: { !$0.clips.isEmpty })?.id)
     }
 
-    private var selected: Int { rows.count { !$0.selected.isEmpty } }
+    private var selected: Int { draft.count }
+    private var ranking: Bool { draft.ratings == nil }
 
     var body: some View {
         EditorSheet(title: String(localized: "Add voices from meeting"), icon: "person.wave.2",
@@ -195,15 +238,8 @@ struct VoiceEnrollmentSheet: View {
             if rows.isEmpty {
                 Hint(String(localized: "Name a speaker in this meeting first."))
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach($rows) { $row in
-                            person($row)
-                            if row.id != rows.last?.id { Divider() }
-                        }
-                    }.padding(.horizontal, 12)
-                }.frame(height: min(330, CGFloat(rows.count * 52 + (expanded == nil ? 0 : 275))))
-                    .background(.background.secondary, in: .rect(cornerRadius: 12))
+                EnrollmentList(rows: rows, contacts: app.knownVoices, draft: $draft,
+                               expanded: $expanded, playing: preview.playing ? playing : nil, listen: listen)
                     .disabled(task != nil)
             }
             if !app.installed.contains(.speakers) {
@@ -222,34 +258,58 @@ struct VoiceEnrollmentSheet: View {
                 Hint(String(localized: "Saved locally. Nothing is sent until you select voice references for a recording."))
             }
         }
-        .task(id: rows.map(\.contact)) { await rank() }
+        .task(id: draft.targets) { [targets = draft.targets] in await rank(for: targets) }
         .onDisappear { task?.cancel(); preview.close() }
     }
 
-    private func rank() async {
-        guard let vault = app.vault else { ranking = false; return }
-        ranking = true
-        defer { if !Task.isCancelled { ranking = false } }
+    private func rank(for targets: [String: UUID]) async {
+        guard let vault = app.vault else { draft.finishRanking([:], for: targets); return }
+        error = nil
         do {
-            let targets = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.contact.map { (row.id, $0) } })
             let scores = try await EnrollmentClip.rank(rows.flatMap(\.clips), note: note, contacts: app.knownVoices,
                 targets: targets, vault: vault, enhanced: app.preferences.workflow.voicesEnhanced,
                 dual: app.installed.contains(.turnReview))
             guard !Task.isCancelled else { return }
-            ranks = scores
-            for i in rows.indices {
-                rows[i].clips.sort { (scores[$0.id]?.score ?? -1) > (scores[$1.id]?.score ?? -1) }
-            }
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            draft.finishRanking(scores, for: targets)
+        } catch {
+            guard !Task.isCancelled, draft.targets == targets else { return }
+            draft.finishRanking([:], for: targets)
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct EnrollmentList: View {
+    let rows: [EnrollmentRow]
+    let contacts: [KnownVoice]
+    @Binding var draft: EnrollmentDraft
+    @Binding var expanded: String?
+    let playing: UUID?
+    let listen: (EnrollmentClip) -> Void
+
+    var body: some View {
+        ScrollView {
+            // Only one group (at most ten clips) expands. Measure it exactly
+            // instead of estimating every header at the expanded height.
+            VStack(spacing: 0) {
+                ForEach(rows) { row in
+                    VStack(spacing: 0) {
+                        person(row)
+                        if row.id != rows.last?.id { Divider() }
+                    }
+                }
+            }.padding(.horizontal, 12)
+        }.frame(height: min(330, CGFloat(rows.count * 52 + (expanded == nil ? 0 : 275))))
+            .background(.background.secondary, in: .rect(cornerRadius: 12))
     }
 
-    private func person(_ row: Binding<EnrollmentRow>) -> some View {
-        let item = row.wrappedValue
+    private func person(_ item: EnrollmentRow) -> some View {
+        let count = draft[item.id].count
         let open = expanded == item.id
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button { expanded = open ? nil : item.id } label: {
-                    Label(item.speaker.name, systemImage: item.selected.isEmpty ? "person.wave.2" : "checkmark.circle.fill")
+                    Label(item.speaker.name, systemImage: count == 0 ? "person.wave.2" : "checkmark.circle.fill")
                         .lineLimit(1)
                 }.buttonStyle(.plain).disabled(item.clips.isEmpty)
                 Spacer()
@@ -258,46 +318,50 @@ struct VoiceEnrollmentSheet: View {
                 } else {
                     Button { expanded = open ? nil : item.id } label: {
                         HStack(spacing: 6) {
-                            Text(item.contact == nil ? String(localized: "New contact") : String(localized: "Add samples"))
-                            Text(item.selected.count == 1 ? String(localized: "1 clip") :
-                                 String(format: String(localized: "%@ clips"), item.selected.count.formatted()))
+                            Text(draft.targets[item.id] == nil ? String(localized: "New contact") : String(localized: "Add samples"))
+                            Text(count == 1 ? String(localized: "1 clip") :
+                                 String(format: String(localized: "%@ clips"), count.formatted()))
                             Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption)
                         }
                     }.buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
                 }
             }.frame(minHeight: 31)
             if open {
-                if !app.knownVoices.isEmpty {
-                    Picker(String(localized: "Save sample to"), selection: row.contact) {
+                if !contacts.isEmpty {
+                    Picker(String(localized: "Save sample to"), selection: $draft.targets[item.id]) {
                         Text(String(localized: "New contact")).tag(UUID?.none)
-                        ForEach(app.knownVoices) { Text($0.displayName).tag(Optional($0.id)) }
+                        ForEach(contacts) { Text($0.displayName).tag(Optional($0.id)) }
                     }.controlSize(.small)
                 }
-                ForEach(item.clips) { clip in
+                ForEach(draft.rankedClips(item)) { clip in
                     HStack(spacing: 9) {
-                        Toggle(ClockText.time(clip.range.lowerBound), isOn: Binding(get: { item.selected.contains(clip.id) }, set: { enabled in
-                            if enabled { row.selected.wrappedValue.insert(clip.id) }
-                            else { row.selected.wrappedValue.remove(clip.id) }
-                        })).toggleStyle(.checkbox).monospacedDigit()
-                        if let rank = ranks[clip.id] {
+                        Toggle(ClockText.time(clip.range.lowerBound), isOn: $draft[item.id][includes: clip.id])
+                            .toggleStyle(.checkbox).monospacedDigit().fixedSize()
+                        if let rank = draft.ratings?[clip.id] {
                             Text("\(rank.score) · \(rank.reason)").font(.caption)
                                 .foregroundStyle(rank.issue ? Color.orange : Color.secondary)
                         }
                         Text(clip.text).lineLimit(1).foregroundStyle(.secondary).help(clip.text)
                         Spacer()
-                        let active = playing == clip.id && preview.playing
+                        let active = playing == clip.id
                         Button(active ? String(localized: "Pause") : String(localized: "Listen"),
                                systemImage: active ? "pause.circle.fill" : "play.circle") {
-                            if active { preview.pause(); playing = nil }
-                            else { listen(clip) }
+                            listen(clip)
                         }.buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.tint).font(.title3)
                     }.font(.callout).padding(.leading, 16)
                 }
             }
         }.padding(.vertical, 9)
     }
+}
 
+extension VoiceEnrollmentSheet {
     private func listen(_ clip: EnrollmentClip) {
+        if playing == clip.id && preview.playing {
+            preview.pause()
+            playing = nil
+            return
+        }
         guard let vault = app.vault else { return }
         app.player.pause()
         preview.close()
@@ -311,7 +375,9 @@ struct VoiceEnrollmentSheet: View {
     }
 
     private func save() {
-        guard let vault = app.vault, task == nil else { return }
+        guard let vault = app.vault, task == nil, let ratings = draft.ratings else { return }
+        let confirmed = draft.confirmed(rows)
+        guard !confirmed.isEmpty else { return }
         preview.close()
         playing = nil
         error = nil
@@ -321,9 +387,9 @@ struct VoiceEnrollmentSheet: View {
                 let directory = app.knownVoices
                 let existing = Set(directory.filter { $0.referenceMP3 != nil }.map(\.id))
                 let include = reference && app.allowsReference(from: note) && AudioCompression.lame != nil
-                let batch = try await EnrollmentBatch.prepare(rows, note: note, voices: app.voices, vault: vault,
+                let batch = try await EnrollmentBatch.prepare(confirmed, note: note, voices: app.voices, vault: vault,
                     enhanced: app.preferences.workflow.voicesEnhanced, saveReference: include,
-                    dual: app.installed.contains(.turnReview), existingReferences: existing, ratings: ranks)
+                    dual: app.installed.contains(.turnReview), existingReferences: existing, ratings: ratings)
                 try Task.checkCancellation()
                 guard directory == app.knownVoices else { throw Workspace.WorkflowError.edited }
                 guard !batch.entries.isEmpty else {
@@ -331,7 +397,7 @@ struct VoiceEnrollmentSheet: View {
                     return
                 }
                 let count = try app.storeEnrollment(batch, source: note)
-                var message = String(format: String(localized: "Saved %@ voices · Skipped %@"), count.formatted(), (selected - count).formatted())
+                var message = String(format: String(localized: "Saved %@ voices · Skipped %@"), count.formatted(), (confirmed.count - count).formatted())
                 if include && batch.entries.contains(where: { entry in
                     entry.reference == nil && !existing.contains(where: { $0 == entry.contact })
                 }) {

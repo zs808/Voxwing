@@ -8,6 +8,52 @@ import Testing
 @testable import Voxwing
 
 @MainActor @Suite struct VoiceDirectoryTests {
+    @Test func enrollmentDraftFollowsClipIDsThroughRankingAndContactChanges() throws {
+        var note = Meeting(title: "Review", origin: .room)
+        note.tracks = [.microphone]
+        let people = ["A", "B", "C"].map { KnownVoice(name: $0, vector: [1, 0]) }
+        let speakers = people.map { note.addSpeaker(name: $0.name) }
+        for i in 0..<30 {
+            let start = Double(i * 8)
+            note.utterances.append(Utterance(speaker: speakers[i % 3], start: start, end: start + 5,
+                                              text: "Speech", track: .microphone))
+        }
+        let rows = EnrollmentRow.rows(note, contacts: people, select: false)
+        var draft = EnrollmentDraft(rows)
+        let targets = draft.targets
+        #expect(draft.confirmed(rows).isEmpty)
+        for row in rows {
+            for clip in row.clips.prefix(5) {
+                draft[row.id][includes: clip.id] = true
+                draft[row.id][includes: clip.id] = true
+            }
+            #expect(draft[row.id].count == 5)
+        }
+        #expect(draft.count == 3)
+        #expect(draft.targets == targets)
+        let initial = rows[0].clips.prefix(5).map(\.id)
+        let scores = Dictionary(uniqueKeysWithValues: initial.enumerated().map {
+            ($0.element, VoiceQuality.Rank(score: 90 + $0.offset, issue: false, duplicate: false))
+        })
+        draft.finishRanking(scores, for: targets)
+        #expect(draft.confirmed(rows)[0].chosen.map(\.id) == Array(initial.reversed()))
+        draft[speakers[0]][includes: initial[0]] = false
+        #expect(draft.ratings == scores)
+        draft.targets[speakers[0]] = nil
+        #expect(draft.ratings == nil)
+        draft.finishRanking(scores, for: targets)
+        #expect(draft.ratings == nil)
+        draft.finishRanking([:], for: draft.targets)
+        #expect(draft.ratings?.isEmpty == true)
+        for clip in rows[1].clips { draft[speakers[1]][includes: clip.id] = false }
+        let confirmed = draft.confirmed(rows)
+        try #require(confirmed.count == 2 && draft.count == 2)
+        #expect(confirmed[0].chosen.map(\.id) == Array(initial.dropFirst()))
+        #expect(confirmed[0].contact == nil)
+        #expect(confirmed[1].contact == people[2].id && confirmed[1].chosen.count == 5)
+        #expect(rows.allSatisfy { $0.selected.isEmpty })
+    }
+
     @Test func removingLocalMatchesLeavesHistoryNamesAndDirectoryAlone() throws {
         let app = try scratch()
         let vault = try #require(app.vault)
@@ -75,6 +121,12 @@ import Testing
         #expect(EnrollmentRow.rows(note, contacts: [a,b], select: false).first?.selected.isEmpty == true)
         let batch = EnrollmentBatch(entries: [.init(name: "B", contact: b.id, vectors: [[1,0],[0.9,0.1],[0.1,0.9]],
             reference: Data([1]), records: [nil,old,nil], referenceIndex: 1)])
+        var changed = note
+        changed.rename(p, to: "Different speaker")
+        app.meetings = [changed]
+        #expect(throws: Workspace.WorkflowError.self) { try app.storeEnrollment(batch, source: note) }
+        #expect(app.knownVoices == [a,b])
+        app.meetings = [note]
         #expect(try app.storeEnrollment(batch, source: note) == 1)
         let saved = try #require(try vault.loadVoices().last)
         #expect(saved.samples.count == 2 && saved.referenceMP3 == nil && app.knownVoices.first == a)

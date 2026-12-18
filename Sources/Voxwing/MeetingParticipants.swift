@@ -74,27 +74,28 @@ struct ParticipantPicker: View {
                 if contacts.count > 8 {
                     TextField(String(localized: "Search by name or department"), text: $query)
                 }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(contacts.filter { query.trimmed.isEmpty || $0.displayName.localizedStandardContains(query.trimmed) }) { person in
-                            Toggle(isOn: Binding(get: { participants.selected.contains(person.id) }, set: { enabled in
-                                if enabled { participants.selected.insert(person.id) }
-                                else { participants.selected.remove(person.id) }
-                            })) {
-                                HStack {
-                                    Text(person.displayName).lineLimit(1)
-                                    Spacer()
-                                    Image(systemName: "waveform").foregroundStyle(.secondary)
-                                }
-                            }.toggleStyle(.checkbox)
-                        }
+                SheetList(vertical: 4) {
+                    ForEach(contacts.filter { query.trimmed.isEmpty || $0.displayName.localizedStandardContains(query.trimmed) }) { person in
+                        Toggle(isOn: $participants.selected[includes: person.id]) {
+                            HStack {
+                                Text(person.displayName).lineLimit(1)
+                                Spacer()
+                                Image(systemName: "waveform").foregroundStyle(.secondary)
+                            }
+                        }.toggleStyle(.checkbox)
                     }
-                }.frame(height: min(CGFloat(contacts.count) * 27, 196))
+                }.id(query.trimmed)
+                    .frame(height: min(CGFloat(contacts.count) * 27, 196))
             }
             TextField(String(localized: "Other names, separated by commas"), text: $participants.additional)
                 .textFieldStyle(.roundedBorder)
             Hint(String(localized: "Match selected voices locally. Other names help with name suggestions. Uncertain speakers stay unnamed."))
-            HStack { Spacer(); Button(String(localized: "Done")) { open = false }.buttonStyle(.glassProminent) }
+            HStack {
+                Spacer()
+                Button { open = false } label: {
+                    Text(String(localized: "Done")).foregroundStyle(.white)
+                }.buttonStyle(.glassProminent)
+            }
         }.padding(16).frame(width: 338)
     }
 }

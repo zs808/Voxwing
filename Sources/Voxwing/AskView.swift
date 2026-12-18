@@ -143,21 +143,17 @@ struct AskView: View {
                 Button(String(localized: "None")) { choices.removeAll() }.buttonStyle(.link)
             }
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 9) {
-                    ForEach(available) { record in
-                        Toggle(isOn: Binding(get: { choices.contains(record.id) }, set: { enabled in
-                            if enabled { choices.insert(record.id) } else { choices.remove(record.id) }
-                        })) {
-                            HStack {
-                                Text(record.title).lineLimit(1)
-                                Spacer()
-                                Text(record.startedAt, style: .date).font(.caption).foregroundStyle(.secondary)
-                            }
+            SheetList(vertical: 4) {
+                ForEach(available) { record in
+                    Toggle(isOn: $choices[includes: record.id]) {
+                        HStack {
+                            Text(record.title).lineLimit(1)
+                            Spacer()
+                            Text(record.startedAt, style: .date).font(.caption).foregroundStyle(.secondary)
                         }
-                    }
-                    if available.isEmpty { Text(String(localized: "No eligible meetings")).foregroundStyle(.secondary) }
+                    }.toggleStyle(.checkbox)
                 }
+                if available.isEmpty { Text(String(localized: "No eligible meetings")).foregroundStyle(.secondary) }
             }
             Button(String(localized: "Done")) { showMeetings = false }.frame(maxWidth: .infinity, alignment: .trailing)
         }.padding(16).frame(width: 350, height: 320)

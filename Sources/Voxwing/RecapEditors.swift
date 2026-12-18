@@ -91,10 +91,10 @@ struct ItemSheet: View {
     private var sources: some View {
         VStack {
             TextField(String(localized: "Find a line"), text: $filter).textFieldStyle(.roundedBorder)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    Button(String(localized: "No source")) { item.citation = nil; sourcePicker = false }.buttonStyle(.link)
-                    ForEach(note.utterances.filter { filter.isEmpty || $0.text.localizedStandardContains(filter) }) { line in
+            SheetList(vertical: 5) {
+                Button(String(localized: "No source")) { item.citation = nil; sourcePicker = false }.buttonStyle(.link)
+                ForEach(note.utterances.filter { filter.isEmpty || $0.text.localizedStandardContains(filter) }) { line in
+                    VStack(alignment: .leading, spacing: 10) {
                         Button {
                             item.citation = line.id
                             sourcePicker = false
@@ -107,7 +107,7 @@ struct ItemSheet: View {
                         Divider()
                     }
                 }
-            }
+            }.id(filter)
         }.padding(16).frame(width: 350, height: 310)
     }
 

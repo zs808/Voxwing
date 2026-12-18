@@ -38,15 +38,15 @@ struct VoiceCheckSheet: View {
                 let people = note.matchingContacts(app.knownVoices)
                 let pending = (note.voiceChecks ?? []).reduce(into: [UUID: VoiceCheck]()) { $0[$1.id] = $1 }
                 let lines = note.utterances.filter { pending[$0.id] != nil }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lines) { line in
-                            if let check = pending[line.id] {
+                SheetList(horizontal: 14) {
+                    ForEach(lines) { line in
+                        if let check = pending[line.id] {
+                            VStack(alignment: .leading, spacing: 0) {
                                 row(note, line, check, people.first(where: { $0.id == check.contact }))
                                 Divider()
                             }
                         }
-                    }.padding(.horizontal, 14)
+                    }
                 }.background(.background.secondary, in: .rect(cornerRadius: 12))
                     .disabled(app.busy[id] != nil)
             }
@@ -98,8 +98,9 @@ struct VoiceCheckSheet: View {
                     }
                 }
                 Spacer()
-                Button(String(localized: "Keep")) { decide(check, nil) }
+                Button(String(localized: "Keep")) { decide(check, nil) }.buttonStyle(.bordered)
                 Button(String(localized: "Change this turn")) { decide(check, person) }
+                    .buttonStyle(.bordered)
                     .disabled(person == nil || line.edited || line.speaker != check.speaker)
             }
         }.padding(.vertical, 13)

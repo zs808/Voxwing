@@ -43,13 +43,12 @@ struct JoinSheet: View {
                 Spacer()
                 TextField(String(localized: "Search meetings"), text: $search).textFieldStyle(.roundedBorder).frame(width: 166)
             }
-            ScrollView {
-                LazyVStack(spacing: 5) {
-                    ForEach(ordered + choices.filter { !selected.contains($0.id) }) { note in
-                        candidate(note)
-                    }
+            SheetList(vertical: 2) {
+                ForEach(ordered + choices.filter { !selected.contains($0.id) }) { note in
+                    candidate(note)
                 }
-            }.frame(height: min(204, CGFloat(max(2, choices.count)) * 56))
+            }.id(search)
+                .frame(height: min(204, CGFloat(max(2, choices.count)) * 56))
             if ordered.count > 1 {
                 HStack {
                     Label(ClockText.time(length), systemImage: "waveform").monospacedDigit().font(.headline)
@@ -77,9 +76,7 @@ struct JoinSheet: View {
     }
 
     private func candidate(_ note: Meeting) -> some View {
-        Toggle(isOn: Binding(get: { selected.contains(note.id) }, set: { value in
-            if value { selected.insert(note.id) } else { selected.remove(note.id) }
-        })) {
+        Toggle(isOn: $selected[includes: note.id]) {
             HStack(spacing: 10) {
                 SourceBadge(note: note, size: 30)
                 VStack(alignment: .leading, spacing: 3) {

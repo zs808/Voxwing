@@ -12,10 +12,8 @@ struct ReferencePicker: View {
             if !available.isEmpty {
                 Menu {
                     ForEach(available) { person in
-                        Toggle(person.displayName, isOn: Binding(get: { selection.contains(person.id) }, set: { selected in
-                            if selected { selection.insert(person.id) }
-                            else { selection.remove(person.id) }
-                        })).disabled(selection.count >= 6 && !selection.contains(person.id))
+                        Toggle(person.displayName, isOn: $selection[includes: person.id])
+                            .disabled(selection.count >= 6 && !selection.contains(person.id))
                     }
                 } label: {
                     Label(String(localized: "Optional voice references"), systemImage: "person.wave.2")

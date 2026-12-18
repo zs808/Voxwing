@@ -231,30 +231,28 @@ struct ProviderSettings: View {
             let visible = models.filter {
                 (!onlyAudio || $0.supportsAudio == true) && (filter.isEmpty || ($0.name + " " + $0.id).localizedStandardContains(filter))
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(visible) { model in
-                        Button {
-                            if speechCatalog { app.preferences.endpoint.speech?.model = model.id }
-                            else { app.preferences.endpoint.select(model) }
-                            showList = false
-                        } label: {
-                            HStack {
-                                let selected = speechCatalog ? app.preferences.endpoint.speech?.model : app.preferences.endpoint.model
-                                Image(systemName: model.id == selected ? "checkmark" : "circle")
-                                    .foregroundStyle(.tint)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(model.name).fontWeight(.medium).lineLimit(1)
-                                    if model.name != model.id { Text(model.id).foregroundStyle(.secondary).font(.caption).lineLimit(1) }
-                                }
-                                Spacer()
-                                if model.supportsAudio == true { Image(systemName: "waveform").foregroundStyle(.teal).help(String(localized: "Audio input")) }
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                    if visible.isEmpty { Hint(String(localized: "No matching models. Some providers leave audio capability unspecified.")) }
+            SheetList(vertical: 5) {
+                ForEach(visible) { model in
+                    Button {
+                        if speechCatalog { app.preferences.endpoint.speech?.model = model.id }
+                        else { app.preferences.endpoint.select(model) }
+                        showList = false
+                    } label: {
+                        HStack {
+                            let selected = speechCatalog ? app.preferences.endpoint.speech?.model : app.preferences.endpoint.model
+                            Image(systemName: model.id == selected ? "checkmark" : "circle")
+                                .foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.name).fontWeight(.medium).lineLimit(1)
+                                if model.name != model.id { Text(model.id).foregroundStyle(.secondary).font(.caption).lineLimit(1) }
+                            }
+                            Spacer()
+                            if model.supportsAudio == true { Image(systemName: "waveform").foregroundStyle(.teal).help(String(localized: "Audio input")) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-            }
+                if visible.isEmpty { Hint(String(localized: "No matching models. Some providers leave audio capability unspecified.")) }
+            }.id(filter).id(onlyAudio)
         }.padding(16).frame(width: 350, height: 330)
     }
 
