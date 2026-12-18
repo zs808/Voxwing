@@ -981,6 +981,13 @@
 "%@ of %@ clips saved" = "%@ of %@ clips saved";
 "%@ s" = "%@ s";
 "AI request details…" = "AI request details…";
+"Voice matching processor" = "Voice matching processor";
+"Neural Engine (ANE)" = "Neural Engine (ANE)";
+"Original CPU (sherpa-onnx)" = "Original CPU (sherpa-onnx)";
+"Used for regrouping and turn review. Core ML can use the CPU for some operations. The original CPU engine takes over if acceleration is unavailable." = "Used for regrouping and turn review. Core ML can use the CPU for some operations. The original CPU engine takes over if acceleration is unavailable.";
+"Using the original CPU engine. The optional Core ML models are not installed." = "Using the original CPU engine. The optional Core ML models are not installed.";
+"Core ML · GPU" = "Core ML · GPU";
+"Core ML · CPU" = "Core ML · CPU";
 "Upload %@" = "Upload %@";
 "Wait after upload %@" = "Wait after upload %@";
 "First response includes connection and upload. The wait after upload includes network and server time." = "First response includes connection and upload. The wait after upload includes network and server time.";

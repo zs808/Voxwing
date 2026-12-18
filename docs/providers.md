@@ -94,6 +94,24 @@ Leave the separate speech setting off to transcribe with the main audio model. V
 - Explicit duration, size, context or output-limit errors allow smaller requests for the affected clip. Network interruptions, cancellations and quota errors do not trigger replay. In automatic mode, a successful reduced size can be remembered for seven days for the same model, endpoint, audio format and reference count. This local hint contains a hashed configuration identifier, a duration and an expiry.
 - Choose a fixed maximum from 30 seconds to 20 minutes per provider. The old shared 5-minute default becomes automatic. Existing custom durations and explicit Codex selections are retained. You can still set 5 minutes manually. Speaker labels are scoped to one conversation.
 
+## Local acceleration for voice matching
+
+**Settings → Voices → Voice matching processor** applies to local regrouping and individual turn review. When all four verified Core ML packages are installed, the default is Neural Engine (ANE) with CPU assistance. GPU with CPU assistance, Core ML CPU and the original sherpa-onnx CPU are also available. Core ML decides which supported operations to run on the accelerator. Enrollment continues to use the original models so existing profiles stay usable.
+
+The two models accept the same unmodified speech intervals used in review, up to ten seconds. The 400- and 1000-frame variants ignore padded time steps. Longer enrollment samples and unavailable acceleration paths use the original CPU runtime. An initial Core ML load can take longer than subsequent runs. The original ONNX files must stay installed.
+
+### Converting an existing model installation
+
+After downloading the two voice review models, run the following in the source checkout on Apple silicon. Conversion reads the two pinned ONNX weights only. It makes no network requests and leaves both original weights and the voice directory intact. The Python dependencies below are required only for conversion.
+
+```sh
+uv venv --python 3.12 .build/turn-conversion
+uv pip install --python .build/turn-conversion/bin/python coremltools==9.0 numpy==2.3.5 onnx==1.23.2 protobuf==6.33.6
+.build/turn-conversion/bin/python scripts/convert-turn-models.py
+```
+
+The script creates `CoreML-v1` beside the installed voice review weights and refuses to overwrite an existing directory. Reopen Settings to see the processor menu. Deleting the review models removes their acceleration files too. Model packages are never bundled into the application or committed to the repository.
+
 ## When a request fails
 
 Voxwing saves each fully validated clip locally. If a clip fails, other clips can finish. Access, quota and rate errors stop new dispatches. Cancel stops queued work and clears the preview. Completed clips survive cancellation and reopening the app.

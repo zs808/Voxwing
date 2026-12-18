@@ -233,8 +233,23 @@ private struct PrivacySettings: View {
     }
 }
 
+struct VoiceBackendPicker: View {
+    @Binding var backend: TurnBackend
+
+    var body: some View {
+        Picker(String(localized: "Voice matching processor"), selection: $backend) {
+            Text(String(localized: "Neural Engine (ANE)")).tag(TurnBackend.neuralEngine)
+            Text("Core ML · GPU").tag(TurnBackend.gpu)
+            Text("Core ML · CPU").tag(TurnBackend.cpu)
+            Text(String(localized: "Original CPU (sherpa-onnx)")).tag(TurnBackend.sherpa)
+        }
+        Hint(String(localized: "Used for regrouping and turn review. Core ML can use the CPU for some operations. The original CPU engine takes over if acceleration is unavailable."))
+    }
+}
+
 private struct VoiceSettings: View {
     @Bindable var app: Workspace
+    @State private var accelerationReady = false
     var body: some View {
         Section {
             Toggle(String(localized: "Suggest names from saved voices"), isOn: $app.preferences.matchVoices)
@@ -242,6 +257,12 @@ private struct VoiceSettings: View {
             if app.installed.contains(.turnReview) {
                 Toggle(String(localized: "Review individual turns locally"), isOn: $app.preferences.voiceReview)
                     .disabled(!app.preferences.matchVoices)
+                    .task { accelerationReady = TurnBackend.accelerationInstalled }
+                if accelerationReady {
+                    VoiceBackendPicker(backend: $app.preferences.voiceBackend)
+                } else {
+                    Hint(String(localized: "Using the original CPU engine. The optional Core ML models are not installed."))
+                }
             } else if app.installing == VoiceModel.turnReview.rawValue {
                 ProgressView(value: app.installProgress)
             } else {

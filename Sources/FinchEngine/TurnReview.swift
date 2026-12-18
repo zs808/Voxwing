@@ -122,14 +122,15 @@ public struct TurnReview: Sendable {
     @concurrent public static func regroup(_ note: Meeting, vault: NotebookVault, directory: [KnownVoice],
                                            selected: Set<UUID>, enhanced: Bool,
                                            timelines: [UUID: RecordingEdit] = [:],
+                                           backend: TurnBackend = .sherpa,
                                            progress: NotebookIntelligence.Progress) async throws -> VoiceRegrouping {
         let roster = directory.filter { selected.contains($0.id) }
         guard roster.count >= 2, roster.count == selected.count, Set(roster.map(\.id)) == selected,
               roster.allSatisfy({ $0.hasReviewAudio && !$0.name.trimmed.isEmpty }),
               Set(roster.map(\.displayName)).count == roster.count else { throw VoiceRegrouping.Failure.participants }
         try Task.checkCancellation()
-        let primary = try TurnExtractor()
-        let verifier = try TurnExtractor(verify: true)
+        let primary = try TurnExtractor(backend: backend)
+        let verifier = try TurnExtractor(verify: true, backend: backend)
         let bank = try profiles(roster, primary: primary, verifier: verifier)
         guard bank.count == roster.count else { throw VoiceRegrouping.Failure.audio }
         let protected = VoiceRegrouping.protectedLines(note, directory: directory, timelines: timelines)
@@ -167,12 +168,13 @@ public struct TurnReview: Sendable {
     }
 
     @concurrent static func analyze(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice],
-                                    enhanced: Bool, progress: NotebookIntelligence.Progress) async throws -> TurnReview {
+                                    enhanced: Bool, backend: TurnBackend = .sherpa,
+                                    progress: NotebookIntelligence.Progress) async throws -> TurnReview {
         var result = TurnReview(speakers: note.speakers, checks: [], profiles: 0)
         let roster = note.matchingContacts(contacts)
         guard roster.count >= 2, roster.contains(where: { $0.hasReviewAudio }) else { return result }
-        let primary = try TurnExtractor()
-        let verifier = try TurnExtractor(verify: true)
+        let primary = try TurnExtractor(backend: backend)
+        let verifier = try TurnExtractor(verify: true, backend: backend)
         let bank = try profiles(roster, primary: primary, verifier: verifier)
         result.profiles = bank.count
         guard bank.count >= 2 else { return result }
@@ -242,6 +244,7 @@ extension FileTranscriber {
     /// Refresh in memory. Callers only publish a complete result for the original input snapshot.
     public func reviewVoices(_ source: Meeting, vault: NotebookVault, contacts: [KnownVoice],
                              enhanced: Bool, dual: Bool, refreshing: Bool,
+                             backend: TurnBackend = .sherpa,
                              progress: NotebookIntelligence.Progress) async throws -> TurnReview {
         var note = source
         if refreshing { note.resetVoiceMatches() }
@@ -254,7 +257,8 @@ extension FileTranscriber {
             note.speakers = old.speakers
         }
         guard dual else { return TurnReview(speakers: note.speakers, checks: [], profiles: 0) }
-        var result = try await TurnReview.analyze(note, vault: vault, contacts: contacts, enhanced: enhanced, progress: progress)
+        var result = try await TurnReview.analyze(note, vault: vault, contacts: contacts, enhanced: enhanced,
+                                                  backend: backend, progress: progress)
         if roster.count >= 2, roster.allSatisfy(\.hasReviewAudio), result.profiles < roster.count {
             let old = try await rematch(note, vault: vault, contacts: contacts, enhanced: enhanced, keepingSuggestions: true)
             result.speakers = old.speakers

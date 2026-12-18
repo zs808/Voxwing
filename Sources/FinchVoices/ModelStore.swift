@@ -145,7 +145,7 @@ struct ModelStore: Sendable {
         return revision
     }
 
-    private func verify(_ url: URL, as asset: ModelFile, for model: VoiceModel) throws {
+    func verify(_ url: URL, as asset: ModelFile, for model: VoiceModel) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var digest = SHA256()

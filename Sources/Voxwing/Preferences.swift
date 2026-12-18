@@ -152,6 +152,11 @@ struct Preferences: Codable, Equatable {
     var speakerSeparation = false
     var matchVoices = false
     private var reviewTurns: Bool?
+    private var reviewBackend: TurnBackend?
+    var voiceBackend: TurnBackend {
+        get { reviewBackend ?? .neuralEngine }
+        set { reviewBackend = newValue }
+    }
     var voiceReview: Bool {
         get { reviewTurns ?? true }
         set { reviewTurns = newValue }

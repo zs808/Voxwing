@@ -394,7 +394,8 @@ extension Workspace {
         busy[id] = String(localized: "Matching saved voices locally")
         do {
             let result = try await FileTranscriber(voices: voices).reviewVoices(source, vault: vault, contacts: contacts,
-                enhanced: settings.workflow.voicesEnhanced, dual: dual, refreshing: false, progress: progress(id))
+                enhanced: settings.workflow.voicesEnhanced, dual: dual, refreshing: false,
+                backend: settings.voiceBackend, progress: progress(id))
             try Task.checkCancellation()
             guard !screenLocked, contacts.sameEnrollments(as: knownVoices), preferences.matchVoices,
                   let current = meeting(id), current.speakers == source.speakers, current.utterances == source.utterances,
@@ -426,7 +427,8 @@ extension Workspace {
         run(id, String(localized: "Matching saved voices locally")) { [self] in
             let dual = preferences.voiceReview && installed.contains(.turnReview)
             let result = try await FileTranscriber(voices: voices).reviewVoices(note, vault: vault, contacts: contacts,
-                enhanced: preferences.workflow.voicesEnhanced, dual: dual, refreshing: true, progress: progress(id))
+                enhanced: preferences.workflow.voicesEnhanced, dual: dual, refreshing: true,
+                backend: preferences.voiceBackend, progress: progress(id))
             try Task.checkCancellation()
             guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
                   contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,

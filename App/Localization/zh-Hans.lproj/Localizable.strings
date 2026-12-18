@@ -981,6 +981,13 @@
 "%@ of %@ clips saved" = "已保留 %@/%@ 段转写";
 "%@ s" = "%@ 秒";
 "AI request details…" = "AI 请求详情…";
+"Voice matching processor" = "声纹匹配处理器";
+"Neural Engine (ANE)" = "神经网络引擎（ANE）";
+"Original CPU (sherpa-onnx)" = "原版 CPU（sherpa-onnx）";
+"Used for regrouping and turn review. Core ML can use the CPU for some operations. The original CPU engine takes over if acceleration is unavailable." = "用于重新分组和逐句复核。Core ML 可由 CPU 协同计算，加速不可用时自动使用原版 CPU。";
+"Using the original CPU engine. The optional Core ML models are not installed." = "未安装 Core ML 加速模型，当前使用原版 CPU。";
+"Core ML · GPU" = "Core ML · GPU";
+"Core ML · CPU" = "Core ML · CPU";
 "Upload %@" = "上传 %@";
 "Wait after upload %@" = "上传后等首响应 %@";
 "First response includes connection and upload. The wait after upload includes network and server time." = "首个响应时间包含连接和上传。上传后的等待时间包括网络传输、排队和服务端处理。";

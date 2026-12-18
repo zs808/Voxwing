@@ -8,6 +8,18 @@ import Testing
 @testable import Voxwing
 
 @MainActor @Suite struct VoiceDirectoryTests {
+    @Test func turnBackendDefaultsToNeuralEngineAndPersistsPerChoice() throws {
+        var prefs = Preferences()
+        let old = try JSONEncoder().encode(prefs)
+        #expect(!String(decoding: old, as: UTF8.self).contains("reviewBackend"))
+        #expect(try JSONDecoder().decode(Preferences.self, from: old).voiceBackend == .neuralEngine)
+        for choice in TurnBackend.allCases {
+            prefs.voiceBackend = choice
+            let decoded = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
+            #expect(decoded.voiceBackend == choice)
+        }
+    }
+
     @Test func enrollmentDraftFollowsClipIDsThroughRankingAndContactChanges() throws {
         var note = Meeting(title: "Review", origin: .room)
         note.tracks = [.microphone]

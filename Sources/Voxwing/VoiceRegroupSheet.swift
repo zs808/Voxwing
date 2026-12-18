@@ -132,7 +132,7 @@ extension Workspace {
             do {
                 let result = try await TurnReview.regroup(note, vault: vault, directory: contacts,
                                                           selected: selected, enhanced: enhanced,
-                                                          timelines: timelines, progress: progress(id))
+                                                          timelines: timelines, backend: preferences.voiceBackend, progress: progress(id))
                 try Task.checkCancellation()
                 guard canRegroupVoices, contacts == knownVoices, meeting(id) == note,
                       enhanced == preferences.workflow.voicesEnhanced else { throw WorkflowError.edited }
