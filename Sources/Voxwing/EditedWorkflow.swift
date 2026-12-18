@@ -88,6 +88,7 @@ extension Workspace {
         guard !expected.utterances.isEmpty else { return }
         try await alignWorkflowSpeakers(expected, job: job, comparisonEngine: comparisonEngine)
         try await matchRemainingVoices(source.id, settings: options)
+        try await classifyBackgroundNoise(source.id, settings: options)
         try Task.checkCancellation()
         if !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
         if job.summarize, let current = meeting(source.id) {

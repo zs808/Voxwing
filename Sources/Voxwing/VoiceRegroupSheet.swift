@@ -134,9 +134,14 @@ extension Workspace {
         let enhanced = preferences.workflow.voicesEnhanced
         run(id, String(localized: "Regrouping speakers on this Mac")) { [self] in
             do {
-                let result = try await TurnReview.regroup(note, vault: vault, directory: contacts,
+                var result = try await TurnReview.regroup(note, vault: vault, directory: contacts,
                                                           selected: selected, enhanced: enhanced,
                                                           timelines: timelines, backend: preferences.voiceBackend, progress: progress(id))
+                if preferences.detectsNoise(for: note) {
+                    let marks = try await BackgroundNoise.detect(result.meeting, vault: vault, directory: contacts,
+                                                                  timelines: timelines)
+                    result = result.markingNoise(marks)
+                }
                 try Task.checkCancellation()
                 guard canRegroupVoices, contacts == knownVoices, meeting(id) == note,
                       enhanced == preferences.workflow.voicesEnhanced else { throw WorkflowError.edited }
@@ -145,6 +150,11 @@ extension Workspace {
                     return
                 }
                 try commitGrouping(result.meeting, replacing: note)
+                let addedNoise = result.meeting.noiseIDs.subtracting(note.noiseIDs).count
+                if result.changed == 0, addedNoise > 0 {
+                    notify(String(format: String(localized: "Moved %@ speaker labels to Noise. Listen or restore there."), addedNoise.formatted()))
+                    return
+                }
                 if result.changed == 0 {
                     notify(String(localized: "Updated voice suggestions. Speaker assignments are unchanged."))
                     return

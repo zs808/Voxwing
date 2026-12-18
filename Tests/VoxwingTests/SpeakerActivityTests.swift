@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 import Testing
@@ -6,6 +7,105 @@ import Testing
 
 @MainActor @Suite
 struct SpeakerActivityTests {
+    private func writeLevels(_ levels: [Int16], to url: URL) throws {
+        let file = try AudioFiles.writableFile(url)
+        defer { file.close() }
+        let block = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_000))
+        let samples = try #require(block.int16ChannelData?[0])
+        block.frameLength = 16_000
+        for level in levels {
+            for i in 0..<16_000 { samples[i] = i % 100 < 50 ? level : -level }
+            try file.write(from: block)
+        }
+    }
+
+    @Test func automaticNoiseRequiresSparseTextAndUniformlyQuietOriginalAudio() async throws {
+        let path = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let app = Workspace(demo: false)
+        let key = SymmetricKey(size: .bits256)
+        let vault = try NotebookVault(directory: path, key: key)
+        app.vault = vault
+        app.sessionGate = SessionGate(consoleReady: { true })
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: path) }
+        var note = Meeting(title: "Test", origin: .imported)
+        note.tracks = [.imported, .microphone]
+        note.duration = 36
+        let main = note.addSpeaker(name: "Main")
+        for second in [0, 3, 6] {
+            note.utterances.append(Utterance(speaker: main, start: Double(second), end: Double(second + 3),
+                                              text: "A normal sentence", track: .imported))
+        }
+        for i in 9..<21 {
+            let speaker = note.addSpeaker()
+            note.utterances.append(Utterance(speaker: speaker, start: Double(i), end: Double(i + 1),
+                                              text: i == 12 ? String(repeating: "词", count: 17) : "嗯",
+                                              track: i == 18 ? .microphone : .imported, overlap: i == 15))
+        }
+        let quiet = note.utterances[3].speaker
+        note.speakers[3].name = "Named"
+        note.speakers[5].suggestedName = "Possible"
+        note.utterances[8].edited = true
+        note.confirmedVoiceExamples = [note.utterances[10].id]
+        note.utterances[11].reviewedSpeaker = note.utterances[11].speaker
+        note.speakers[12].isMe = true
+        note.utterances.append(Utterance(speaker: note.utterances[13].speaker, start: 21, end: 22, text: "Yes", track: .imported))
+        note.recap.overview = "Existing recap"
+        try #require(app.insert(note))
+        var levels = Array(repeating: Int16(80), count: 36)
+        for i in 0...8 { levels[i] = 6_000 }
+        levels[10] = 4_000
+        levels[21] = 4_000
+        try writeLevels(levels, to: vault.audio(.imported, for: note.id))
+        try writeLevels(Array(repeating: 50, count: 36), to: vault.audio(.microphone, for: note.id))
+        let originals = try note.tracks.map { try Data(contentsOf: vault.audio($0, for: note.id)) }
+        var options = app.preferences
+        #expect(options.workflow.imported.detectNoise)
+        options.workflow.imported.detectNoise = false
+        #expect(try await app.classifyBackgroundNoise(note.id, settings: options) == 0)
+        options.workflow.imported.detectNoise = true
+        options.workflow.imported.transcribe = .off
+        #expect(!options.detectsNoise(for: note))
+        #expect(try await app.classifyBackgroundNoise(note.id, settings: options) == 0)
+        #expect(try await app.classifyBackgroundNoise(note.id) == 1)
+        let saved = try #require(try vault.load().meetings.first)
+        #expect(saved.noiseIDs == [quiet])
+        #expect(saved.speaker(quiet)?.automaticNoiseGapDB == 37)
+        #expect(saved.utterances == note.utterances && saved.recap == note.recap)
+        #expect(saved.recapSource.utterances.count == saved.utterances.count - 1)
+        #expect(Set(saved.tracks) == Set(note.tracks))
+        let after = try note.tracks.map { try Data(contentsOf: vault.audio($0, for: note.id)) }
+        #expect(after == originals)
+        app.markNoise(false, speakers: [quiet], in: saved)
+        let restored = try #require(try vault.load().meetings.first)
+        #expect(restored.noiseIDs.isEmpty && restored.speaker(quiet)?.canDetectNoise == false)
+        #expect(try await BackgroundNoise.detect(restored, vault: vault, directory: []).isEmpty)
+        var legacy = note
+        legacy.speakers[1].isNoise = true
+        legacy.speakers[1].restoreFromNoise()
+        #expect(!legacy.speakers[1].canDetectNoise)
+        #expect(try await BackgroundNoise.detect(legacy, vault: vault, directory: []).isEmpty)
+    }
+
+    @Test func quietRecordingAndBriefLoudWordAreNotBackground() async throws {
+        let path = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let vault = try NotebookVault(directory: path, key: SymmetricKey(size: .bits256))
+        var note = Meeting(title: "Quiet", origin: .room)
+        note.tracks = [.microphone]
+        let main = note.addSpeaker()
+        let brief = note.addSpeaker()
+        for t in [0.0, 3, 6, 9] {
+            note.utterances.append(Utterance(speaker: t < 9 ? main : brief, start: t, end: t+3, text: "OK", track: .microphone))
+        }
+        try vault.save(note)
+        #expect(try await BackgroundNoise.detect(note, vault: vault, directory: []).isEmpty)
+        try writeLevels(Array(repeating: 120, count: 12), to: vault.audio(.microphone, for: note.id))
+        #expect(try await BackgroundNoise.detect(note, vault: vault, directory: []).isEmpty)
+        var sparse = [Float](repeating: 0, count: 16_000 * 5)
+        sparse.replaceSubrange(78_400..<80_000, with: repeatElement(0.15, count: 1600))
+        #expect(try #require(BackgroundNoise.loudest(sparse)) > -20)
+    }
+
     private func line(_ id: String, _ seconds: Double, _ text: String = "Yes") -> Utterance {
         Utterance(speaker: id, start: 0, end: seconds, text: text, track: .imported)
     }

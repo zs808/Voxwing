@@ -151,6 +151,9 @@ struct SpeakerSheet: View {
                     .background(Wing.color(speaker).opacity(0.09), in: .rect(cornerRadius: 12))
             }
             if speaker.isNoise {
+                if let gap = speaker.automaticNoiseGapDB {
+                    Hint(String(format: String(localized: "Auto-marked · Brief speech at least %@ dB quieter than typical speech on this track."), gap.formatted()))
+                }
                 Hint(String(localized: "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved."))
             } else if merge == nil {
                 if contact == nil, let guess = speaker.suggestedName {

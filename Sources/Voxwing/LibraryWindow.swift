@@ -284,6 +284,9 @@ struct MeetingMenu: View {
                     Button(String(localized: "Regroup by voice…"), systemImage: "arrow.triangle.branch") {
                         app.sheet = .regroupVoices(note.id)
                     }.disabled(app.demo || app.screenLocked || app.voiceStorageError)
+                    Button(String(localized: "Detect background noise"), systemImage: "speaker.slash") {
+                        app.scanBackgroundNoise(note.id)
+                    }.disabled(app.demo || app.screenLocked || app.voiceStorageError || app.busy[note.id] != nil || note.state == .recording)
                 }
             }
             if note.hasRepeatedVoiceHints {

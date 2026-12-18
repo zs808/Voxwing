@@ -181,6 +181,8 @@ struct WorkflowSettings: View {
             }
             if canProcessText {
                 toggle("person.2", String(localized: "Speaker separation"), file.separate)
+                toggle("speaker.slash", String(localized: "Mark quiet background noise"), file.detectNoise)
+                    .help(String(localized: "Check short, unnamed speakers against the original audio. Restore from Noise."))
             }
             if canProcessText && !local {
                 HStack {

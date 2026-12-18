@@ -53,6 +53,10 @@ extension Workspace {
                 guard !dirty.contains(id) else { throw WorkflowError.unsaved }
                 try await compressTracks(id, settings: options)
             }
+            if try await classifyBackgroundNoise(id, settings: options) > 0, pending.pieceIndex == nil,
+               !source.utterances.isEmpty || !source.recap.isEmpty {
+                change(id) { $0.recap = LocalExtract.recap(for: $0) }
+            }
             notify(String(localized: "Transcript updated"))
         }
     }

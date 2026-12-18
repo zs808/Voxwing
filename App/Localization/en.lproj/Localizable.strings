@@ -1112,7 +1112,14 @@
 "The recap includes main and occasional speakers. Marked noise is excluded." = "The recap includes main and occasional speakers. Marked noise is excluded.";
 "Mark %@ occasional speakers as noise?" = "Mark %@ occasional speakers as noise?";
 "Restore %@ speakers?" = "Restore %@ speakers?";
-"Occasional speakers have at most two turns totaling under 15 seconds. Without durations, the limit is 80 characters. Only you can mark noise." = "Occasional speakers have at most two turns totaling under 15 seconds. Without durations, the limit is 80 characters. Only you can mark noise.";
+"Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise." = "Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise.";
+"Mark quiet background noise" = "Mark quiet background noise";
+"Check short, unnamed speakers against the original audio. Restore from Noise." = "Check short, unnamed speakers against the original audio. Restore from Noise.";
+"Checking for quiet background noise" = "Checking for quiet background noise";
+"No additional background noise found." = "No additional background noise found.";
+"Moved %@ speaker labels to Noise. Listen or restore there." = "Moved %@ speaker labels to Noise. Listen or restore there.";
+"Detect background noise" = "Detect background noise";
+"Auto-marked · Brief speech at least %@ dB quieter than typical speech on this track." = "Auto-marked · Brief speech at least %@ dB quieter than typical speech on this track.";
 "All speakers are marked as noise." = "All speakers are marked as noise.";
 "Mark unnamed occasional speakers as noise…" = "Mark unnamed occasional speakers as noise…";
 "Restore all speakers marked as noise…" = "Restore all speakers marked as noise…";

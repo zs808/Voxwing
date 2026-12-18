@@ -1112,7 +1112,14 @@
 "The recap includes main and occasional speakers. Marked noise is excluded." = "纪要包含主要和零星发言，排除已标记为杂音的内容。";
 "Mark %@ occasional speakers as noise?" = "将 %@ 个零星发言人标记为杂音？";
 "Restore %@ speakers?" = "恢复 %@ 个发言人？";
-"Occasional speakers have at most two turns totaling under 15 seconds. Without durations, the limit is 80 characters. Only you can mark noise." = "零星发言指最多 2 段、合计不足 15 秒。缺少时长时，按总共不超过 80 字判断。杂音由你手动标记。";
+"Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise." = "零星发言指最多 2 段、合计不足 15 秒。可在「杂音」中试听并恢复发言人。";
+"Mark quiet background noise" = "自动标记低音量杂音";
+"Check short, unnamed speakers against the original audio. Restore from Noise." = "只检查发言很少的未命名说话人，按原始音轨音量判断。可从「杂音」恢复。";
+"Checking for quiet background noise" = "正在检测背景杂音";
+"No additional background noise found." = "没有发现新的背景杂音。";
+"Moved %@ speaker labels to Noise. Listen or restore there." = "已将 %@ 个编号归入「杂音」，可试听或恢复。";
+"Detect background noise" = "识别背景杂音";
+"Auto-marked · Brief speech at least %@ dB quieter than typical speech on this track." = "自动标记 · 发言很少，音量比同一音轨的正常发言低至少 %@ dB。";
 "All speakers are marked as noise." = "所有发言人都已标记为杂音";
 "Mark unnamed occasional speakers as noise…" = "批量标记未命名的零星发言人为杂音…";
 "Restore all speakers marked as noise…" = "恢复所有标记为杂音的发言人…";

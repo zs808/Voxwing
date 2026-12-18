@@ -70,6 +70,14 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 - Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
 - To let the selected Codex model compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
 
+### Filter quiet background noise
+
+**Settings → Workflow → After recording** and **On import** each have a **Mark quiet background noise** switch, enabled by default. Run **More → Detect background noise** on an existing recording to scan locally without sending audio or transcribing again.
+
+Voxwing checks unnamed groups with at most two turns, six seconds and 16 characters in total. Every turn must be quiet even in its loudest 100 ms window (at most −40 dBFS and at least 18 dB below typical speech on the same original track). At least three reference turns are required. These thresholds are heuristics. A soft-spoken participant can also meet them.
+
+Listen in **Noise** and choose **Restore as speaker** to exempt the group from later scans of that transcript. Existing recaps, recordings, transcript text and saved voices stay intact. Future text recaps omit marked noise. A new full transcription can assign different speaker IDs.
+
 ### Import a recording
 
 Choose **Import files** (Command-O) or drop one audio or video file into the library. **Settings → Workflow → On import** sets the defaults. Multiple files, text and subtitles import locally. Single recordings can use **On this Mac**, **Codex** or **OpenAI API**. Select optional voice references only for Codex. For cloud transcription, choose **Skip merging**, **Local voice clustering** or **Audio model**. The last option sends short audio samples in additional requests to the selected provider and requires an audio-capable main model. You can use a separate model for the recap.

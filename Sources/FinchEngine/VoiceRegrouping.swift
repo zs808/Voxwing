@@ -12,6 +12,15 @@ public struct VoiceRegrouping: Sendable {
         return meeting.utterances.count { missing.contains($0.speaker) }
     }
 
+    public func markingNoise(_ marks: [String: Int]) -> Self {
+        guard !marks.isEmpty else { return self }
+        var next = meeting
+        for i in next.speakers.indices {
+            if let gap = marks[next.speakers[i].id] { next.speakers[i].markBackgroundNoise(gapDB: gap) }
+        }
+        return Self(meeting: next, changed: changed, protectedCount: protectedCount, matched: matched)
+    }
+
     public enum Failure: LocalizedError {
         case participants, audio
         public var errorDescription: String? {

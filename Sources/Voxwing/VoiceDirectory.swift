@@ -437,6 +437,7 @@ extension Workspace {
             else { throw WorkflowError.edited }
             let merged = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: false,
                                               resolved: result.resolvedChecks)
+            try await classifyBackgroundNoise(id, settings: preferences)
             let pendingCount = meeting(id)?.voiceChecks?.count ?? 0
             if merged > 0 {
                 notifyVoiceConsolidation(merged)

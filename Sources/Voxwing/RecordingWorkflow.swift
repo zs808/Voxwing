@@ -104,7 +104,7 @@ extension Workspace {
             return
         }
         guard job.transcribe || job.summarize || job.flow.measuresAudio || job.flow.shouldArchive(seconds: note.duration)
-                || !note.utterances.isEmpty && (job.flow.canMerge || job.settings.matchVoices) else {
+                || !note.utterances.isEmpty && (job.flow.canMerge || job.settings.matchVoices || job.settings.detectsNoise(for: note)) else {
             sheet = .settings(.workflow)
             return
         }
@@ -188,6 +188,7 @@ extension Workspace {
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
         if matching { try await matchRemainingVoices(id, settings: options) }
+        try await classifyBackgroundNoise(id, settings: options)
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }

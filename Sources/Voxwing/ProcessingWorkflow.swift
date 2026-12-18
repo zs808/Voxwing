@@ -38,6 +38,11 @@ struct FileWorkflow: Codable, Equatable {
     var separate = true
     var merge: WorkflowMerge = .automatic
     var match = true
+    private var quietNoise: Bool?
+    var detectNoise: Bool {
+        get { quietNoise ?? true }
+        set { quietNoise = newValue }
+    }
     var summarize = true
 
     var measuresAudio: Bool { inspect || enhance != .off }
@@ -143,6 +148,11 @@ extension Preferences {
     var workflow: ProcessingWorkflow {
         get { processingWorkflow ?? ProcessingWorkflow(migrating: self) }
         set { processingWorkflow = newValue }
+    }
+
+    func detectsNoise(for note: Meeting) -> Bool {
+        let flow = workflow.file(for: note)
+        return flow.detectNoise && (flow.transcribe != .off || (note.origin != .imported && liveCaptions))
     }
 
     /// A per-job snapshot keeps settings changes from redirecting an in-flight request.

@@ -121,13 +121,51 @@ struct SpeakerActivity {
 }
 
 extension Workspace {
+    /// A manual scan also works on historical meetings without running a model.
+    /// Match voices first, so a quiet but recognized guest stays in Speakers.
+    @discardableResult
+    func classifyBackgroundNoise(_ id: UUID, settings: Preferences? = nil) async throws -> Int {
+        try Task.checkCancellation()
+        guard !screenLocked, !demo, !voiceStorageError, let vault, let note = meeting(id),
+              note.state != .recording, !note.tracks.isEmpty, !note.utterances.isEmpty,
+              note.speakers.contains(where: \.canDetectNoise) else { return 0 }
+        if let settings, !settings.detectsNoise(for: note) { return 0 }
+        let contacts = knownVoices
+        let matches = try await BackgroundNoise.detect(note, vault: vault, directory: contacts,
+                                                        timelines: voiceSourceTimelines)
+        try Task.checkCancellation()
+        guard !matches.isEmpty, !screenLocked, !voiceStorageError, knownVoices == contacts,
+              let current = meeting(id), current == note else { return 0 }
+        change(id) { next in
+            for i in next.speakers.indices {
+                if let gap = matches[next.speakers[i].id] {
+                    next.speakers[i].markBackgroundNoise(gapDB: gap)
+                }
+            }
+        }
+        guard !dirty.contains(id) else { throw WorkflowError.unsaved }
+        return matches.count
+    }
+
+    func scanBackgroundNoise(_ id: UUID) {
+        run(id, String(localized: "Checking for quiet background noise")) { [self] in
+            let count = try await classifyBackgroundNoise(id)
+            notify(count == 0 ? String(localized: "No additional background noise found.")
+                   : String(format: String(localized: "Moved %@ speaker labels to Noise. Listen or restore there."), count.formatted()))
+        }
+    }
+
     func markNoise(_ value: Bool, speakers ids: Set<String>, in note: Meeting) {
         guard !ids.isEmpty, !screenLocked, busy[note.id] == nil, let current = meeting(note.id),
               current.state != .recording, current.speakers == note.speakers, current.utterances == note.utterances
         else { return }
         change(note.id) { meeting in
             for index in meeting.speakers.indices where ids.contains(meeting.speakers[index].id) {
-                meeting.speakers[index].isNoise = value
+                if !value && !meeting.tracks.isEmpty {
+                    meeting.speakers[index].restoreFromNoise()
+                } else {
+                    meeting.speakers[index].isNoise = value
+                }
                 let id = meeting.speakers[index].id
                 meeting.voiceChecks?.removeAll { $0.speaker == id }
             }

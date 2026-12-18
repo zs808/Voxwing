@@ -296,6 +296,7 @@ extension Workspace {
             vectors[id] = nil
         }
         try await matchRemainingVoices(id, settings: options)
+        try await classifyBackgroundNoise(id, settings: options)
         if try await checkBoundary(id, settings: options, engine: recapEngine) { return }
         guard flow.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
@@ -471,6 +472,9 @@ extension Workspace {
                   current.recap == note.recap
             else { throw WorkflowError.edited }
             updateTranscript(id, draft, replacing: true)
+            if try await classifyBackgroundNoise(id, settings: snapshot) > 0 {
+                change(id) { $0.recap = LocalExtract.recap(for: $0) }
+            }
             notify(String(localized: "Transcript updated"))
             try cleanupAfterSuccess(id)
         }
@@ -565,6 +569,7 @@ extension Workspace {
         let options = settings ?? preferences.forWorkflow(preferences.workflow.file(for: note))
         try await completeLocalTranscript(id, cues: cues, options: options)
         try await matchRemainingVoices(id, settings: options)
+        try await classifyBackgroundNoise(id, settings: options)
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
         if try await checkBoundary(id, settings: options, engine: nil) { return }

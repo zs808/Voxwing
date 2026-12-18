@@ -19,7 +19,7 @@ struct SpeakerStrip: View {
     }
 
     private var explanation: String {
-        String(localized: "Occasional speakers have at most two turns totaling under 15 seconds. Without durations, the limit is 80 characters. Only you can mark noise.")
+        String(localized: "Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise.")
     }
 
     var body: some View {

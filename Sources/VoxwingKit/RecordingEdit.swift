@@ -206,7 +206,7 @@ extension Meeting {
             let id = addSpeaker(name: person.name, isMe: person.isMe)
             mapping[person.id] = id
             let index = speakers.count - 1
-            speakers[index].isNoise = person.isNoise
+            speakers[index].copyNoiseDecision(from: person)
             speakers[index].suggestedName = person.suggestedName
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion

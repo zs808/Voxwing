@@ -27,9 +27,35 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     public var isMe: Bool
     // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
     private var markedNoise: Bool?
+    public private(set) var automaticNoiseGapDB: Int?
     public var isNoise: Bool {
         get { markedNoise == true }
-        set { markedNoise = newValue ? true : nil }
+        set {
+            automaticNoiseGapDB = nil
+            markedNoise = newValue ? true : nil
+        }
+    }
+
+    public var canDetectNoise: Bool {
+        needsName && suggestedName == nil && voiceSuggestion != true && markedNoise == nil
+    }
+
+    /// An explicit false exempts this group from later scans of the same audio.
+    public mutating func restoreFromNoise() {
+        guard isNoise else { return }
+        markedNoise = false
+        automaticNoiseGapDB = nil
+    }
+
+    public mutating func markBackgroundNoise(gapDB: Int) {
+        guard canDetectNoise else { return }
+        markedNoise = true
+        automaticNoiseGapDB = gapDB
+    }
+
+    mutating func copyNoiseDecision(from source: Speaker) {
+        markedNoise = source.markedNoise
+        automaticNoiseGapDB = source.automaticNoiseGapDB
     }
 
     public var label: String {
@@ -294,7 +320,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public var noiseIDs: Set<String> { Set(speakers.lazy.filter(\.isNoise).map(\.id)) }
 
     /// Keep the same speaker codes, timestamps and utterance IDs for citations.
-    /// Only a manual noise mark affects recaps, never a temporary view filter.
+    /// Only a saved noise mark affects recaps, never a temporary view filter.
     public var recapSource: Meeting {
         let ignored = noiseIDs
         guard !ignored.isEmpty else { return self }

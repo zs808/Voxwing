@@ -204,7 +204,10 @@ extension Workspace {
             try await finishSpeakers(live, plan: plan, draft: nil)
         }
         try Task.checkCancellation()
-        if live.delivering { try await matchRemainingVoices(id, settings: plan.options) }
+        if live.delivering {
+            try await matchRemainingVoices(id, settings: plan.options)
+            try await classifyBackgroundNoise(id, settings: plan.options)
+        }
         guard live.delivering, !screenLocked, let current = meeting(id) else { return }
         if try await checkBoundary(id, settings: plan.options, engine: plan.engine) { return }
         guard flow.summarize, current.recap.isEmpty else {
