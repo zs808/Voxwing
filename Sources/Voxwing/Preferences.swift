@@ -165,6 +165,7 @@ struct Preferences: Codable, Equatable {
     var lifetime = AudioLifetime.keep
     var writer: Writer = .extracts
     var template = NoteTemplate.automatic
+    var templateStorage: RecapTemplates.Storage?
     private var generateDefaultTitles: Bool?
     private var savedTitlePolicy: MeetingTitlePolicy?
     var titlePolicy: MeetingTitlePolicy {

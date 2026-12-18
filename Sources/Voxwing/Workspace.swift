@@ -68,6 +68,23 @@ struct Notice: Identifiable {
 @MainActor @Observable
 final class Workspace {
     let demo: Bool
+    @ObservationIgnored private var publishingSavedTemplates = false
+
+    /// Keep an unsuccessful editor draft out of the live workflows. The same
+    /// draft can be retried without another edit, or discarded with Cancel.
+    func saveTemplates(_ draft: RecapTemplates) throws {
+        var updated = preferences
+        updated.recapTemplates = draft
+        if !demo {
+            guard let vault, !screenLocked else { throw WorkflowError.unavailable }
+            try updated.save(to: vault)
+            settingsPending = false
+        }
+        publishingSavedTemplates = true
+        defer { publishingSavedTemplates = false }
+        preferences = updated
+    }
+
     var preferences: Preferences {
         didSet {
             if let grant = preferences.automaticCallWorkflow, !grant.matches(preferences) {
@@ -78,7 +95,7 @@ final class Workspace {
             }
             guard !demo && hasBooted && oldValue != preferences, let vault else { return }
             do {
-                try preferences.save(to: vault)
+                if !publishingSavedTemplates { try preferences.save(to: vault) }
                 settingsPending = false
             }
             catch {

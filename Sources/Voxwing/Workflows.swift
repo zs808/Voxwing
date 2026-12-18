@@ -44,7 +44,8 @@ struct AnalysisChoice {
     var writer: Writer
     var attachAudio = false
     var includeNotes = false
-    var template: NoteTemplate
+    var templateID: RecapTemplates.ID
+    var template: NoteTemplate { templateID.style }
     let originalTitle: String?
     var title: String
     var automaticTitle: Bool
@@ -53,7 +54,7 @@ struct AnalysisChoice {
 
     init(_ preferences: Preferences, for note: Meeting? = nil) {
         writer = note?.localOnly == true && !preferences.writer.isLocal ? .extracts : preferences.writer
-        template = preferences.template
+        templateID = preferences.recapTemplates.preferred
         originalTitle = note?.title
         title = note?.title ?? ""
         automaticTitle = note.map(preferences.titlePolicy.generatesTitle) ?? false
@@ -277,8 +278,7 @@ extension Workspace {
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
         let choice = AnalysisChoice(options, for: saved)
-        let summary = RecapOptions(mode: .transcript, template: options.template, custom: options.instructions,
-                                   language: options.language, generateTitle: choice.useModelTitle)
+        let summary = options.recapOptions(mode: .transcript, generateTitle: choice.useModelTitle)
         let recap = try await recapEngine.summarize(saved, options: summary, progress: progress(id))
         try Task.checkCancellation()
         guard !screenLocked, let final = meeting(id), !final.localOnly, final.recap == saved.recap,
@@ -556,9 +556,8 @@ extension Workspace {
         config.writer = choice.writer
         let summary: Recap
         if let intelligence = try engine ?? config.configuration().map({ NotebookIntelligence(config: $0, uploadKbps: config.uploadKbps) }) {
-            let options = RecapOptions(mode: choice.mode, template: choice.template, custom: config.instructions,
-                                       language: config.language, includeNotes: choice.includeNotes,
-                                       clipSize: Double(config.audioClipSeconds), generateTitle: choice.useModelTitle)
+            let options = config.recapOptions(mode: choice.mode, selection: choice.templateID, includeNotes: choice.includeNotes,
+                                              clipSize: Double(config.audioClipSeconds), generateTitle: choice.useModelTitle)
             var tracks: [AudioFiles.RenderedTrack] = []
             defer { tracks.forEach { $0.cleanUp() } }
             if choice.mode == .audio {

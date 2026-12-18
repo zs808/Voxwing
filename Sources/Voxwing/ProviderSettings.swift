@@ -12,6 +12,7 @@ struct ProviderSettings: View {
     @State private var onlyAudio = false
     @State private var showList = false
     @State private var speechCatalog = false
+    @State private var managingTemplates = false
     @State private var confirmRemove = false
     @State private var filter = ""
     @State private var address = ""
@@ -39,16 +40,15 @@ struct ProviderSettings: View {
         .onChange(of: app.preferences.endpoint.api) { _, _ in clearModels() }
         .onChange(of: app.preferences.endpoint.codexPath) { _, _ in clearModels() }
         .onDisappear { loading?.cancel(); key = "" }
-        if provider != .extracts {
-            Section(String(localized: "Summaries")) {
-                Picker(String(localized: "Default summary style"), selection: $app.preferences.template) {
-                    ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
-                }
-                if app.preferences.template == .automatic {
-                    Hint(String(localized: "The model decides what matters and how to organize the summary based on the conversation."))
-                } else if app.preferences.template == .custom {
-                    EditorBox(text: $app.preferences.instructions, hint: String(localized: "What should your recaps focus on?"))
-                }
+        Section(String(localized: "Summaries")) {
+            if provider != .extracts {
+                RecapTemplatePicker(label: String(localized: "Default summary style"),
+                                    library: app.preferences.recapTemplates, selection: $app.preferences.recapTemplates.preferred)
+            }
+            Button { managingTemplates = true } label: {
+                Label(String(localized: "Manage templates…"), systemImage: "doc.text.magnifyingglass")
+            }.sheet(isPresented: $managingTemplates) { RecapTemplateManager(app: app) }
+            if provider != .extracts {
                 TextField(String(localized: "Output language"), text: $app.preferences.language, prompt: Text(String(localized: "Same as meeting")))
                 TitlePolicyPicker(policy: $app.preferences.titlePolicy)
             }

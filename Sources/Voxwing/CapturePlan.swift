@@ -75,8 +75,7 @@ struct CapturePlan {
     var compareAstra = false
 
     var summary: RecapOptions {
-        RecapOptions(mode: options.writer.isLocal ? .device : .transcript, template: options.template,
-                     custom: options.instructions, language: options.language)
+        options.recapOptions(mode: options.writer.isLocal ? .device : .transcript)
     }
 }
 

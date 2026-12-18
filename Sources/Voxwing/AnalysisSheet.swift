@@ -57,6 +57,9 @@ struct AnalysisSheet: View {
         if choice.mode == .audio { values.append(String(localized: "recorded audio")) }
         if hasSpeech { values.append(String(localized: "transcript with speaker codes")) }
         if choice.includeNotes && !note.notes.trimmed.isEmpty { values.append(String(localized: "my notes")) }
+        if choice.templateID.style == .custom || app.preferences.recapTemplates.isModified(choice.templateID) {
+            values.append(String(localized: "the selected prompt"))
+        }
         return values.formatted(.list(type: .and))
     }
 
@@ -96,9 +99,8 @@ struct AnalysisSheet: View {
                     Button(String(localized: "Set up…")) { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
                 }
                 if !transcribe && provider != .extracts {
-                    Picker(String(localized: "Summary style"), selection: $choice.template) {
-                        ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
-                    }
+                    RecapTemplatePicker(label: String(localized: "Summary style"), library: app.preferences.recapTemplates,
+                                        selection: $choice.templateID)
                     if provider.supportsAudio && !note.tracks.isEmpty {
                         Toggle(String(localized: "Include audio with the transcript"), isOn: $choice.attachAudio)
                         if choice.attachAudio && endpoint.speech != nil {
@@ -145,6 +147,7 @@ struct AnalysisSheet: View {
         }
         .onChange(of: choice.writer) { _, _ in confirmed = false; choice.attachAudio = false }
         .onChange(of: choice.includeNotes) { _, _ in confirmed = false }
+        .onChange(of: choice.templateID) { _, _ in confirmed = false }
         .onChange(of: choice.attachAudio) { _, _ in confirmed = false }
         .onChange(of: speech) { _, _ in confirmed = false }
     }

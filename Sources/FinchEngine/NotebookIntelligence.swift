@@ -24,26 +24,12 @@ public enum NoteTemplate: String, CaseIterable, Codable, Identifiable, Sendable 
     case sales = "Customer call"
     case custom = "Custom"
     public var id: String { rawValue }
-
-    var focus: String {
-        switch self {
-        case .automatic: "Summarize the conversation. Decide what matters and how to organize it from the content itself."
-        case .general: "Lead with outcomes, decisions and commitments."
-        case .standup: "Organize progress, next steps and blockers by speaker."
-        case .oneOnOne: "Capture feedback, support requests, goals and follow-ups."
-        case .interview: "Summarize questions, concrete answers and gaps. Avoid inferred personality or traits."
-        case .brainstorm: "Separate untested ideas and tradeoffs from agreed experiments."
-        case .project: "Capture alternatives, decisions, dependencies, risks, rationale and owners."
-        case .lecture: "Explain key concepts, examples and definitions, with questions for revision."
-        case .sales: "Summarize customer needs, objections, commitments, deadlines and open questions."
-        case .custom: "Apply the user's focus while keeping the required JSON schema."
-        }
-    }
 }
 
 public struct RecapOptions: Sendable {
     public var mode: Disclosure
     public var template: NoteTemplate
+    public var focusOverride: String?
     public var custom: String
     public var language: String
     public var includeNotes: Bool
@@ -52,9 +38,10 @@ public struct RecapOptions: Sendable {
 
     public init(mode: Disclosure, template: NoteTemplate = .automatic, custom: String = "",
                 language: String = "", includeNotes: Bool = false, clipSize: Double = 300,
-                generateTitle: Bool = false) {
+                generateTitle: Bool = false, focusOverride: String? = nil) {
         self.mode = mode
         self.template = template
+        self.focusOverride = focusOverride
         self.custom = custom
         self.language = language
         self.includeNotes = includeNotes
@@ -211,47 +198,18 @@ public struct NotebookIntelligence: Sendable {
         let meeting = source.recapSource
         let notes = options.includeNotes && !meeting.notes.trimmed.isEmpty
             ? [RecapText.Row(line: nil, prefix: "User notes:\n", body: meeting.notes)] : []
-        let language = options.language.nonEmpty.map { "Write in \($0.prefix(80))." } ?? "Use the meeting's language."
         let freeform = options.template == .automatic
-        func prompt(title: Bool = false) -> String {
-            let focus = options.template.focus + (options.template == .custom ? " " + options.custom.prefix(1200) : "")
-            let titleKey = title ? #""title":"<meeting topic>","# : ""
-            let titleRule = title ? """
-            Give the whole meeting a short, specific title in the summary language, ideally 4–12 words or 8–24 Chinese characters.
-            Name the main topic or outcome. Omit speaker codes, personal names, formatting, and prefixes. If unclear, omit title.
-            """ : ""
-            let guidance = freeform ? """
-            Use only the item kinds that fit the evidence. The items array may be empty.
-            A decision requires explicit agreement. Include owners and deadlines only when stated.
-            """ : """
-            Write a concise meeting record in natural prose. Explain the main issue, outcome and remaining obstacle
-            in the overview. Synthesize across speakers. Remove filler, repetition, false starts and small talk.
-            Use "decision" only for an explicit agreement or final choice, never a causal statement or a proposal.
-            For each "action", state the concrete deliverable. Include owner and due date only if explicitly assigned.
-            Use "question" only for material issues that still need an answer. Omit rhetorical or resolved questions.
-            Describe a risk's impact and any agreed mitigation. Preserve exact technical terms, amounts and constraints.
-            Never repeat the overview as a list item.
-            """
-            return """
-            \(Self.rules)
-            \(focus) \(language)
-            \(titleRule)
-            \(guidance)
-            Do not infer identities from roles or merge speaker codes.
-            Return only JSON with this shape:
-            {\(titleKey)"overview":"<summary>","items":[{"kind":"<kind>","body":"<text>","owner":null,"line":null,"due":null}]}
-            Kinds: decision, action, question, topic, risk. Use only material points. An owner must be an existing
-            speaker code from the supplied lines, or null when unclear. Use [[pN]] in prose, replacing pN with the
-            exact speaker code from the transcript. Codes may have gaps. Do not renumber or infer missing codes.
-            Every transcript line begins with its global line number, speaker code and time.
-            Cite the supporting line number, not a time. If unsupported by a line, use null. Omit unknown due dates.
-            """
-        }
-        let instructions = prompt(title: options.generateTitle)
+        var instructions = options.prompt(rules: Self.rules, title: options.generateTitle)
         let sources = meeting.utterances.enumerated().map { n, segment in
             RecapText.Row(line: n + 1, prefix: "\(n + 1) \(segment.speaker) \(ClockText.time(segment.start)) ", body: segment.text)
         }
-        let sectionPrompt = prompt() + "\nThis is one section. Retain the context and evidence needed for the final summary."
+        let sectionRule = """
+
+            This is one section. Preserve specific decisions, open work, speaker links, owner codes, deadlines
+            and original evidence numbers for later synthesis. Note changes of plan, completed work and answers
+            to earlier questions in the overview, even if the earlier discussion is outside this section.
+            """
+        var sectionPrompt = options.prompt(rules: Self.rules, title: false) + sectionRule
         if options.mode != .audio {
             guard !sources.isEmpty || !notes.isEmpty else { throw IntelligenceFailure.noContent }
             var engine = self
@@ -259,8 +217,14 @@ public struct NotebookIntelligence: Sendable {
             if let client {
                 engine.generate = { rules, input, _ in try await client.generate(instructions: rules, input: input) }
             }
+            let window = client?.textContextWindow ?? config.contextWindow
+            if (try? RecapText.budget(window: window, instructions: instructions, section: sectionPrompt)) == nil {
+                // Preserve the selected focus even on smaller local models.
+                instructions = options.prompt(rules: Self.rules, title: options.generateTitle, compact: true)
+                sectionPrompt = options.prompt(rules: Self.rules, title: false, compact: true) + sectionRule
+            }
             var recap = try await engine.summarizeText(sources + notes, meeting: meeting, instructions: instructions,
-                                                      section: sectionPrompt, window: client?.textContextWindow ?? config.contextWindow,
+                                                      section: sectionPrompt, window: window,
                                                       freeform: freeform, title: options.generateTitle, progress: progress)
             recap.includesNotes = !notes.isEmpty
             return recap
@@ -346,11 +310,11 @@ public struct NotebookIntelligence: Sendable {
     }
 
     private func part(instructions: String, input: String, audio: URL?, meeting: Meeting, lines: Set<Int>,
-                      title: Bool) async throws -> Recap {
+                      title: Bool, synthesis: RecapDecoder.Synthesis? = nil) async throws -> Recap {
         let response = try await generate(instructions, input, audio)
         try Task.checkCancellation()
         return try RecapDecoder.decode(response, meeting: meeting, permittedLines: lines, model: engineName,
-                                       title: title)
+                                       title: title, synthesis: synthesis)
     }
 
     private func combine(_ parts: [Recap], meeting: Meeting, instructions: String, freeform: Bool, title: Bool,
@@ -360,7 +324,7 @@ public struct NotebookIntelligence: Sendable {
             var lines = ["Section \(index + 1). \(part.overview)"]
             for item in part.items {
                 let line = item.citation.flatMap { indices[$0] }.map(String.init) ?? "?"
-                lines.append("\(line) \(item.owner ?? "?") \(item.kind.rawValue) \(item.body) \(item.due)")
+                lines.append("line=\(line) owner=\(item.owner ?? "?") kind=\(item.kind.rawValue) due=\(item.due.nonEmpty ?? "?") | \(item.body)")
             }
             return lines.joined(separator: "\n")
         }
@@ -368,19 +332,19 @@ public struct NotebookIntelligence: Sendable {
         var budget = textBudget ?? limit
         let size = textBudget == nil ? input.count : RecapText.tokens(input)
         if size <= budget {
-            let allowed = Set(parts.flatMap(\.items).compactMap { $0.citation.flatMap { indices[$0] } })
+            let items = parts.flatMap(\.items)
+            let allowed = Set(items.compactMap { $0.citation.flatMap { indices[$0] } })
             do {
-                let merged = try await part(instructions: instructions + """
+                return try await part(instructions: instructions + """
 
-                    Combine all sections into one meeting record. The input is chronological. Each item starts with its original
-                    line number or ? if unavailable, then owner code, kind and details. Keep the original evidence
-                    number. Remove duplicate items and resolved questions, reconcile later corrections, and preserve
-                    distinct commitments and deadlines. Never invent a conclusion to resolve conflicting statements.
-                    """, input: input, audio: nil, meeting: meeting, lines: allowed, title: title)
-                if freeform || !merged.items.isEmpty { return merged }
-                var withSources = merged
-                withSources.items = Self.uniqueItems(parts)
-                return withSources
+                    Combine all sections into one meeting record. These are chronological summaries, not a transcript.
+                    Each item gives line, owner, kind and due before the vertical bar. A question mark means unknown.
+                    Reconcile later corrections and withdrawals. Remove resolved questions and completed actions.
+                    Preserve distinct deliverables, conditions, owners, @ mentions, deadlines and original line numbers
+                    across sections. Keep the strongest citation when merging duplicates. Never infer an agreement
+                    from conflicting views. Check all five kinds again before returning the final record.
+                    """, input: input, audio: nil, meeting: meeting, lines: allowed, title: title,
+                    synthesis: .init(input: input, items: items))
             } catch {
                 guard textBudget != nil else { throw error }
                 budget = try RecapText.reducedBudget(after: error, input: input, budget: budget)
@@ -403,7 +367,8 @@ public struct NotebookIntelligence: Sendable {
 
                         Write an overview from these chronological section excerpts.
                         Excerpts can be incomplete. Do not infer missing outcomes. Return an empty items array.
-                        """, input: excerpts, audio: nil, meeting: meeting, lines: [], title: title)
+                        """, input: excerpts, audio: nil, meeting: meeting, lines: [], title: title,
+                        synthesis: .init(input: excerpts, items: []))
                     result.items = Self.uniqueItems(parts)
                     if result.overview.isEmpty { result.overview = parts.map(\.overview).joined(separator: "\n\n") }
                     return result
