@@ -203,7 +203,9 @@ extension Workspace {
                             engine: plan.primary.mode == .recap ? nil : plan.primary.engine,
                             names: references.map(\.name), recapEngine: plan.recap, alignment: plan.alignment)
                     } catch {
-                        if !Task.isCancelled { try await compressTracks(id, settings: options) }
+                        if !Task.isCancelled, !vault.hasPendingTranscript(id) {
+                            try await compressTracks(id, settings: options)
+                        }
                         throw error
                     }
                     try await compressTracks(id, settings: options)
@@ -318,6 +320,8 @@ extension Workspace {
         guard let note = meeting(id), let vault,
               note.recordingEdit == nil, !isRecordingSource(id),
               settings.workflow.file(for: note).shouldArchive(seconds: note.duration) else { return }
+        // Don't change the audio fingerprint beneath a resumable transcript.
+        guard !vault.hasPendingTranscript(id) else { return }
         busy[id] = String(localized: "Compressing audio")
         for track in note.tracks {
             var sources = [vault.audio(track, for: id)]
@@ -368,18 +372,36 @@ extension Workspace {
         let jobID = UUID()
         jobIDs[id] = jobID
         busy[id] = label
+        let journal = meeting(id) == nil ? nil : vault.map { RequestJournal(vault: $0, id: id) }
+        requestJournals[id] = journal
         jobs[id] = Task {
             defer {
                 if jobIDs[id] == jobID {
                     previews[id] = nil
+                    requestJournals[id] = nil
+                    if journal?.writeFailed == true { notify(String(localized: "Could not save all request details.")) }
                     busy[id] = nil
                     jobs[id] = nil
                     jobIDs[id] = nil
                 }
             }
-            do { try await operation() }
+            do {
+                guard let journal else { try await operation(); return }
+                try await ModelRequest.$observe.withValue({ journal.record($0) }) {
+                    try await PendingTranscription.$began.withValue({ journal.began($0) }) {
+                        try await PendingTranscription.$assembled.withValue({ journal.assembled($0) }) {
+                            try await operation()
+                        }
+                    }
+                }
+            }
             catch {
                 if !Task.isCancelled {
+                    if journal?.transcribing == true, vault?.hasPendingTranscript(id) == true {
+                        notify(String(localized: "Transcription paused. Open the meeting to retry unfinished clips."),
+                               icon: "exclamationmark.triangle")
+                        return
+                    }
                     if meeting(id) != nil { change(id) { $0.warn(error.localizedDescription) } }
                     report(error)
                 }
@@ -455,6 +477,7 @@ extension Workspace {
             note.state = .ready
         }
         resetTranscriptView(for: id)
+        if !dirty.contains(id) { requestJournals[id]?.committed() }
         answers[id] = nil
         answers[libraryChat] = nil
     }
@@ -533,7 +556,7 @@ extension Workspace {
     }
 
     func cleanupAfterSuccess(_ id: UUID) throws {
-        guard preferences.lifetime == .onTranscript, let note = meeting(id),
+        guard preferences.lifetime == .onTranscript, vault?.hasPendingTranscript(id) == false, let note = meeting(id),
               note.recordingEdit == nil, note.splitSuggestion == nil, !isRecordingSource(id),
               !note.utterances.isEmpty, !note.tracks.isEmpty, note.state == .ready,
               note.transcriptComplete == true, note.warnings.isEmpty, persist(id) else { return }

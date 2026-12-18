@@ -39,6 +39,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
+    case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
     case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID), regroupVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
@@ -161,6 +162,7 @@ final class Workspace {
     var voiceComparisonStarted: [UUID: Date] = [:]
     var previews: [UUID: TranscriptPreview] = [:]
     var jobIDs: [UUID: UUID] = [:]
+    var requestJournals: [UUID: RequestJournal] = [:]
     var progressText = ""
     var answers: [UUID: [Answer]] = [:]
     var installed: Set<VoiceModel> = []
@@ -526,7 +528,7 @@ final class Workspace {
             if let days = preferences.lifetime.days {
                 if Date.now.timeIntervalSince(note.startedAt) < Double(days) * 86_400 { continue }
             } else if preferences.lifetime != .onTranscript || note.transcriptComplete != true
-                        || note.utterances.isEmpty || !note.warnings.isEmpty { continue }
+                        || note.utterances.isEmpty || !note.warnings.isEmpty || vault?.hasPendingTranscript(note.id) == true { continue }
             guard persist(note.id) else { continue }
             do { try eraseAudio(note.id) } catch { report(error) }
         }

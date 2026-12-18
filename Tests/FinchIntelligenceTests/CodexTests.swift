@@ -4,6 +4,24 @@ import Testing
 @testable import FinchIntelligence
 
 struct CodexTests {
+    @Test func recordsOnlyPerTurnUsageNotThreadTotals() throws {
+        let usage: [String: Any] = ["method": "thread/tokenUsage/updated", "params": [
+            "threadId": "A", "turnId": "T", "tokenUsage": [
+                "total": ["totalTokens": 190], "last": ["inputTokens": 15, "outputTokens": 10,
+                                                         "reasoningOutputTokens": 7, "totalTokens": 25],
+            ],
+        ] as [String: Any]]
+        let rpc = ScriptedCodex([privateThread, ["turn": ["id": "T"]]], events: [
+            usage, completedTurn([["type": "agentMessage", "phase": "final_answer", "text": "ok"]]),
+        ])
+        let records = Mutex<[ModelRequest]>([])
+        try ModelRequest.$observe.withValue({ value in records.withLock { if !value.running { $0.append(value) } } }) {
+            _ = try rpc.session.generate(model: "gpt-6.3-astra", instructions: "", input: "x", audio: nil)
+        }
+        let saved = records.withLock { $0 }
+        #expect(saved.count == 1 && saved.first?.total == 25 && saved.first?.reasoning == 7)
+    }
+
     @Test func progressOnlyObservesTheRequestedTurnAndPublicAnswer() throws {
         func item(_ type: String, _ turn: String, phase: String = "final_answer") -> [String: Any] {
             ["method": "item/started", "params": ["threadId": "A", "turnId": turn,

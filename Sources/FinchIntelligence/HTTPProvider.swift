@@ -155,12 +155,17 @@ struct HTTPProvider {
                  onDelta: ModelClient.AnswerDelta? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
         let (data, status) = try await sendRequest(request, onPhase, onDelta)
+        if request.httpMethod == "POST" { ModelRequest.current?.response(status) }
         guard (200...299).contains(status) else {
-            if status == 429, configuration.provider == .openAI,
-               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let error = body["error"] as? [String: Any],
-               let code = error["code"] as? String, ["credit_balance_exhausted", "insufficient_quota"].contains(code) {
-                throw ModelError.apiBalance
+            if let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let error = body["error"] as? [String: Any], let code = error["code"] as? String {
+                var reason = ModelError.serviceFailure(error)
+                // A generic intermediary error must not mask a transport-level
+                // rate limit or cause the scheduler to keep sending clips.
+                if status == 429 && reason != .apiBalance { reason = .http(429) }
+                if status == 401 || status == 403 { reason = .http(status) }
+                ModelRequest.current?.issue((reason ?? .http(status)).localizedDescription, code: code)
+                if let reason { throw reason }
             }
             if [400, 422].contains(status), let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let error = body["error"] as? [String: Any]
@@ -178,9 +183,17 @@ struct HTTPProvider {
             }
             throw ModelError.http(status)
         }
-        guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              body["error"] == nil || body["error"] is NSNull else {
+        guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ModelError.invalidResponse
+        }
+        ModelRequest.current?.usage(body["usage"] ?? body)
+        if let error = body["error"], !(error is NSNull) {
+            let details = error as? [String: Any] ?? [:]
+            let overContext = details["code"] as? String == "context_length_exceeded"
+            let failure = ModelError.serviceFailure(details) ?? ModelError.audioLimit(details)
+                ?? (overContext ? .contextExceeded : .invalidResponse)
+            ModelRequest.current?.issue(failure.localizedDescription, code: details["code"] as? String)
+            throw failure
         }
         return body
     }
@@ -238,6 +251,7 @@ struct HTTPProvider {
         onPhase?(.waiting)
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw ModelError.invalidResponse }
+        if request.httpMethod == "POST" { ModelRequest.current?.response(response.statusCode) }
         let errorResponse = [400, 422, 429].contains(response.statusCode)
         guard (200...299).contains(response.statusCode) || errorResponse else {
             return (Data(), response.statusCode)
@@ -245,15 +259,27 @@ struct HTTPProvider {
         let streaming = request.value(forHTTPHeaderField: "Accept") == "text/event-stream"
         let limit = errorResponse ? 65_536 : (streaming ? 64 : 8) * 1_024 * 1_024
         guard response.expectedContentLength <= limit else { throw ModelError.invalidResponse }
-        if streaming && !errorResponse {
-            guard response.mimeType == "text/event-stream" else { throw ModelError.invalidResponse }
+        if streaming && !errorResponse && response.mimeType == "text/event-stream" {
             return (try await ResponsesStream.read(bytes, limit: limit, onPhase: onPhase,
                                                    onDelta: onDelta ?? { _ in }), response.statusCode)
+        }
+        if streaming && !errorResponse && response.mimeType != "application/json" {
+            ModelRequest.current?.issue(String(localized: "Expected a response stream but received a different content type."))
+            throw ModelError.invalidResponse
         }
         var data = Data()
         for try await byte in bytes {
             guard data.count < limit else { throw ModelError.invalidResponse }
             data.append(byte)
+        }
+        if streaming && !errorResponse {
+            // Some intermediaries return a single JSON error with status 200.
+            // Accept a non-streamed answer only with explicit completion.
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["error"] is [String: Any] || ["completed", "incomplete", "cancelled"].contains(object["status"] as? String ?? "") else {
+                ModelRequest.current?.issue(String(localized: "The provider returned JSON without a completed response."))
+                throw ModelError.invalidResponse
+            }
         }
         return (data, response.statusCode)
     }

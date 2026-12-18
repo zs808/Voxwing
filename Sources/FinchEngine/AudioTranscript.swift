@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension NotebookIntelligence {
@@ -38,8 +39,10 @@ extension NotebookIntelligence {
 
     /// Explicit, user-initiated transcription. A track and its sibling share an
     /// absolute clock but never share speaker labels across tracks or independent sessions.
-    public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 0,
+    @concurrent public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 0,
                            enhanced: Bool = false, labelSpeakers: Bool = true, continuePairs: Bool = false,
+                           checkpointOwner: UUID? = nil, pieceIndex: Int? = nil,
+                           resuming: UUID? = nil, shortenFailed: Bool = false,
                            preview: Preview? = nil, progress: Progress = { _ in }) async throws -> TranscriptDraft {
         try authorize([note], mode: .audio)
         guard !note.tracks.isEmpty else { throw IntelligenceFailure.noAudio }
@@ -49,9 +52,19 @@ extension NotebookIntelligence {
         var wordTracks = Set<AudioTrack>()
         var gaps: [String] = []
         var tracks: [AudioTrack: [VoiceLine]] = [:]
+        let owner = checkpointOwner ?? note.id
+        let recipe = TranscriptCheckpoint.Recipe(provider: config.provider, origin: note.origin, enhanced: enhanced,
+            labels: labelSpeakers, paired: continuePairs, clipSize: clipSize, kbps: transcriptionKbps,
+            pieceIndex: pieceIndex, references: references.map(\.id),
+            sounds: references.map { Data(SHA256.hash(data: $0.referenceMP3 ?? Data())) }, version: 1)
+        var sources: [AudioTrack: AudioFiles.RenderedTrack] = [:]
+        defer { for source in sources.values { source.cleanUp() } }
+        var layouts: [AudioTrack: TranscriptCheckpoint.Track] = [:]
+        var plans: [AudioTrack: TranscriptionPlan] = [:]
         for track in note.tracks {
+            try Task.checkCancellation()
             let rendered = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
-            defer { rendered.cleanUp() }
+            sources[track] = rendered
             let url = rendered.url
             let duration = try AudioFiles.duration(url)
             let mine = track == .microphone && note.origin == .call
@@ -59,9 +72,28 @@ extension NotebookIntelligence {
                                          references: mine ? 0 : references.count)
             let learned = await transcriptionLimits.maximum(plan.key)
             let ranges = plan.ranges(duration: duration, learned: learned)
-            let batches = try await transcribeTrack(track, url: url, ranges: ranges, plan: plan,
-                continuePairs: continuePairs, mine: mine, scratch: scratch, preview: preview, progress: progress)
-            for batch in batches {
+            let digest = try await TranscriptCheckpoint.fingerprint(url)
+            plans[track] = plan
+            layouts[track] = TranscriptCheckpoint.Track(source: digest, plan: plan.key, initialCount: ranges.count,
+                slots: ranges.map { TranscriptCheckpoint.Slot(range: $0) })
+        }
+        try Task.checkCancellation()
+        let checkpoint = try TranscriptCheckpoint(vault: vault, owner: owner, recipe: recipe, tracks: layouts,
+                                                  resuming: resuming, shortenFailed: shortenFailed)
+        PendingTranscription.began?(owner)
+        var firstFailure: Error?
+        for track in note.tracks {
+            guard let plan = plans[track], let source = sources[track] else { throw IntelligenceFailure.noAudio }
+            let mine = track == .microphone && note.origin == .call
+            let failure = try await ModelRequest.$piece.withValue(pieceIndex) {
+                try await transcribeTrack(track, url: source.url, checkpoint: checkpoint, plan: plan,
+                    continuePairs: continuePairs, mine: mine, scratch: scratch, preview: preview, progress: progress)
+            }
+            if let failure {
+                if failure.stopsScheduling { throw failure.error }
+                firstFailure = firstFailure ?? failure.error
+            }
+            for batch in checkpoint.track(track).finished {
                 if batch.words { wordTracks.insert(track) }
                 if batch.lines.isEmpty {
                     gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(batch.start))")
@@ -72,14 +104,23 @@ extension NotebookIntelligence {
                 tracks[track, default: []].append(contentsOf: lines)
             }
         }
+        try Task.checkCancellation()
+        if let firstFailure { throw firstFailure }
+        guard layouts.keys.allSatisfy({ checkpoint.track($0).slots.allSatisfy { $0.result != nil } })
+        else { throw ModelError.incomplete }
         let matches = references.enumerated().map { VoiceSpeaker(id: -($0.offset + 1), profileID: $0.element.id) }
         var draft = TranscriptAssembly.assemble(note, lines: tracks,
             identities: Dictionary(uniqueKeysWithValues: tracks.keys.map { ($0, matches) }), profiles: references)
-        guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
+        guard !draft.utterances.isEmpty else {
+            try PendingTranscription.discard(owner, vault: vault)
+            throw IntelligenceFailure.noContent
+        }
         draft.wordTracks = wordTracks
         if !gaps.isEmpty {
             draft.warnings.append(String(localized: "No transcript for these clips. Audio retained for review: ") + gaps.prefix(12).joined(separator: ", "))
         }
+        if let assembled = PendingTranscription.assembled { assembled(owner) }
+        else { try PendingTranscription.discard(owner, vault: vault) }
         return draft
     }
 }

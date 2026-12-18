@@ -255,6 +255,9 @@ struct MeetingMenu: View {
     let note: Meeting
     var body: some View {
         Button(String(localized: "Meeting Details…"), systemImage: "pencil") { app.sheet = .organize(note.id) }
+        Button(String(localized: "AI request details…"), systemImage: "chart.bar.xaxis") {
+            app.sheet = .requestDetails(note.id)
+        }
         Button(note.pinned ? String(localized: "Unpin") : String(localized: "Pin"), systemImage: note.pinned ? "pin.slash" : "pin") {
             app.change(note.id) { $0.pinned.toggle() }
         }

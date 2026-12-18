@@ -66,7 +66,7 @@ final class CodexSession {
                          onDelta: { delta(0, $0) }, onPhase: nil)
         try finish(0, a)
         let b = try turn(threadID: thread, model: model, input: continuation, audio: second, references: [],
-                         onDelta: { delta(1, $0) }, onPhase: nil)
+                         onDelta: { delta(1, $0) }, onPhase: nil, offset: 1)
         try finish(1, b)
     }
 
@@ -96,7 +96,21 @@ final class CodexSession {
     }
 
     private func turn(threadID: String, model: String, input: String, audio: AudioClip?, references: [AudioClip],
-                      onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler?) throws -> String {
+                      onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler?, offset: Int = 0) throws -> String {
+        let probe = ModelRequest.observe == nil ? nil : RequestProbe(provider: .codex, audio: audio != nil, offset: offset)
+        do {
+            let result = try runTurn(threadID: threadID, model: model, input: input, audio: audio, references: references,
+                                     onDelta: onDelta, onPhase: onPhase, probe: probe)
+            probe?.finish()
+            return result
+        } catch {
+            probe?.finish(error)
+            throw error
+        }
+    }
+
+    private func runTurn(threadID: String, model: String, input: String, audio: AudioClip?, references: [AudioClip],
+                         onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler?, probe: RequestProbe?) throws -> String {
         var parts: [Object] = [["type": "text", "text": input, "text_elements": []]]
         for reference in references { parts.append(["type": "audio", "url": reference.dataURL]) }
         if let audio { parts.append(["type": "audio", "url": audio.dataURL]) }
@@ -109,15 +123,19 @@ final class CodexSession {
         var reasoningStarted = false
         while true {
             let message = try receive()
-            if onDelta != nil || onPhase != nil, let params = message["params"] as? Object,
+            if onDelta != nil || onPhase != nil || probe != nil, let params = message["params"] as? Object,
                params["threadId"] as? String == threadID, params["turnId"] as? String == turnID {
                 switch message["method"] as? String {
+                case "thread/tokenUsage/updated":
+                    probe?.usage((params["tokenUsage"] as? Object)?["last"])
                 case "item/started":
+                    probe?.response()
                     // Only pass deltas from the public answer for this exact turn.
                     // Missing phases are allowed by older app-server versions.
                     guard let item = params["item"] as? Object else { break }
                     if item["type"] as? String == "reasoning", !reasoningStarted {
                         reasoningStarted = true
+                        probe?.reasoning()
                         onPhase?(.reasoning)
                     }
                     if item["type"] as? String == "agentMessage", Self.isAnswer(item),
@@ -127,6 +145,7 @@ final class CodexSession {
                     } else { answerID = nil }
                 case "item/agentMessage/delta":
                     if let answerID, params["itemId"] as? String == answerID, let delta = params["delta"] as? String {
+                        if !delta.isEmpty { probe?.answering() }
                         onDelta?(delta)
                     }
                 case "item/completed":

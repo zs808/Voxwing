@@ -83,7 +83,7 @@ struct ConcurrentTranscriptTests {
         #expect(draft.speakers.count == 21)
     }
 
-    @Test func failureCancelsSiblingsAndRemovesScratchFiles() async throws {
+    @Test func rateLimitDrainsSiblingsAndDoesNotRefillWindow() async throws {
         let (vault, note) = try fixture(clips: 8)
         defer { try? FileManager.default.removeItem(at: vault.root) }
         let calls = Mutex(Calls())
@@ -96,15 +96,138 @@ struct ConcurrentTranscriptTests {
                 for _ in 0..<300 where calls.withLock({ $0.started.count }) < 5 { try await Task.sleep(for: .milliseconds(5)) }
                 throw ModelError.http(429)
             }
-            try await Task.sleep(for: .seconds(10))
-            return #"{"segments":[]}"#
+            try await Task.sleep(for: .milliseconds(150))
+            return #"{"segments":[{"start":0,"end":1,"text":"ok"}]}"#
         }
         await #expect(throws: ModelError.http(429)) {
             try await engine.transcribe(note, vault: vault, clipSize: 30)
         }
         let state = calls.withLock { $0 }
         #expect(state.started.count == 5 && state.active == 0)
+        let saved = try await PendingTranscription.load(note.id, vault: vault)
+        #expect(saved?.completed == 4 && saved?.canShorten == false)
         #expect(state.files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @Test func aFailedClipCannotDiscardCompletedClipsOrReplaceTheOriginal() async throws {
+        let (vault, original) = try fixture(clips: 7)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        var note = original
+        let person = note.addSpeaker(name: "Original")
+        note.utterances = [Utterance(speaker: person, start: 0, end: 1, text: "original words", track: .imported)]
+        note.confirmedVoiceExamples = [note.utterances[0].id]
+        note.recap.overview = "Original summary"
+        try vault.save(note)
+        let config = ModelConfiguration(provider: .openAI, model: "gpt-6.3-astra")
+        let calls = Mutex<[Int]>([])
+        let engine = NotebookIntelligence(config: config, audioRequest: { _, _, url, _, delta in
+            let i = try Self.index(url)
+            calls.withLock { $0.append(i) }
+            if i == 1 {
+                delta?(#"{"segments":[{"speaker":"A","start":0,"end":1,"text":"never store this"}"#)
+                throw ModelError.invalidResponse
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            return #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"verified \#(i)"}]}"#
+        }) { _, _, _ in throw ModelError.network }
+        let input = note
+        await #expect(throws: ModelError.invalidResponse) {
+            try await engine.transcribe(input, vault: vault, clipSize: 30, preview: { _ in })
+        }
+        #expect(calls.withLock { $0.sorted() } == Array(0..<7))
+        let saved = try #require(try vault.processing(TranscriptCheckpoint.State.self, file: .transcription, for: note.id))
+        #expect(saved.summary.completed == 6 && saved.summary.total == 7)
+        #expect(saved.tracks[.imported]?.slots[1].result == nil)
+        #expect(try vault.load().meetings.first == note)
+        let encrypted = try Data(contentsOf: vault.directory(for: note.id).appending(path: "PendingTranscript.v1"))
+        #expect(encrypted.range(of: Data("verified".utf8)) == nil)
+        let restarted = NotebookIntelligence(config: config) { _, _, file in
+            let i = try Self.index(try #require(file))
+            #expect(i == 1)
+            calls.withLock { $0.append(i) }
+            return #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"recovered"}]}"#
+        }
+        let draft = try await restarted.transcribe(input, vault: vault, clipSize: 30, resuming: saved.id)
+        #expect(calls.withLock { $0.count } == 8)
+        #expect(draft.utterances.map(\.start) == [0,30,60,90,120,150,180])
+        #expect(draft.utterances[1].text == "recovered" && draft.speakers.count == 7)
+        #expect(try await PendingTranscription.load(note.id, vault: vault) == nil)
+        #expect(try vault.load().meetings.first == note)
+    }
+
+    @Test func shorteningIsExplicitAndOnlyAffectsTheFailedRange() async throws {
+        let (vault, note) = try fixture(clips: 6)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        let config = ModelConfiguration(provider: .openAI, model: "gpt-6.3-astra")
+        let calls = Mutex<[Int]>([])
+        let engine = NotebookIntelligence(config: config) { _, _, file in
+            let url = try #require(file)
+            let i = try Self.index(url)
+            calls.withLock { $0.append(i) }
+            if i == 2, try AudioFiles.duration(url) > 30 { throw ModelError.timedOut }
+            return #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"ok"}]}"#
+        }
+        await #expect(throws: ModelError.timedOut) { try await engine.transcribe(note, vault: vault, clipSize: 60) }
+        let progress = try #require(try await PendingTranscription.load(note.id, vault: vault))
+        #expect(progress.completed == 2 && progress.total == 3 && progress.canShorten)
+        #expect(calls.withLock { $0.sorted() } == [0, 2, 4])
+        let draft = try await engine.transcribe(note, vault: vault, clipSize: 60, resuming: progress.id, shortenFailed: true)
+        #expect(calls.withLock { $0.sorted() } == [0, 2, 2, 3, 4])
+        #expect(draft.utterances.map(\.start) == [0, 60, 90, 120])
+    }
+
+    @Test func refusesToResumeDifferentAudioOrModelBeforeAnyUpload() async throws {
+        let (vault, note) = try fixture(clips: 2)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        let config = ModelConfiguration(provider: .openAI, model: "first")
+        let broken = NotebookIntelligence(config: config) { _, _, _ in throw ModelError.network }
+        await #expect(throws: ModelError.network) { try await broken.transcribe(note, vault: vault) }
+        let pending = try #require(try await PendingTranscription.load(note.id, vault: vault))
+        let calls = Mutex(0)
+        func client(_ model: String) -> NotebookIntelligence {
+            NotebookIntelligence(config: .init(provider: .openAI, model: model)) { _, _, _ in
+                calls.withLock { $0 += 1 }
+                throw ModelError.network
+            }
+        }
+        let different = client("second")
+        await #expect(throws: TranscriptRecoveryError.changed) {
+            try await different.transcribe(note, vault: vault, resuming: pending.id)
+        }
+        let url = vault.audio(.imported, for: note.id)
+        let handle = try FileHandle(forUpdating: url)
+        try handle.seek(toOffset: 60_000)
+        try handle.write(contentsOf: Data([7, 7, 7, 7]))
+        try handle.close()
+        let same = client("first")
+        await #expect(throws: TranscriptRecoveryError.changed) {
+            try await same.transcribe(note, vault: vault, resuming: pending.id)
+        }
+        #expect(calls.withLock { $0 } == 0)
+        try vault.removeAudio(note.id)
+        #expect(try await PendingTranscription.load(note.id, vault: vault) == nil)
+    }
+
+    @Test func completeFirstTurnSurvivesAmbiguousPairFailure() async throws {
+        let (vault, note) = try fixture(clips: 2)
+        defer { try? FileManager.default.removeItem(at: vault.root) }
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture"),
+            pairRequest: { _, _, _, _, _, finish in
+                try finish(0, #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"first"}]}"#)
+                throw ModelError.incomplete
+            }) { _, _, file in
+                let i = try Self.index(try #require(file))
+                #expect(i == 1)
+                return #"{"segments":[{"speaker":"A","start":0,"end":1,"text":"second"}]}"#
+            }
+        await #expect(throws: ModelError.incomplete) {
+            try await engine.transcribe(note, vault: vault, clipSize: 30, continuePairs: true)
+        }
+        let pending = try #require(try await PendingTranscription.load(note.id, vault: vault))
+        #expect(pending.completed == 1)
+        let draft = try await engine.transcribe(note, vault: vault, clipSize: 30, continuePairs: true, resuming: pending.id)
+        #expect(draft.utterances.map(\.text) == ["first", "second"])
+        #expect(draft.speakers.count == 2)
     }
 
     @Test func userCancellationStopsTheWholeWindowBeforeRefill() async throws {

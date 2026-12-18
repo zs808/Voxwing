@@ -75,7 +75,7 @@ extension ModelClient {
 
     public func transcribe(_ file: URL) async throws -> SpeechResponse {
         guard configuration.provider.hasSpeechAPI, let speech = configuration.speech else { throw ModelError.audioUnsupported }
-        return try await requesting {
+        return try await requesting(audio: true) {
             let http = HTTPProvider(configuration: configuration, sendRequest: sendRequest)
             return try await http.transcribe(file, options: speech)
         }

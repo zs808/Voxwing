@@ -7,6 +7,8 @@ struct SheetView: View {
 
     @ViewBuilder var body: some View {
         switch item {
+        case .requestDetails(let id):
+            if app.meeting(id) != nil { RequestDetailsSheet(app: app, id: id) } else { missing }
         case .importRecording(let url): ImportSheet(app: app, source: url)
         case .enrollVoices(let id):
             if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }

@@ -130,7 +130,7 @@ public enum ModelError: Error, LocalizedError, Equatable {
     case appleUnavailable, appleFailed, codexUnavailable, codexSignature, codexIsolation, codexLogin, codexFailed, codexModel
     case missingModel, invalidKey, invalidEndpoint, audioUnsupported, invalidAudio, audioTooLarge, apiBalance
     case invalidLocalEndpoint, localModelUnavailable, localServerUnavailable, ollamaAudio
-    case network, http(Int), timedOut, invalidResponse, incomplete, refused, noText, contextExceeded
+    case network, http(Int), serviceUnavailable, timedOut, invalidResponse, incomplete, refused, noText, contextExceeded
 
     public var errorDescription: String? {
         switch self {
@@ -157,6 +157,7 @@ public enum ModelError: Error, LocalizedError, Equatable {
         case .audioTooLarge: String(localized: "The recording exceeds the upload limit. Choose a shorter clip.")
         case .outputLimit: String(localized: "The model reached its output limit. Try a shorter selection.")
         case .network: String(localized: "Could not connect to the model provider. Check the endpoint and network connection.")
+        case .serviceUnavailable: String(localized: "The provider reported a server error. Try again later.")
         case .http(300...399): String(localized: "The endpoint redirected the request. Enter the final API root directly.")
         case .http(401), .http(403): String(localized: "The provider denied access. Check your API key and model access.")
         case .http(404): String(localized: "The provider could not find this endpoint or model. Check the API type and model ID.")
@@ -239,7 +240,7 @@ public struct ModelClient: Sendable {
 
     public func generate(instructions: String, input: String, audioURL: URL? = nil, references: [Data] = [],
                          onDelta: AnswerDelta? = nil, onPhase: PhaseHandler? = nil) async throws -> String {
-        try await requesting {
+        try await requesting(audio: audioURL != nil) {
             onPhase?(.connecting)
             guard audioURL == nil || configuration.supportsAudio != false else { throw ModelError.audioUnsupported }
             guard references.isEmpty || (configuration.supportsVoiceReferences
@@ -303,11 +304,29 @@ public struct ModelClient: Sendable {
         }
     }
 
-    func requesting<T: Sendable>(turns: Int = 1, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
-        if configuration.provider == .codex || configuration.provider == .openAI {
-            return try await CodexSessionPool.shared.withSlot { try await self.timedRequest(operation, turns: turns) }
+    func requesting<T: Sendable>(turns: Int = 1, audio: Bool? = nil,
+                                 _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        let execute: @Sendable () async throws -> T = {
+            // Do not time the queue or catalog reads. Codex measures each turn separately.
+            guard let audio, ModelRequest.observe != nil, configuration.provider != .codex else {
+                return try await timedRequest(operation, turns: turns)
+            }
+            let probe = RequestProbe(provider: configuration.provider, audio: audio)
+            do {
+                let result = try await ModelRequest.$current.withValue(probe) {
+                    try await timedRequest(operation, turns: turns)
+                }
+                probe.finish()
+                return result
+            } catch {
+                probe.finish(error)
+                throw error
+            }
         }
-        return try await timedRequest(operation)
+        if configuration.provider == .codex || configuration.provider == .openAI {
+            return try await CodexSessionPool.shared.withSlot(execute)
+        }
+        return try await execute()
     }
 
     private func timedRequest<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T, turns: Int = 1) async throws -> T {

@@ -1,6 +1,16 @@
 import Foundation
 
 extension ModelError {
+    static func serviceFailure(_ details: [String: Any]) -> Self? {
+        let code = details["code"] as? String
+        if code == "rate_limit_exceeded" { return .http(429) }
+        if code == "insufficient_quota" || code == "credit_balance_exhausted" { return .apiBalance }
+        if code == "invalid_api_key" { return .invalidKey }
+        if code == "server_error" || code == "overloaded" || code == "service_unavailable" { return .serviceUnavailable }
+        if code == "request_timeout" { return .timedOut }
+        return nil
+    }
+
     static func audioLimit(_ error: [String: Any]) -> Self? {
         let code = error["code"] as? String
         let message = (error["message"] as? String ?? error["error"] as? String ?? "").lowercased()
@@ -50,12 +60,20 @@ enum ResponsesStream {
             guard !payload.isEmpty else { continue }
             defer { payload.removeAll(keepingCapacity: true) }
             guard let event = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                  let type = event["type"] as? String else { throw ModelError.invalidResponse }
+                  let type = event["type"] as? String else {
+                ModelRequest.current?.issue(String(localized: "The response stream contained an unreadable event."))
+                throw ModelError.invalidResponse
+            }
+            let response = event["response"] as? [String: Any]
+            if ["response.completed", "response.incomplete", "response.failed", "response.cancelled", "error"].contains(type) {
+                ModelRequest.current?.usage(response?["usage"] ?? event["usage"])
+            }
             switch type {
             case "response.output_item.added":
                 if let item = event["item"] as? [String: Any], item["type"] as? String == "reasoning",
                    !reasoningStarted && !answerStarted {
                     reasoningStarted = true
+                    ModelRequest.current?.reasoning()
                     onPhase?(.reasoning)
                 }
                 if let item = event["item"] as? [String: Any], let id = item["id"] as? String,
@@ -67,6 +85,7 @@ enum ResponsesStream {
                 if !ignored.contains(event["item_id"] as? String ?? ""), let text = event["delta"] as? String {
                     if !answerStarted && !text.isEmpty {
                         answerStarted = true
+                        ModelRequest.current?.answering()
                         onPhase?(.answering)
                     }
                     onDelta(text)
@@ -80,12 +99,12 @@ enum ResponsesStream {
             case "response.cancelled":
                 throw ModelError.incomplete
             case "response.failed", "error":
-                let response = event["response"] as? [String: Any]
                 let error = (response?["error"] ?? event["error"]) as? [String: Any]
-                if let limit = ModelError.audioLimit(error ?? event) { throw limit }
-                if (error?["code"] ?? event["code"]) as? String == "context_length_exceeded" {
-                    throw ModelError.contextExceeded
-                }
+                let code = (error?["code"] ?? event["code"]) as? String
+                let failure = ModelError.serviceFailure(error ?? event) ?? ModelError.audioLimit(error ?? event)
+                    ?? (code == "context_length_exceeded" ? ModelError.contextExceeded : nil)
+                ModelRequest.current?.issue(failure?.localizedDescription ?? String(localized: "The provider reported a failed streaming request."), code: code)
+                if let failure { throw failure }
                 throw ModelError.invalidResponse
             default: break
             }

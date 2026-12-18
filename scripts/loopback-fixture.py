@@ -67,6 +67,15 @@ class Handler(BaseHTTPRequestHandler):
             assert body["stream"] is True and body["store"] is False
             parts = body["input"][0]["content"]
             prompt = parts[0]["text"]
+            if prompt == "JSON error":
+                return self.reply({"error": {"code": "insufficient_quota", "message": "private"}})
+            if prompt == "JSON partial":
+                return self.reply({"status": "incomplete", "output_text": "unfinished",
+                                   "incomplete_details": {"reason": "max_output_tokens"}})
+            if prompt == "JSON missing completion":
+                return self.reply({"output_text": "unverified"})
+            if prompt == "JSON complete":
+                return self.reply({"status": "completed", "output_text": "verified"})
             if prompt == "Transcript":
                 assert parts[1]["type"] == "input_audio"
                 prefix, audio = parts[1]["audio_url"].split(",", 1)

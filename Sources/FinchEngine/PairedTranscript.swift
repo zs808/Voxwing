@@ -11,7 +11,8 @@ extension NotebookIntelligence {
     /// Clip timestamps and IDs remain independent. Only exact, explicitly assigned
     /// letter labels can carry across the two turns of a single conversation.
     func readPair(_ track: AudioTrack, url: URL, ranges: [Range<Double>], first: Int, mine: Bool,
-                  scratch: URL, request: PairRequest, preview: Preview?, completed: @escaping Preview) async throws -> [TranscriptClip] {
+                  scratch: URL, request: PairRequest, preview: Preview?,
+                  completed: @escaping @Sendable (TranscriptClip) throws -> Void) async throws -> [TranscriptClip] {
         let files = (0..<2).map { _ in scratch.appending(path: UUID().uuidString + ".wav") }
         defer { for file in files { try? FileManager.default.removeItem(at: file) } }
         for offset in files.indices {
@@ -54,7 +55,7 @@ extension NotebookIntelligence {
                 value.stream = TranscriptStream()
                 return result
             }
-            completed(final)
+            try completed(final)
         })
         try Task.checkCancellation()
         let results = state.withLock { $0.clips }

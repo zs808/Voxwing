@@ -87,6 +87,7 @@ public struct NotebookVault: Sendable {
     }
 
     public func removeAudio(_ id: UUID) throws {
+        try clearProcessing(.transcription, for: id)
         for track in AudioTrack.allCases {
             let base = directory(for: id).appending(path: track.rawValue)
             for ext in ["caf", "m4a", "partial.m4a", "enhanced.caf", "enhanced.m4a",
@@ -99,6 +100,33 @@ public struct NotebookVault: Sendable {
 
     public func erase(_ id: UUID) throws {
         try FileManager.default.removeItem(at: directory(for: id))
+    }
+
+    /// Private sidecars never enter an export, transcript revision, or search index.
+    public enum ProcessingFile: String, Sendable {
+        case transcription = "PendingTranscript.v1"
+        case requests = "ModelRequests.v1"
+    }
+
+    public func processing<T: Decodable>(_ type: T.Type, file: ProcessingFile, for id: UUID) throws -> T? {
+        let url = directory(for: id).appending(path: file.rawValue)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try open(url, context: file.rawValue + "/" + id.uuidString)
+    }
+
+    public func hasPendingTranscript(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: directory(for: id).appending(path: ProcessingFile.transcription.rawValue).path)
+    }
+
+    public func saveProcessing<T: Encodable>(_ value: T, file: ProcessingFile, for id: UUID) throws {
+        // Do not recreate a deleted meeting for a late callback.
+        let url = directory(for: id).appending(path: file.rawValue)
+        try seal(value, at: url, context: file.rawValue + "/" + id.uuidString)
+    }
+
+    public func clearProcessing(_ file: ProcessingFile, for id: UUID) throws {
+        let url = directory(for: id).appending(path: file.rawValue)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 
     public func loadVoices() throws -> [KnownVoice] {

@@ -38,6 +38,9 @@ struct MeetingDetail: View {
             }
             if live == nil && app.busy[note.id] == nil {
                 RecordingPrompts(app: app, note: note)
+                if !note.tracks.isEmpty && note.state != .recording {
+                    ResumeTranscriptBar(app: app, note: note).id(note.id)
+                }
             }
             if !note.warnings.isEmpty {
                 IssuesView(app: app, note: note).id(note.id).padding(.bottom, 10)
@@ -235,6 +238,9 @@ struct JobStatus: View {
             Text(text).font(.callout).lineLimit(started == nil ? 1 : 2)
                 .accessibilityAddTraits(.updatesFrequently)
             Spacer(minLength: 6)
+            if let journal = app.requestJournals[id] {
+                RequestActivityButton(journal: journal) { app.sheet = .requestDetails(id) }
+            }
             if let started {
                 HStack(spacing: 5) {
                     Image(systemName: "clock")

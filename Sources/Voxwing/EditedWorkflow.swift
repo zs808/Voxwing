@@ -15,19 +15,11 @@ extension Workspace {
             for (index, piece) in edit.pieces.enumerated() where piece.needsText {
                 try Task.checkCancellation()
                 guard !screenLocked, meeting(source.id) == expected, !dirty.contains(source.id) else { throw WorkflowError.edited }
-                var slice = Meeting(title: "", origin: meeting(piece.source)?.origin ?? source.origin)
-                slice.localOnly = expected.localOnly
-                slice.tracks = piece.tracks
-                slice.duration = piece.duration
-                slice.voiceContactIDs = source.voiceContactIDs
-                slice.recordingEdit = edit
-                var segment = piece
-                segment.start = 0
-                slice.recordingEdit?.pieces = [segment]
+                let slice = try transcriptionSlice(source, index: index)
                 busy[source.id] = String(localized: "Transcribing missing audio")
                 let draft: TranscriptDraft
                 do {
-                    draft = try await transcribePiece(slice, owner: source.id, vault: vault, engine: engine, job: job)
+                    draft = try await transcribePiece(slice, owner: source.id, index: index, vault: vault, engine: engine, job: job)
                 } catch IntelligenceFailure.noContent {
                     try Task.checkCancellation()
                     guard meeting(source.id) == expected else { throw WorkflowError.edited }
@@ -39,29 +31,51 @@ extension Workspace {
                 try Task.checkCancellation()
                 guard !screenLocked, meeting(source.id) == expected else { throw WorkflowError.edited }
                 guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
-                change(source.id) { result in
-                    result.appendTranscript(draft.applying(to: slice), at: piece.start)
-                    result.utterances.sort { $0.start < $1.start }
-                    result.recordingEdit?.pieces[index].needsText = false
-                    for warning in draft.warnings { result.warn(warning) }
-                    result.transcriptComplete = result.recordingEdit?.pieces.contains(where: \.needsText) == false &&
-                        result.warnings.isEmpty
-                }
-                guard let updated = meeting(source.id), !dirty.contains(source.id) else { throw WorkflowError.unsaved }
-                expected = updated
+                expected = try commitPiece(draft, slice: slice, source: expected, index: index)
             }
         }
         try await finishEditProcessing(source, expected: expected, job: job, options: options,
                                        engine: recapEngine ?? engine, comparisonEngine: comparisonEngine)
     }
 
-    private func transcribePiece(_ slice: Meeting, owner: UUID, vault: NotebookVault, engine: NotebookIntelligence?,
+    func transcriptionSlice(_ source: Meeting, index: Int) throws -> Meeting {
+        guard let edit = source.recordingEdit, edit.pieces.indices.contains(index), edit.pieces[index].needsText
+        else { throw WorkflowError.edited }
+        var segment = edit.pieces[index]
+        var slice = Meeting(title: "", origin: meeting(segment.source)?.origin ?? source.origin)
+        slice.localOnly = source.localOnly
+        slice.tracks = segment.tracks
+        slice.duration = segment.duration
+        slice.voiceContactIDs = source.voiceContactIDs
+        slice.recordingEdit = edit
+        segment.start = 0
+        slice.recordingEdit?.pieces = [segment]
+        return slice
+    }
+
+    @discardableResult
+    func commitPiece(_ draft: TranscriptDraft, slice: Meeting, source: Meeting, index: Int) throws -> Meeting {
+        guard let edit = source.recordingEdit, edit.pieces.indices.contains(index), edit.pieces[index].needsText,
+              meeting(source.id) == source else { throw WorkflowError.edited }
+        change(source.id) { result in
+            result.appendTranscript(draft.applying(to: slice), at: edit.pieces[index].start)
+            result.utterances.sort { $0.start < $1.start }
+            result.recordingEdit?.pieces[index].needsText = false
+            for warning in draft.warnings { result.warn(warning) }
+            result.transcriptComplete = result.recordingEdit?.pieces.contains(where: \.needsText) == false && result.warnings.isEmpty
+        }
+        guard let updated = meeting(source.id), !dirty.contains(source.id) else { throw WorkflowError.unsaved }
+        requestJournals[source.id]?.committed()
+        return updated
+    }
+
+    private func transcribePiece(_ slice: Meeting, owner: UUID, index: Int, vault: NotebookVault, engine: NotebookIntelligence?,
                                  job: RecordingWorkflow) async throws -> TranscriptDraft {
         let options = job.settings
         if let engine {
             return try await engine.transcribe(slice, vault: vault, clipSize: Double(options.transcriptionSeconds),
                 enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: job.flow.separate,
-                continuePairs: options.continuePairs, progress: progress(owner))
+                continuePairs: options.continuePairs, checkpointOwner: owner, pieceIndex: index, progress: progress(owner))
         }
         return try await localDraft(slice, preferences: options, cues: [])
     }

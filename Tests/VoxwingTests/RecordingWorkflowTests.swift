@@ -5,6 +5,7 @@ import Synchronization
 import Testing
 @testable import FinchAudio
 @testable import FinchEngine
+@testable import FinchIntelligence
 @testable import Voxwing
 
 @MainActor @Suite
@@ -65,6 +66,45 @@ struct RecordingWorkflowTests {
             calls.values.withLock { $0.append("summary") }
             if failSummary { throw IntelligenceFailure.noContent }
             return #"{"overview":"Decision recorded.","items":[]}"#
+        }
+    }
+
+    @Test func failedRetranscriptionKeepsOriginalAudioAndRequestDetails() async throws {
+        try await fixture { app, note, _ in
+            let vault = try #require(app.vault)
+            app.change(note.id) {
+                let speaker = $0.addSpeaker()
+                $0.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Keep this", track: .system)]
+                $0.transcriptComplete = true
+                $0.recap = Recap(overview: "Prior summary")
+            }
+            let original = try #require(app.meeting(note.id))
+            let engine = NotebookIntelligence(config: .init(provider: .openAI, model: "test")) { _, _, _ in
+                let probe = RequestProbe(provider: .openAI, audio: true)
+                probe.response(200)
+                probe.reasoning()
+                probe.usage(["input_tokens": 20, "output_tokens": 10, "output_tokens_details": ["reasoning_tokens": 6]])
+                probe.finish()
+                return "Malformed response"
+            }
+            app.run(note.id, "Test transcription") {
+                _ = try await engine.transcribe(original, vault: vault)
+            }
+            let job = try #require(app.jobs[note.id])
+            await job.value
+            let progress = try #require(try await PendingTranscription.load(note.id, vault: vault))
+            #expect(progress.completed == 0 && progress.total == 1)
+            #expect(app.meeting(note.id) == original)
+            let log = try await RequestJournal.load(note.id, vault: vault)
+            #expect(log.count == 1 && log.first?.error != nil && log.first?.reasoningStarted != nil)
+            #expect(log.first?.total == 30 && log.first?.reasoning == 6 && log.first?.firstText == nil)
+            app.preferences.lifetime = .onTranscript
+            app.applyRetention()
+            #expect(app.meeting(note.id)?.tracks == [.system])
+            #expect(FileManager.default.fileExists(atPath: vault.audio(.system, for: note.id).path))
+            try PendingTranscription.discard(note.id, vault: vault)
+            #expect(!vault.hasPendingTranscript(note.id))
+            #expect(app.meeting(note.id) == original)
         }
     }
 

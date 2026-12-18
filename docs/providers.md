@@ -96,6 +96,12 @@ Leave the separate speech setting off to transcribe with the main audio model. V
 
 ## When a request fails
 
+Voxwing saves each fully validated clip locally. If a clip fails, other clips can finish. Access, quota and rate errors stop new dispatches. Cancel stops queued work and clears the preview. Completed clips survive cancellation and reopening the app.
+
+Choose **Retry unfinished clips** in the meeting to reuse completed clips. You can split eligible failed clips into shorter requests or retry at the original length. A retry can incur charges. The recording, model, endpoint and reference voices must still match. A successful retry finishes transcription only. For edited recordings it resumes the interrupted part. Run the workflow again for remaining parts or a new summary.
+
+Open **More → AI request details** to see timing, status and usage when available. The first response and the first text can be far apart. Voxwing only shows reasoning when the provider signals it. Waiting alone cannot identify a timeout or time spent reasoning. Output tokens already include reasoning tokens.
+
 - **No eligible models** can mean the server omits capabilities. Check the API type, account and model ID. For Codex and Ollama, the catalog must confirm audio support.
 - **Unreadable recap** means the model didn't produce usable structured output. Try a model that follows JSON instructions or use local excerpts.
 - **Unsupported format** often means the chat model accepts text only or the speech model cannot return the requested timing format. Try transcript-only summarization or plain speech output.

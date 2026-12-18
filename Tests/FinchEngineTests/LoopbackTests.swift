@@ -92,6 +92,14 @@ struct LoopbackTests {
         #expect(result == "completed")
         let recap = try await provider.generate(instructions: "", input: "Recap", audioURL: nil, onDelta: nil)
         #expect(recap == "completed")
+        let full = try await provider.generate(instructions: "", input: "JSON complete", audioURL: nil, onDelta: nil)
+        #expect(full == "verified")
+        for (input, error) in [("JSON error", ModelError.apiBalance), ("JSON partial", .outputLimit),
+                               ("JSON missing completion", .invalidResponse)] {
+            await #expect(throws: error) {
+                try await provider.generate(instructions: "", input: input, audioURL: nil, onDelta: nil)
+            }
+        }
         await #expect(throws: ModelError.incomplete) {
             try await provider.generate(instructions: "", input: "Interrupt", audioURL: nil, onDelta: nil)
         }

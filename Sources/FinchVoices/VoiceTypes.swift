@@ -56,7 +56,7 @@ public struct VoiceText: Equatable, Sendable {
     }
 }
 
-public struct VoiceLine: Equatable, Sendable {
+public struct VoiceLine: Equatable, Sendable, Codable {
     public let start: Double
     public let end: Double
     public let text: String

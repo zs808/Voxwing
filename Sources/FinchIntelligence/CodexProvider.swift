@@ -59,7 +59,13 @@ struct CodexProvider {
         let path = configuration.codexPath.isEmpty ? Self.executablePath : Self.resolve(configuration.codexPath)
         guard let path else { throw ModelError.codexUnavailable }
         guard Self.isOfficialBinary(path) else { throw ModelError.codexSignature }
-        return try await CodexProcess().run(executable: path, model: model, operation: operation)
+        let observer = ModelRequest.observe
+        let clips = ModelRequest.clips
+        return try await CodexProcess().run(executable: path, model: model) { session in
+            try ModelRequest.$observe.withValue(observer) {
+                try ModelRequest.$clips.withValue(clips) { try operation(session) }
+            }
+        }
     }
 
     /// npm's codex.js normally spawns a native executable. Launch that binary directly so the
