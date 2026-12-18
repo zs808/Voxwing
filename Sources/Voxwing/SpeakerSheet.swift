@@ -1,6 +1,42 @@
 import FinchEngine
 import SwiftUI
 
+/// Match only a name the user entered or picked in this sheet. Opening a
+/// speaker, receiving a voice suggestion or importing a transcript never merges.
+struct SpeakerMergeSelection {
+    private(set) var automatic: Speaker?
+    private(set) var manual: String?
+    private var separateName: String?
+    var id: String? { manual ?? automatic?.id }
+
+    static func match(_ name: String, for source: Speaker, in note: Meeting, directory: [KnownVoice]) -> Speaker? {
+        guard let key = name.nonEmpty, key != source.name.trimmed, !source.isNoise, !source.isMe else { return nil }
+        let matches = note.speakers.filter { $0.id != source.id && !$0.isNoise && $0.name.trimmed == key }
+        guard matches.count == 1, !matches[0].isMe,
+              directory.lazy.filter({ $0.name.trimmed == key }).prefix(2).count < 2 else { return nil }
+        return matches[0]
+    }
+
+    /// Creating a second contact with this name expresses a different identity.
+    func target(creatingContact: Bool, directory: [KnownVoice]) -> Speaker? {
+        guard let automatic else { return nil }
+        if creatingContact && directory.contains(where: { $0.name.trimmed == automatic.name.trimmed }) { return nil }
+        return automatic
+    }
+
+    mutating func update(_ name: String, for source: Speaker, in note: Meeting, directory: [KnownVoice]) {
+        guard name.trimmed != separateName, manual == nil else { return }
+        separateName = nil
+        automatic = Self.match(name, for: source, in: note, directory: directory)
+    }
+
+    mutating func select(_ id: String?, for name: String) {
+        manual = id
+        automatic = nil
+        separateName = id == nil ? name.trimmed : nil
+    }
+}
+
 struct SpeakerSheet: View {
     let app: Workspace
     let note: Meeting
@@ -22,6 +58,7 @@ struct SpeakerSheet: View {
     private func choose(_ label: String, person: UUID? = nil) {
         name = label
         selectedPerson = person
+        selection.update(label, for: speaker, in: note, directory: app.knownVoices)
     }
     @State private var contact: UUID?
     @State private var department = ""
@@ -37,13 +74,23 @@ struct SpeakerSheet: View {
         return !note.utterances.contains { $0.track == sample.track && $0.speaker != speaker.id &&
             $0.start < end && $0.end > sample.start }
     }
-    @State private var merge: String?
+    @State private var selection = SpeakerMergeSelection()
+    private var merge: String? { selection.manual }
+    private var sameNameTarget: Speaker? {
+        selection.target(creatingContact: remember && contact == nil, directory: app.knownVoices)
+    }
+    private var action: String {
+        if speaker.isNoise { return String(localized: "Restore as speaker") }
+        if merge != nil { return String(localized: "Merge…") }
+        return sameNameTarget == nil ? String(localized: "Save") : String(localized: "Save and merge")
+    }
     @State private var preview = Playback()
     @State private var confirming = false
     @State private var preparing = false
     @State private var prepared: [Float]?
     @State private var preparationMessage = ""
-    private var sample: Utterance? { note.speakerExamples[speaker.id] }
+    private let sample: Utterance?
+    private let mergeLabels: [String: String]
     @State private var evidence: KnownVoice.Evidence?
     private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id) }
     private var vector: [Float]? { prepared }
@@ -55,13 +102,24 @@ struct SpeakerSheet: View {
         self.app = app
         self.note = note
         self.speaker = speaker
+        let examples = note.speakerExamples
+        sample = examples[speaker.id]
+        let candidates = note.speakers.filter { $0.id != speaker.id && !$0.isNoise }
+        let groups = Dictionary(grouping: candidates, by: \.label)
+        var labels: [String: String] = [:]
+        for person in candidates where (groups[person.label]?.count ?? 0) > 1 {
+            let number = String(format: String(localized: "Speaker %@"), "\(person.color + 1)")
+            let time = examples[person.id].map { " · " + ClockText.time($0.start) } ?? ""
+            labels[person.id] = person.label + " · " + number + time
+        }
+        mergeLabels = labels
         activityDetail = SpeakerActivity(note).stats[speaker.id]?.detail
         _name = State(initialValue: speaker.name)
     }
 
     var body: some View {
         EditorSheet(title: speaker.label, icon: speaker.isNoise ? "speaker.slash" : "person.crop.circle",
-                    action: speaker.isNoise ? String(localized: "Restore as speaker") : merge == nil ? String(localized: "Save") : String(localized: "Merge…"),
+                    action: action,
                     enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty), commit: submit) {
             if let sample {
                 HStack(alignment: .top, spacing: 10) {
@@ -111,7 +169,7 @@ struct SpeakerSheet: View {
                           text: Binding(get: { name }, set: { choose($0) })).textFieldStyle(.roundedBorder)
                     .controlSize(.large).accessibilityLabel(String(localized: "Speaker name"))
                     .disabled(contact != nil)
-                let choices = app.nameOptions(for: note)
+                let choices = app.nameOptions(for: note, excluding: speaker.id)
                 if !choices.isEmpty && contact == nil {
                     Menu(String(localized: "Choose a name")) {
                         ForEach(roster.sorted { $0.displayName < $1.displayName }) { person in
@@ -146,7 +204,7 @@ struct SpeakerSheet: View {
                             .onChange(of: contact) { _, id in
                                 replacing = nil
                                 saveReference = true
-                                if let person = app.knownVoices.first(where: { $0.id == id }) { name = person.name }
+                                if let person = app.knownVoices.first(where: { $0.id == id }) { choose(person.name, person: person.id) }
                             }
                             if contact == nil {
                                 TextField(String(localized: "Department (optional)"), text: $department)
@@ -183,10 +241,11 @@ struct SpeakerSheet: View {
             }
             if !speaker.isNoise && note.speakers.contains(where: { $0.id != speaker.id && !$0.isNoise }) {
                 Divider()
-                Picker(String(localized: "Same person as"), selection: $merge) {
+                Picker(sameNameTarget == nil ? String(localized: "Same person as") : String(localized: "Matching speaker"),
+                       selection: Binding(get: { merge ?? sameNameTarget?.id }, set: { selection.select($0, for: name) })) {
                     Text(String(localized: "Keep separate")).tag(String?.none)
                     ForEach(note.speakers.filter { $0.id != speaker.id && !$0.isNoise }) { person in
-                        Text(person.label).tag(Optional(person.id))
+                        Text(mergeLabels[person.id] ?? person.label).tag(Optional(person.id))
                     }
                 }
             }
@@ -207,7 +266,7 @@ struct SpeakerSheet: View {
         }
         .confirmationDialog(String(localized: "Combine these speakers throughout this meeting?"), isPresented: $confirming, titleVisibility: .visible) {
             if let merge {
-                Button(String(format: String(localized: "Merge into %@"), "\(note.label(merge))"), role: .destructive) {
+                Button(String(format: String(localized: "Merge into %@"), mergeLabels[merge] ?? note.label(merge)), role: .destructive) {
                     let affected = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
                     app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
                     if app.meeting(note.id)?.speaker(speaker.id) == nil {
@@ -256,10 +315,11 @@ struct SpeakerSheet: View {
     }
 
     private func save() {
+        let target = sameNameTarget
         if remember {
             guard let vector, !app.screenLocked else { return }
             do {
-                try app.validateSpeaker(speaker, in: note)
+                try app.validateSpeaker(speaker, in: note, name: name, mergingInto: target)
                 var audio: Data?
                 let include = existingReference.map { $0 == replacing } ?? saveReference
                 if include && canSaveReference {
@@ -275,7 +335,7 @@ struct SpeakerSheet: View {
         }
         do {
             try app.confirmSpeaker(speaker, in: note, name: name, selected: remember ? contact : selectedPerson,
-                                   learn: learn ? learningTarget : nil)
+                                   learn: learn ? learningTarget : nil, mergingInto: target)
         }
         catch { app.report(error); return }
         app.sheet = nil

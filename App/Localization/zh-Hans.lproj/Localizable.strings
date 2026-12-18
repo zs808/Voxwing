@@ -281,6 +281,8 @@
 "Keep original passages, questions and commitments. This works offline without an AI model." = "保留原文、问题和承诺。无需 AI 模型即可离线使用。";
 "Keep recording locally. Anything already sent can’t be recalled." = "继续在本地录音。已发送的内容无法撤回。";
 "Keep separate" = "保留为不同说话人";
+"Matching speaker" = "同名合并到";
+"Save and merge" = "保存并合并";
 "Keep the first beta to 50 testers." = "首批内测限 50 人。";
 "Keep the words, decisions and next steps from each call." = "记录每次通话的原话、决议和后续行动。";
 "Keyboard" = "键盘";

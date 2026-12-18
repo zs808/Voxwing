@@ -55,28 +55,51 @@ extension Workspace {
         } catch { report(error) }
     }
 
-    func validateSpeaker(_ speaker: Speaker, in note: Meeting) throws {
+    func validateSpeaker(_ speaker: Speaker, in note: Meeting, name: String, mergingInto target: Speaker?) throws {
         guard !screenLocked, let current = meeting(note.id), current.speaker(speaker.id) == speaker,
               current.utterances == note.utterances, current.tracks == note.tracks,
               current.recordingEdit == note.recordingEdit, current.voiceContactIDs == note.voiceContactIDs,
               current.localOnly == note.localOnly, !speaker.isNoise else { throw WorkflowError.edited }
+        if let target {
+            let match = SpeakerMergeSelection.match(name, for: speaker, in: current, directory: knownVoices)
+            guard match == target else { throw WorkflowError.edited }
+        }
     }
 
     /// Save the human edit first. A missing, weak, or cancelled voice sample
     /// must never undo that edit or change an existing reference recording.
     func confirmSpeaker(_ speaker: Speaker, in note: Meeting, name: String, selected: UUID? = nil,
-                        learn contact: KnownVoice?) throws {
-        try validateSpeaker(speaker, in: note)
-        let example = note.speakerExamples[speaker.id]?.id
+                        learn contact: KnownVoice?, mergingInto target: Speaker? = nil) throws {
+        try validateSpeaker(speaker, in: note, name: name, mergingInto: target)
+        let examples = note.speakerExamples
+        let example = examples[speaker.id]?.id
+        let lines = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
+        let survivor = target?.id ?? speaker.id
         change(note.id) { meeting in
-            meeting.rename(speaker.id, to: name)
+            if let target {
+                // Legacy named groups relied on their longest sample as an
+                // implicit anchor until the first explicit confirmation.
+                if !meeting.tracks.isEmpty, let prior = examples[target.id],
+                   !meeting.utterances.contains(where: {
+                       $0.speaker == target.id && meeting.confirmedVoiceExamples?.contains($0.id) == true
+                   }) {
+                    if meeting.confirmedVoiceExamples == nil { meeting.confirmedVoiceExamples = [] }
+                    meeting.confirmedVoiceExamples?.insert(prior.id)
+                }
+                meeting.mergeSpeaker(speaker.id, into: target.id)
+            } else {
+                meeting.rename(speaker.id, to: name)
+            }
             if !name.trimmed.isEmpty, !note.tracks.isEmpty, let example {
                 if meeting.confirmedVoiceExamples == nil { meeting.confirmedVoiceExamples = [] }
                 meeting.confirmedVoiceExamples?.insert(example)
             }
         }
         guard !dirty.contains(note.id), let saved = meeting(note.id) else { throw WorkflowError.unsaved }
-        let lines = Set(saved.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
+        if let target {
+            vectors[note.id]?[speaker.id] = nil
+            vectors[note.id]?[target.id] = nil
+        }
         retireLearning(in: saved.id, lines: lines, keeping: selected ?? contact?.id, name: name.trimmed)
         guard let contact, contact.name == name.trimmed, canLearnVoice(in: saved), let vault,
               saved.matchingContacts(knownVoices).contains(contact),
@@ -84,14 +107,16 @@ extension Workspace {
         let enhanced = preferences.workflow.voicesEnhanced
         run(saved.id, String(localized: "Learning from your confirmation")) { [self] in
             do {
-                guard let example = EnrollmentClip.example(in: saved, speaker: speaker.id) else { return }
+                // The merged speaker may have a longer sample. Learn only
+                // the original excerpt the user actually had in this sheet.
+                guard let example = EnrollmentClip.example(in: note, speaker: speaker.id) else { return }
                 let samples = try await FileTranscriber(voices: voices).samples(for: saved, vault: vault,
                     excerpts: [example], enhanced: enhanced)
                 let evidence = try await EnrollmentClip.evidence([example], note: saved, vault: vault,
                     enhanced: enhanced, dual: installed.contains(.turnReview))
                 try Task.checkCancellation()
                 guard canLearnVoice(in: saved), let latest = meeting(saved.id), !dirty.contains(saved.id),
-                      latest.utterances == saved.utterances, latest.speaker(speaker.id) == saved.speaker(speaker.id),
+                      latest.utterances == saved.utterances, latest.speaker(survivor) == saved.speaker(survivor),
                       latest.tracks == saved.tracks, latest.recordingEdit == saved.recordingEdit,
                       latest.localOnly == saved.localOnly, latest.voiceContactIDs == saved.voiceContactIDs,
                       let index = knownVoices.firstIndex(of: contact) else { return }
@@ -99,7 +124,7 @@ extension Workspace {
                 let vectors = samples.map(\.vector)
                 let clips = VoiceMatcher.consensus(vectors)?.indices.map { samples[$0].excerpt } ?? []
                 let used = Set(saved.utterances.lazy.filter { line in
-                    line.speaker == speaker.id && clips.contains {
+                    lines.contains(line.id) && line.speaker == survivor && clips.contains {
                         $0.track == line.track && line.start < $0.range.upperBound && line.end > $0.range.lowerBound
                     }
                 }.map(\.id))

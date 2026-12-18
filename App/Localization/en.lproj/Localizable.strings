@@ -281,6 +281,8 @@
 "Keep original passages, questions and commitments. This works offline without an AI model." = "Keep original passages, questions and commitments. This works offline without an AI model.";
 "Keep recording locally. Anything already sent can’t be recalled." = "Keep recording locally. Anything already sent can’t be recalled.";
 "Keep separate" = "Keep separate";
+"Matching speaker" = "Matching speaker";
+"Save and merge" = "Save and merge";
 "Keep the first beta to 50 testers." = "Keep the first beta to 50 testers.";
 "Keep the words, decisions and next steps from each call." = "Keep the words, decisions and next steps from each call.";
 "Keyboard" = "Keyboard";
