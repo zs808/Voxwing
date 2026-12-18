@@ -37,7 +37,8 @@ final class CodexSession {
                 let descriptor = ModelDescriptor(
                     id: id,
                     name: entry["displayName"] as? String ?? id,
-                    supportsAudio: (entry["inputModalities"] as? [String])?.contains("audio")
+                    supportsAudio: (entry["inputModalities"] as? [String])?.contains("audio"),
+                    contextWindow: ModelDescriptor.window(in: entry)
                 )
                 if entry["isDefault"] as? Bool == true { catalog.insert(descriptor, at: 0) }
                 else { catalog.append(descriptor) }

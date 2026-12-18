@@ -100,13 +100,17 @@ A question addressed to a unique invitee just before a reply can suggest a name.
 
 ## Review and export
 
-Use **Summarize** to select a template, provider and optional notes. The default local excerpts use simple phrase matching and can miss commitments, especially across languages. Use a configured model for a written recap. Double-check names, dates, decisions and action owners.
+Use **Summarize** to select a summary style, provider and optional notes. The default local excerpts use simple phrase matching and can miss commitments, especially across languages. Use a configured model for a written recap. Double-check names, dates, decisions and action owners.
 
 In **Summarize meeting**, edit **Meeting title** or check **Let the model title it**. The new title is applied with the completed summary. A title edited separately while the summary is running takes precedence. If the model returns no usable title, Voxwing keeps the current one. Local excerpts support manual editing only.
 
 Enable **Automatically title new meetings** in **Settings → Intelligence → Summaries** to let the recap model replace file names or default recording titles. This is off by default. Existing titles without a known source, custom titles and calendar titles are preserved unless you explicitly choose to replace one. The original audio file keeps its name.
 
-Choose **Let the model choose** under **Settings → Intelligence → Default template** or in the summary sheet. The model selects one of eight built-in formats while writing the summary. A recognized selection appears beside the model name. Long meetings use the final synthesis to choose. If section summaries exceed the available context, excerpts inform the overview and the original action items and citations are kept. Custom instructions only apply when you select **Custom**. Existing saved template choices stay in place.
+Model summaries default to **Freeform**. The model decides what to cover and how to organize it, with an overview and any relevant items linked to the transcript. You can choose a specific template or **Custom** under **Settings → Intelligence → Default summary style**, or change the style for a single meeting in **Summarize**. Custom instructions only apply to **Custom**. The former **Let the model choose** setting now uses **Freeform**. Saved manual choices and past summaries stay intact.
+
+Without audio, Voxwing tries to send the entire transcript and any included notes together. When the model advertises a context window, Voxwing estimates the input size and reserves room for instructions and the reply. If the window is unknown, Voxwing tries the full text first. An explicit context or request size rejection splits the remaining input into smaller sections. Completed sections are reused. Audio requests still follow **Audio per request**.
+
+When sections are needed, the model summarizes them in the selected style and combines them. If the section summaries exceed the available context, Freeform uses excerpts from across the meeting for the overview and keeps the individual items and citations from the sections.
 
 For a longer recording, select **Codex** under **Intelligence** and set **Audio per request** under **Recording transcription**. The default is 5 minutes. With compression enabled, try 15 minutes to reduce the number of independent speaker lists. Turn on **Continue in pairs** to carry context across adjacent clips. Up to five pairs can run at once. Review speaker labels across pairs before merging.
 

@@ -41,11 +41,11 @@ struct ProviderSettings: View {
         .onDisappear { loading?.cancel(); key = "" }
         if provider != .extracts {
             Section(String(localized: "Summaries")) {
-                Picker(String(localized: "Default template"), selection: $app.preferences.template) {
+                Picker(String(localized: "Default summary style"), selection: $app.preferences.template) {
                     ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                 }
                 if app.preferences.template == .automatic {
-                    Hint(String(localized: "The model chooses one of eight built-in templates while writing the summary."))
+                    Hint(String(localized: "The model decides what matters and how to organize the summary based on the conversation."))
                 } else if app.preferences.template == .custom {
                     EditorBox(text: $app.preferences.instructions, hint: String(localized: "What should your recaps focus on?"))
                 }

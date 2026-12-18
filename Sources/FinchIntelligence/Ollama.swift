@@ -25,7 +25,8 @@ extension HTTPProvider {
                 catch ModelError.http(404) { continue }
             }
             guard let capabilities, capabilities.contains("completion") else { continue }
-            catalog.append(ModelDescriptor(id: model.id, name: model.id, supportsAudio: capabilities.contains("audio")))
+            catalog.append(ModelDescriptor(id: model.id, name: model.id, supportsAudio: capabilities.contains("audio"),
+                                           contextWindow: model.window))
         }
         return catalog.sorted { $0.id < $1.id }
     }
@@ -61,7 +62,7 @@ extension HTTPProvider {
         return text
     }
 
-    private func installedModels() async throws -> [(id: String, capabilities: [String]?)] {
+    private func installedModels() async throws -> [(id: String, capabilities: [String]?, window: Int?)] {
         let response = try await perform(request(path: "api/tags"))
         guard let models = response["models"] as? [[String: Any]] else { throw ModelError.invalidResponse }
         var seen = Set<String>()
@@ -70,7 +71,7 @@ extension HTTPProvider {
                   !id.isEmpty, !Self.isCloudAlias(id), !Self.isCloudAlias(model["name"] as? String ?? ""),
                   (model["size"] as? Int ?? 0) > 0, (model["digest"] as? String)?.isEmpty == false,
                   seen.insert(id).inserted else { return nil }
-            return (id, model["capabilities"] as? [String])
+            return (id, model["capabilities"] as? [String], ModelDescriptor.window(in: model))
         }
     }
 

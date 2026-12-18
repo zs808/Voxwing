@@ -90,6 +90,7 @@
 "Bookmarks" = "Bookmarks";
 "Brainstorm" = "Brainstorm";
 "Bringing the discussion together" = "Bringing the discussion together";
+"Summarizing the full transcript" = "Summarizing the full transcript";
 "Browse…" = "Browse…";
 "Build handoff" = "Build handoff";
 "Calendar" = "Calendar";
@@ -174,7 +175,7 @@
 "Dark" = "Dark";
 "Data sharing" = "Data sharing";
 "Decisions" = "Decisions";
-"Default template" = "Default template";
+"Default summary style" = "Default summary style";
 "Delete Audio…" = "Delete Audio…";
 "Delete Meeting…" = "Delete Meeting…";
 "Delete audio" = "Delete audio";
@@ -594,7 +595,7 @@
 "Tag" = "Tag";
 "Tags" = "Tags";
 "Tasks from unarchived meeting summaries appear here." = "Tasks from unarchived meeting summaries appear here.";
-"Template" = "Template";
+"Summary style" = "Summary style";
 "Test the build once [[p1]] shares it." = "Test the build once [[p1]] shares it.";
 "Text only" = "Text only";
 "Text" = "Text";
@@ -945,8 +946,8 @@
 "Audio is sent for transcription. No recap will be requested." = "Audio is sent for transcription. No recap will be requested.";
 "Model merging is skipped without live speaker labels or a full transcription." = "Model merging is skipped without live speaker labels or a full transcription.";
 "Summarize imported text" = "Summarize imported text";
-"Let the model choose" = "Let the model choose";
-"The model chooses one of eight built-in templates while writing the summary." = "The model chooses one of eight built-in templates while writing the summary.";
+"Let the model choose" = "Freeform";
+"The model decides what matters and how to organize the summary based on the conversation." = "The model decides what matters and how to organize the summary based on the conversation.";
 "Recording transcription" = "Recording transcription";
 "1 minute" = "1 minute";
 "%@ minutes" = "%@ minutes";

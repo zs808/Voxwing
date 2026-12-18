@@ -12,7 +12,7 @@ struct HTTPProviderTests {
                 return (Data("""
                 {"data":[
                     {"id":"text","architecture":{"input_modalities":["text"]}},
-                    {"id":"vendor/custom","name":"Voice","architecture":{"input_modalities":["audio","text"]}},
+                    {"id":"vendor/custom","name":"Voice","context_length":131072,"architecture":{"input_modalities":["audio","text"]}},
                     {"id":"image","architecture":{"output_modalities":["image"]}},
                     {"id":"unknown"},
                     {"id":"text"}
@@ -37,6 +37,7 @@ struct HTTPProviderTests {
         #expect(models.map(\.id) == ["text", "unknown", "vendor/custom"])
         #expect(models.map(\.supportsAudio) == [false, nil, true])
         #expect(models.last?.name == "Voice")
+        #expect(models.map(\.contextWindow) == [nil, nil, 131_072])
         let url = try makeClip()
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try await client.generate(instructions: "Analyze.", input: "Clip", audioURL: url)
@@ -94,6 +95,10 @@ struct HTTPProviderTests {
             (307, .chatCompletions, "", .http(307)),
             (429, .chatCompletions, "", .http(429)),
             (400, .responses, #"{"error":{"code":"context_length_exceeded","message":"private"}}"#, .contextExceeded),
+            (400, .chatCompletions, #"{"error":"input length exceeds the context window"}"#, .contextExceeded),
+            (400, .responses, #"{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, you requested 9700 tokens."}}"#, .contextExceeded),
+            (400, .responses, #"{"error":{"message":"max_tokens exceeds the context window"}}"#, .http(400)),
+            (400, .responses, #"{"error":{"param":"max_output_tokens","code":"context_length_exceeded"}}"#, .http(400)),
             (200, .responses, #"{"status":"incomplete","output_text":"private"}"#, .incomplete),
             (200, .responses, #"{"output":[{"type":"message","content":[{"type":"refusal","refusal":"private"}]}]}"#, .refused),
             (200, .chatCompletions, #"{"choices":[{"finish_reason":"length","message":{"content":"private"}}]}"#, .incomplete),

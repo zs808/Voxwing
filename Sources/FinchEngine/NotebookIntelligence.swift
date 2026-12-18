@@ -12,6 +12,7 @@ public enum Disclosure: String, Codable, CaseIterable, Sendable {
 }
 
 public enum NoteTemplate: String, CaseIterable, Codable, Identifiable, Sendable {
+    // Keep the persisted key so existing automatic preferences use the freeform style.
     case automatic = "Let the model choose"
     case general = "Meeting"
     case standup = "Stand-up"
@@ -23,22 +24,10 @@ public enum NoteTemplate: String, CaseIterable, Codable, Identifiable, Sendable 
     case sales = "Customer call"
     case custom = "Custom"
     public var id: String { rawValue }
-    static var builtIns: [Self] { allCases.filter { $0 != .automatic && $0 != .custom } }
-
-    static func reported(_ name: String?) -> Self? {
-        guard let name else { return nil }
-        return builtIns.first { $0.rawValue.caseInsensitiveCompare(name.trimmed) == .orderedSame }
-    }
 
     var focus: String {
         switch self {
-        case .automatic:
-            """
-            Choose one template for the entire meeting based on the main purpose, not a passing topic.
-            Use Meeting for mixed or unclear discussions. Apply the chosen focus to the overview and items.
-            Report the exact English template key in the top-level "template" field. Do not discuss your choice.
-            \(Self.builtIns.map { "- \($0.rawValue): \($0.focus)" }.joined(separator: "\n"))
-            """
+        case .automatic: "Summarize the conversation. Decide what matters and how to organize it from the content itself."
         case .general: "Lead with outcomes, decisions and commitments."
         case .standup: "Organize progress, next steps and blockers by speaker."
         case .oneOnOne: "Capture feedback, support requests, goals and follow-ups."
@@ -61,7 +50,7 @@ public struct RecapOptions: Sendable {
     public var clipSize: Double
     public var generateTitle: Bool
 
-    public init(mode: Disclosure, template: NoteTemplate = .general, custom: String = "",
+    public init(mode: Disclosure, template: NoteTemplate = .automatic, custom: String = "",
                 language: String = "", includeNotes: Bool = false, clipSize: Double = 300,
                 generateTitle: Bool = false) {
         self.mode = mode
@@ -90,7 +79,8 @@ public struct NotebookIntelligence: Sendable {
     public typealias Progress = @Sendable (String) async -> Void
     typealias Generate = @Sendable (String, String, URL?) async throws -> String
     let config: ModelConfiguration
-    let generate: Generate
+    private(set) var generate: Generate
+    private let textClient: ModelClient?
     let references: [KnownVoice]
     typealias AudioRequest = @Sendable (String, String, URL, Bool, ModelClient.AnswerDelta?) async throws -> String
     private let audioRequest: AudioRequest
@@ -101,6 +91,7 @@ public struct NotebookIntelligence: Sendable {
     typealias VoiceRequest = @Sendable (String, String, URL, @escaping ModelClient.PhaseHandler) async throws -> String
     let voiceRequest: VoiceRequest
     private var onDevice: Bool { config.provider.isLocal }
+    // Audio reference snippets and Q&A retain their original character limits.
     private var limit: Int {
         switch config.provider {
         case .apple: 4_800
@@ -114,6 +105,7 @@ public struct NotebookIntelligence: Sendable {
 
     public init(config: ModelConfiguration, uploadKbps: Int? = nil, references: [KnownVoice] = []) {
         let client = ModelClient(configuration: config)
+        self.textClient = config.provider == .codex ? client : nil
         self.config = config
         self.references = references
         canSendLongClips = config.provider == .codex && uploadKbps != nil && AudioCompression.lame != nil
@@ -160,6 +152,7 @@ public struct NotebookIntelligence: Sendable {
 
     init(config: ModelConfiguration, references: [KnownVoice] = [], audioRequest: AudioRequest? = nil,
          voiceRequest: VoiceRequest? = nil, pairRequest: PairRequest? = nil, generate: @escaping Generate) {
+        self.textClient = nil
         self.config = config
         self.references = references
         self.pairRequest = pairRequest
@@ -209,30 +202,37 @@ public struct NotebookIntelligence: Sendable {
                           progress: Progress = { _ in }) async throws -> Recap {
         try authorize([source], mode: options.mode)
         let meeting = source.recapSource
-        let noteLines = options.includeNotes && !meeting.notes.trimmed.isEmpty ? ["User notes:\n" + meeting.notes] : []
+        let notes = options.includeNotes && !meeting.notes.trimmed.isEmpty
+            ? [RecapText.Row(line: nil, prefix: "User notes:\n", body: meeting.notes)] : []
         let language = options.language.nonEmpty.map { "Write in \($0.prefix(80))." } ?? "Use the meeting's language."
-        let automatic = options.template == .automatic
-        func prompt(_ style: NoteTemplate, title: Bool = false) -> String {
-            let template = style.focus + (style == .custom ? " " + options.custom.prefix(1200) : "")
-            let key = style == .automatic ? #""template":"<chosen English template key>","# : ""
+        let freeform = options.template == .automatic
+        func prompt(title: Bool = false) -> String {
+            let focus = options.template.focus + (options.template == .custom ? " " + options.custom.prefix(1200) : "")
             let titleKey = title ? #""title":"<meeting topic>","# : ""
             let titleRule = title ? """
             Give the whole meeting a short, specific title in the summary language, ideally 4–12 words or 8–24 Chinese characters.
             Name the main topic or outcome. Omit speaker codes, personal names, formatting, and prefixes. If unclear, omit title.
             """ : ""
-            return """
-            \(Self.rules)
-            \(template) \(language)
-            \(titleRule)
+            let guidance = freeform ? """
+            Use only the item kinds that fit the evidence. The items array may be empty.
+            A decision requires explicit agreement. Include owners and deadlines only when stated.
+            """ : """
             Write a concise meeting record in natural prose. Explain the main issue, outcome and remaining obstacle
             in the overview. Synthesize across speakers. Remove filler, repetition, false starts and small talk.
             Use "decision" only for an explicit agreement or final choice, never a causal statement or a proposal.
             For each "action", state the concrete deliverable. Include owner and due date only if explicitly assigned.
             Use "question" only for material issues that still need an answer. Omit rhetorical or resolved questions.
             Describe a risk's impact and any agreed mitigation. Preserve exact technical terms, amounts and constraints.
-            Do not infer identities from roles or merge speaker codes. Never repeat the overview as a list item.
+            Never repeat the overview as a list item.
+            """
+            return """
+            \(Self.rules)
+            \(focus) \(language)
+            \(titleRule)
+            \(guidance)
+            Do not infer identities from roles or merge speaker codes.
             Return only JSON with this shape:
-            {\(key)\(titleKey)"overview":"A brief, concrete recap.","items":[{"kind":"action","body":"Send the map","owner":null,"line":2,"due":"Friday"}]}
+            {\(titleKey)"overview":"<summary>","items":[{"kind":"<kind>","body":"<text>","owner":null,"line":null,"due":null}]}
             Kinds: decision, action, question, topic, risk. Use only material points. An owner must be an existing
             speaker code from the supplied lines, or null when unclear. Use [[pN]] in prose, replacing pN with the
             exact speaker code from the transcript. Codes may have gaps. Do not renumber or infer missing codes.
@@ -240,23 +240,31 @@ public struct NotebookIntelligence: Sendable {
             Cite the supporting line number, not a time. If unsupported by a line, use null. Omit unknown due dates.
             """
         }
-        let instructions = prompt(options.template, title: options.generateTitle)
+        let instructions = prompt(title: options.generateTitle)
         let sources = meeting.utterances.enumerated().map { n, segment in
-            "\(n + 1) \(segment.speaker) \(ClockText.time(segment.start)) \(segment.text)"
+            RecapText.Row(line: n + 1, prefix: "\(n + 1) \(segment.speaker) \(ClockText.time(segment.start)) ", body: segment.text)
+        }
+        let sectionPrompt = prompt() + "\nThis is one section. Retain the context and evidence needed for the final summary."
+        if options.mode != .audio {
+            guard !sources.isEmpty || !notes.isEmpty else { throw IntelligenceFailure.noContent }
+            var engine = self
+            let client = try await textClient?.preparingTextRecap()
+            if let client {
+                engine.generate = { rules, input, _ in try await client.generate(instructions: rules, input: input) }
+            }
+            var recap = try await engine.summarizeText(sources + notes, meeting: meeting, instructions: instructions,
+                                                      section: sectionPrompt, window: client?.textContextWindow ?? config.contextWindow,
+                                                      freeform: freeform, title: options.generateTitle, progress: progress)
+            recap.includesNotes = !notes.isEmpty
+            return recap
         }
         var pieces: [Recap] = []
-        let rows: [(Int?, String)] = options.mode == .audio ? [] : sources.enumerated().map { ($0.offset + 1, $0.element) }
-        let text = Self.recapChunks(rows + noteLines.map { (nil, $0) }, maxCharacters: limit)
-        var partCount = text.count
-        // Decide once from the combined evidence, without a separate classification request.
-        let sectionPrompt = automatic
-            ? prompt(.general) + "\nPreserve the purpose, discussion format and distinguishing details for later synthesis."
-            : prompt(options.template)
-        if options.mode == .audio {
-            guard !audio.isEmpty else { throw IntelligenceFailure.noAudio }
-            let length = try audio.map(AudioFiles.duration).max() ?? 0
-            let ranges = AudioFiles.ranges(duration: length, maximum: config.provider == .ollama ? 30 : options.clipSize)
-            partCount += ranges.count
+        let text = Self.recapChunks(notes.map { (nil, $0.text) }, maxCharacters: limit)
+        guard !audio.isEmpty else { throw IntelligenceFailure.noAudio }
+        let length = try audio.map(AudioFiles.duration).max() ?? 0
+        let ranges = AudioFiles.ranges(duration: length, maximum: config.provider == .ollama ? 30 : options.clipSize)
+        let partCount = text.count + ranges.count
+        do {
             let scratch = FileManager.default.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
             try NotebookVault.makePrivate(scratch)
             defer { try? FileManager.default.removeItem(at: scratch) }
@@ -267,21 +275,21 @@ public struct NotebookIntelligence: Sendable {
                 defer { try? FileManager.default.removeItem(at: clip) }
                 try AudioFiles.mix(audio, start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
                 let lines = meeting.utterances.indices.filter { range.contains(meeting.utterances[$0].start) }
-                let context = Self.recapChunks(lines.map { ($0 + 1, sources[$0]) }, maxCharacters: limit).first
+                let context = Self.recapChunks(lines.map { ($0 + 1, sources[$0].text) }, maxCharacters: limit).first
                 let prompt = """
                 Use this audio clip starting at \(ClockText.time(range.lowerBound)). The transcript may have errors.
                 \(context?.text ?? "")
                 """
                 pieces.append(try await part(instructions: partCount > 1 ? sectionPrompt : instructions, input: prompt,
                                              audio: clip, meeting: meeting, lines: context?.lines ?? [],
-                                             automatic: automatic && partCount == 1, title: options.generateTitle && partCount == 1))
+                                             title: options.generateTitle && partCount == 1))
             }
         }
         for (index, chunk) in text.enumerated() {
             try Task.checkCancellation()
             await progress(String(format: String(localized: "Reviewing part %@ of %@"), "\(index + 1)", "\(text.count)"))
             pieces.append(try await part(instructions: partCount > 1 ? sectionPrompt : instructions, input: chunk.text,
-                                         audio: nil, meeting: meeting, lines: chunk.lines, automatic: automatic && partCount == 1,
+                                         audio: nil, meeting: meeting, lines: chunk.lines,
                                          title: options.generateTitle && partCount == 1))
         }
         guard !pieces.isEmpty else { throw IntelligenceFailure.noContent }
@@ -290,22 +298,56 @@ public struct NotebookIntelligence: Sendable {
         else {
             try Task.checkCancellation()
             await progress(String(localized: "Bringing the discussion together"))
-            result = try await combine(pieces, meeting: meeting, instructions: instructions, automatic: automatic,
+            result = try await combine(pieces, meeting: meeting, instructions: instructions, freeform: freeform,
                                        title: options.generateTitle)
         }
-        result.includesNotes = !noteLines.isEmpty
+        result.includesNotes = !notes.isEmpty
         return result
     }
 
+    private func summarizeText(_ rows: [RecapText.Row], meeting: Meeting, instructions: String, section: String,
+                               window: Int?, freeform: Bool, title: Bool, progress: Progress) async throws -> Recap {
+        var budget = try RecapText.budget(window: window, instructions: instructions, section: section)
+        var pending = Array(RecapText.batches(rows, budget: budget).reversed())
+        guard !pending.isEmpty else { throw IntelligenceFailure.noContent }
+        var pieces: [Recap] = []
+        while let batch = pending.popLast() {
+            try Task.checkCancellation()
+            let whole = pending.isEmpty && pieces.isEmpty
+            let input = batch.text
+            if whole {
+                await progress(String(localized: "Summarizing the full transcript"))
+            } else {
+                await progress(String(format: String(localized: "Reviewing part %@ of %@"),
+                                      "\(pieces.count + 1)", "\(pieces.count + 1 + pending.count)"))
+            }
+            do {
+                let recap = try await part(instructions: whole ? instructions : section, input: input, audio: nil,
+                                           meeting: meeting, lines: batch.lines, title: whole && title)
+                if whole { return recap }
+                pieces.append(recap)
+            } catch {
+                budget = try RecapText.reducedBudget(after: error, input: input, budget: budget)
+                let remaining = batch.rows + pending.reversed().flatMap(\.rows)
+                pending = Array(RecapText.batches(remaining, budget: budget).reversed())
+            }
+        }
+        try Task.checkCancellation()
+        await progress(String(localized: "Bringing the discussion together"))
+        return try await combine(pieces, meeting: meeting, instructions: instructions, freeform: freeform,
+                                 title: title, textBudget: budget)
+    }
+
     private func part(instructions: String, input: String, audio: URL?, meeting: Meeting, lines: Set<Int>,
-                      automatic: Bool, title: Bool) async throws -> Recap {
+                      title: Bool) async throws -> Recap {
         let response = try await generate(instructions, input, audio)
         try Task.checkCancellation()
         return try RecapDecoder.decode(response, meeting: meeting, permittedLines: lines, model: engineName,
-                                       automatic: automatic, title: title)
+                                       title: title)
     }
 
-    private func combine(_ parts: [Recap], meeting: Meeting, instructions: String, automatic: Bool, title: Bool) async throws -> Recap {
+    private func combine(_ parts: [Recap], meeting: Meeting, instructions: String, freeform: Bool, title: Bool,
+                         textBudget: Int? = nil) async throws -> Recap {
         let indices = Dictionary(uniqueKeysWithValues: meeting.utterances.enumerated().map { ($1.id, $0 + 1) })
         let rows = parts.enumerated().map { index, part in
             var lines = ["Section \(index + 1). \(part.overview)"]
@@ -315,42 +357,54 @@ public struct NotebookIntelligence: Sendable {
             }
             return lines.joined(separator: "\n")
         }
-        let chunks = Self.split(rows, maxCharacters: limit)
-        if chunks.count == 1 {
+        let input = rows.joined(separator: "\n")
+        var budget = textBudget ?? limit
+        let size = textBudget == nil ? input.count : RecapText.tokens(input)
+        if size <= budget {
             let allowed = Set(parts.flatMap(\.items).compactMap { $0.citation.flatMap { indices[$0] } })
-            let merged = try await part(instructions: instructions + """
+            do {
+                let merged = try await part(instructions: instructions + """
 
-                Combine all sections chronologically into one meeting record. Each item starts with its original
-                line number or ? if unavailable, then owner code, kind and details. Keep the original evidence
-                number. Remove duplicate items and resolved questions, reconcile later corrections, and preserve
-                distinct commitments and deadlines. Never invent a conclusion to resolve conflicting statements.
-                """,
-                                        input: chunks[0], audio: nil, meeting: meeting, lines: allowed, automatic: automatic,
-                                        title: title)
-            if !merged.items.isEmpty { return merged }
-            var withSources = merged
-            withSources.items = Self.uniqueItems(parts)
-            return withSources
+                    Combine all sections into one meeting record. The input is chronological. Each item starts with its original
+                    line number or ? if unavailable, then owner code, kind and details. Keep the original evidence
+                    number. Remove duplicate items and resolved questions, reconcile later corrections, and preserve
+                    distinct commitments and deadlines. Never invent a conclusion to resolve conflicting statements.
+                    """, input: input, audio: nil, meeting: meeting, lines: allowed, title: title)
+                if freeform || !merged.items.isEmpty { return merged }
+                var withSources = merged
+                withSources.items = Self.uniqueItems(parts)
+                return withSources
+            } catch {
+                guard textBudget != nil else { throw error }
+                budget = try RecapText.reducedBudget(after: error, input: input, budget: budget)
+            }
         }
 
-        if automatic || title {
+        if freeform || title {
             // Fit excerpts from across the meeting into one final request. The model
             // can style the overview but must not drop actions from omitted evidence.
-            let count = min(rows.count, limit / 80)
-            let width = limit / count - 1
-            let excerpts = (0..<count).map { index in
-                let row = rows[index * (rows.count - 1) / max(count - 1, 1)]
-                return String(row.prefix(width))
-            }
-            var result = try await part(instructions: instructions + """
+            while true {
+                try Task.checkCancellation()
+                let count = min(rows.count, max(1, budget / 80))
+                let width = budget / count - 1
+                let excerpts = (0..<count).map { index in
+                    let row = rows[index * (rows.count - 1) / max(count - 1, 1)]
+                    return String(row.prefix(width))
+                }.joined(separator: "\n")
+                do {
+                    var result = try await part(instructions: instructions + """
 
-                Apply the requested format and write an overview from these chronological section excerpts.
-                Excerpts can be incomplete. Do not infer missing outcomes. Return an empty items array.
-                """, input: excerpts.joined(separator: "\n"), audio: nil, meeting: meeting, lines: [],
-                                    automatic: automatic, title: title)
-            result.items = Self.uniqueItems(parts)
-            if result.overview.isEmpty { result.overview = parts.map(\.overview).joined(separator: "\n\n") }
-            return result
+                        Write an overview from these chronological section excerpts.
+                        Excerpts can be incomplete. Do not infer missing outcomes. Return an empty items array.
+                        """, input: excerpts, audio: nil, meeting: meeting, lines: [], title: title)
+                    result.items = Self.uniqueItems(parts)
+                    if result.overview.isEmpty { result.overview = parts.map(\.overview).joined(separator: "\n\n") }
+                    return result
+                } catch {
+                    guard textBudget != nil else { throw error }
+                    budget = try RecapText.reducedBudget(after: error, input: excerpts, budget: budget)
+                }
+            }
         }
 
         // For a fixed template each section has already been styled.

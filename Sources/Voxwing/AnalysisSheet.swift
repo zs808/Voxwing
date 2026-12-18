@@ -96,7 +96,7 @@ struct AnalysisSheet: View {
                     Button(String(localized: "Set up…")) { app.sheet = .settings(.intelligence) }.buttonStyle(.link)
                 }
                 if !transcribe && provider != .extracts {
-                    Picker(String(localized: "Template"), selection: $choice.template) {
+                    Picker(String(localized: "Summary style"), selection: $choice.template) {
                         ForEach(NoteTemplate.allCases) { Text(NSLocalizedString($0.rawValue, comment: "")).tag($0) }
                     }
                     if provider.supportsAudio && !note.tracks.isEmpty {

@@ -90,6 +90,7 @@
 "Bookmarks" = "书签";
 "Brainstorm" = "头脑风暴";
 "Bringing the discussion together" = "正在汇总讨论内容";
+"Summarizing the full transcript" = "正在整理完整会议内容";
 "Browse…" = "浏览…";
 "Build handoff" = "交付安装包";
 "Calendar" = "日历";
@@ -174,7 +175,7 @@
 "Dark" = "深色";
 "Data sharing" = "数据共享";
 "Decisions" = "决议";
-"Default template" = "默认模板";
+"Default summary style" = "默认整理方式";
 "Delete Audio…" = "删除录音…";
 "Delete Meeting…" = "删除会议…";
 "Delete audio" = "删除录音";
@@ -594,7 +595,7 @@
 "Tag" = "标签";
 "Tags" = "标签";
 "Tasks from unarchived meeting summaries appear here." = "未归档会议纪要中的任务会显示在这里。";
-"Template" = "模板";
+"Summary style" = "整理方式";
 "Test the build once [[p1]] shares it." = "收到 [[p1]] 分享的安装包后测试。";
 "Text only" = "仅文本";
 "Text" = "文本";
@@ -945,8 +946,8 @@
 "Audio is sent for transcription. No recap will be requested." = "发送音频进行转写，不生成纪要。";
 "Model merging is skipped without live speaker labels or a full transcription." = "未开启实时说话人分离时，需选择完整转写才能用音频模型合并说话人。";
 "Summarize imported text" = "为导入的文本生成总结";
-"Let the model choose" = "由模型自动选择";
-"The model chooses one of eight built-in templates while writing the summary." = "生成纪要时，模型根据会议内容从 8 种内置模板中选择一种。";
+"Let the model choose" = "由模型自由整理";
+"The model decides what matters and how to organize the summary based on the conversation." = "模型根据会议内容自行判断重点和组织方式，无需套用固定模板。";
 "Recording transcription" = "录音转写";
 "1 minute" = "1 分钟";
 "%@ minutes" = "%@ 分钟";

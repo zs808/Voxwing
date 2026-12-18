@@ -19,7 +19,7 @@ struct RecapTitleTests {
                                                                     language: "中文", generateTitle: enabled))
         #expect(calls.withLock { $0 } == 1)
         #expect(recap.proposedTitle == (enabled ? "版本发布安排" : nil))
-        #expect(recap.automaticTemplate == NoteTemplate.project.rawValue)
+        #expect(recap.automaticTemplate == nil)
         #expect(recap.overview == "周五发布")
     }
 
@@ -28,7 +28,7 @@ struct RecapTitleTests {
         let input = String(repeating: "Sam: The launch plan is ready for Friday.\n", count: 280)
         let note = try TextImport.parse(input, title: "Recording", extension: "txt")
         let calls = Mutex<[Bool]>([])
-        let engine = NotebookIntelligence(config: .init(provider: .ollama, model: "fixture")) { rules, _, _ in
+        let engine = NotebookIntelligence(config: .init(provider: .ollama, model: "fixture", contextWindow: 4096)) { rules, _, _ in
             let final = rules.contains("Combine all sections")
             #expect(rules.contains(#""title":"#) == final)
             calls.withLock { $0.append(final) }

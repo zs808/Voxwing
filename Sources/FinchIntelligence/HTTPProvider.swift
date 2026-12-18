@@ -95,7 +95,8 @@ struct HTTPProvider {
             if let output, !output.contains("text") && !(speech && output.contains("transcription")) { return nil }
             let input = (architecture?["input_modalities"] ?? entry["input_modalities"]) as? [String]
             let audio = dedicated ? true : input?.contains("audio") ?? knownAudioSupport(id)
-            return ModelDescriptor(id: id, name: entry["name"] as? String ?? id, supportsAudio: audio)
+            return ModelDescriptor(id: id, name: entry["name"] as? String ?? id, supportsAudio: audio,
+                                   contextWindow: ModelDescriptor.window(in: entry))
         }.sorted { $0.id < $1.id }
     }
 
@@ -170,9 +171,18 @@ struct HTTPProvider {
                let code = error["code"] as? String, ["credit_balance_exhausted", "insufficient_quota"].contains(code) {
                 throw ModelError.apiBalance
             }
-            if status == 400, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let error = body["error"] as? [String: Any], error["code"] as? String == "context_length_exceeded" {
-                throw ModelError.contextExceeded
+            if status == 400, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let error = body["error"] as? [String: Any]
+                let message = (error?["message"] as? String ?? body["error"] as? String ?? "").lowercased()
+                let param = error?["param"] as? String ?? ""
+                let outputOnly = ["max_tokens", "max_output_tokens", "max_completion_tokens", "output length"]
+                    .contains { (key: String) in message.hasPrefix(key) || param == key }
+                let inputOverflow = (message.contains("input") || message.contains("prompt") || message.contains("messages")) &&
+                    message.contains("exceed") && message.contains("context")
+                let overWindow = message.contains("maximum context length") && message.contains("you requested")
+                if !outputOnly && (error?["code"] as? String == "context_length_exceeded" || inputOverflow || overWindow) {
+                    throw ModelError.contextExceeded
+                }
             }
             throw ModelError.http(status)
         }

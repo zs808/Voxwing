@@ -152,11 +152,12 @@ struct CodexTests {
         let rpc = ScriptedCodex([
             ["data": [["model": "text", "displayName": "Text", "inputModalities": ["text"]]], "nextCursor": "cursor"],
             ["data": [["model": "gpt-6.3-astra", "displayName": "Astra", "inputModalities": ["text", "audio"],
-                       "isDefault": true]]],
+                       "contextWindow": 272_000, "maxContextWindow": 872_000, "isDefault": true]]],
         ])
         let catalog = try rpc.session.models()
         #expect(catalog.map(\.id) == ["gpt-6.3-astra", "text"])
         #expect(catalog.map(\.supportsAudio) == [true, false])
+        #expect(catalog.map(\.contextWindow) == [272_000, nil])
         #expect(rpc.sent.last?["cursor"] as? String == "cursor")
     }
 

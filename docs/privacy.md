@@ -36,7 +36,7 @@ A meeting marked **Private** is excluded from cloud and agent requests. Local AP
 | Transcribe | Clips of each selected audio track. Multimodal chat models also receive transcription instructions. |
 | Live captions | Short clips from each selected track as speech arrives. Selecting a full pass sends that audio again after recording. |
 | Optional Codex voice matching | Each applicable transcription request includes the selected numbered reference recordings, up to six. The audio contains audible words that may identify someone. Contact names, departments and local vectors are excluded from the matching request. Reference audio is excluded from recap requests. |
-| Summarize | Transcript text with speaker codes and timestamps, template, language and custom instructions. Audio and personal notes can be included explicitly. Long meetings may require multiple calls, including a final synthesis of earlier answers. |
+| Summarize | Transcript text with speaker codes and timestamps, language, and any explicitly selected template or custom instructions. Audio and personal notes can be included explicitly. Long meetings may require multiple calls, including a final synthesis of earlier answers. |
 | Ask | Question, selected titles and dates, eligible summaries, speaker names and transcripts. Notes are optional. Summaries generated from personal notes are withheld when notes are excluded. Audio is excluded. |
 
 Saving a reference does not select it for upload. Select contacts and confirm each import or recording separately. Changing the directory or turning off voice suggestions stops pending requests that use references. Local rematching uses the saved tracks on this Mac.

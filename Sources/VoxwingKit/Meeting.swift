@@ -125,6 +125,7 @@ public struct Recap: Codable, Equatable, Sendable {
     public var overview: String
     public var items: [RecapItem]
     public var generatedBy: String
+    /// Previously saved summaries can still display the style chosen by older versions.
     public var automaticTemplate: String?
     /// Transient suggestion. The caller decides whether to apply it when the recap is saved.
     public var proposedTitle: String?

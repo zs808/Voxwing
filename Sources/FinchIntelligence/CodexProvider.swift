@@ -16,9 +16,12 @@ struct CodexProvider {
     }
 
     func generate(instructions: String, input: String, audio: AudioClip?, references: [AudioClip] = [],
+                  preparedTextModel: ModelDescriptor? = nil,
                   onPhase: ModelClient.PhaseHandler? = nil,
                   onDelta: ModelClient.AnswerDelta? = nil) async throws -> String {
-        let selected = try await selectModel(audio: audio != nil)
+        let selected: ModelDescriptor
+        if audio == nil, let preparedTextModel { selected = preparedTextModel }
+        else { selected = try await selectModel(audio: audio != nil) }
         return try await withSession(model: selected) { session in
             try session.generate(model: selected.id, instructions: instructions, input: input, audio: audio,
                                  references: references, onDelta: onDelta, onPhase: onPhase)
@@ -36,7 +39,7 @@ struct CodexProvider {
         }
     }
 
-    private func selectModel(audio: Bool) async throws -> ModelDescriptor {
+    func selectModel(audio: Bool) async throws -> ModelDescriptor {
         let requested = configuration.model
         let catalog = try await withSession { try $0.models(includeHidden: !requested.isEmpty) }
         let selected = requested.isEmpty ? catalog.first : catalog.first { $0.id == requested }

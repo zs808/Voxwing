@@ -45,12 +45,18 @@ enum Writer: String, Codable, CaseIterable, Identifiable {
 }
 
 struct Endpoint: Codable, Equatable, Sendable {
-    var model = "" { didSet { if oldValue != model { supportsAudio = nil } } }
-    var api: ModelAPI = .chatCompletions { didSet { if oldValue != api { supportsAudio = nil } } }
-    var baseURL = "" { didSet { if oldValue != baseURL { supportsAudio = nil } } }
-    var codexPath = "" { didSet { if oldValue != codexPath { supportsAudio = nil } } }
+    var model = "" { didSet { if oldValue != model { clearMetadata() } } }
+    var api: ModelAPI = .chatCompletions { didSet { if oldValue != api { clearMetadata() } } }
+    var baseURL = "" { didSet { if oldValue != baseURL { clearMetadata() } } }
+    var codexPath = "" { didSet { if oldValue != codexPath { clearMetadata() } } }
     var speech: SpeechAPI?
     var supportsAudio: Bool?
+    var contextWindow: Int?
+
+    private mutating func clearMetadata() {
+        supportsAudio = nil
+        contextWindow = nil
+    }
 
     var acceptsAudio: Bool { supportsAudio != false && model.nonEmpty != nil }
     var canTranscribe: Bool { speech != nil ? speech?.model.nonEmpty != nil : acceptsAudio }
@@ -61,6 +67,7 @@ struct Endpoint: Codable, Equatable, Sendable {
     mutating func select(_ descriptor: ModelDescriptor) {
         model = descriptor.id
         supportsAudio = descriptor.supportsAudio
+        contextWindow = descriptor.contextWindow
     }
 
     mutating func enterModel(_ id: String, catalog: [ModelDescriptor]) {
@@ -229,7 +236,8 @@ struct Preferences: Codable, Equatable {
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
                                   baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,
                                   timeout: writer == .codex && transcriptionSeconds == 900 ? 1200 : config.acceptsAudio ? 480 : 240,
-                                  speech: provider.hasSpeechAPI ? config.speech : nil, supportsAudio: config.supportsAudio)
+                                  speech: provider.hasSpeechAPI ? config.speech : nil, supportsAudio: config.supportsAudio,
+                                  contextWindow: config.contextWindow)
     }
 
     static func read(from storage: NotebookVault) throws -> Self {

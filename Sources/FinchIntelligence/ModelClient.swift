@@ -28,6 +28,7 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     public let speech: SpeechAPI?
     /// Optional catalog metadata. Nil means the provider did not advertise its modalities.
     public let supportsAudio: Bool?
+    public let contextWindow: Int?
     let apiKey: String
     public var hasKey: Bool { !apiKey.isEmpty }
     public var supportsVoiceReferences: Bool {
@@ -37,7 +38,7 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     public init(
         provider: ModelProvider, model: String = "", api: ModelAPI = .chatCompletions,
         baseURL: String = "", apiKey: String = "", codexPath: String = "", timeout: TimeInterval = 180,
-        speech: SpeechAPI? = nil, supportsAudio: Bool? = nil
+        speech: SpeechAPI? = nil, supportsAudio: Bool? = nil, contextWindow: Int? = nil
     ) {
         self.provider = provider
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,6 +49,17 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
         self.timeout = timeout
         self.speech = speech
         self.supportsAudio = supportsAudio
+        if let contextWindow, contextWindow > 0 {
+            self.contextWindow = contextWindow
+        } else if provider == .apple {
+            #if compiler(>=6.3)
+            self.contextWindow = SystemLanguageModel.default.contextSize
+            #else
+            self.contextWindow = 4096
+            #endif
+        } else {
+            self.contextWindow = nil
+        }
     }
 
     public var description: String { "ModelConfiguration(\(provider.rawValue))" }
@@ -58,11 +70,21 @@ public struct ModelDescriptor: Sendable, Identifiable, Hashable {
     public let name: String
     /// nil when a provider's catalog does not say which input modalities a model accepts.
     public let supportsAudio: Bool?
+    public let contextWindow: Int?
 
-    public init(id: String, name: String, supportsAudio: Bool?) {
+    public init(id: String, name: String, supportsAudio: Bool?, contextWindow: Int? = nil) {
         self.id = id
         self.name = name
         self.supportsAudio = supportsAudio
+        self.contextWindow = contextWindow
+    }
+
+    /// Use the advertised window, not a larger optional maximum or an output limit.
+    static func window(in entry: [String: Any]) -> Int? {
+        for key in ["contextWindow", "context_window", "context_length", "contextLength", "num_ctx"] {
+            if let value = entry[key] as? Int, value > 1 { return value }
+        }
+        return nil
     }
 }
 
@@ -123,6 +145,8 @@ public struct ModelClient: Sendable {
     typealias SendRequest = @Sendable (URLRequest) async throws -> (Data, Int)
 
     let configuration: ModelConfiguration
+    private var textModel: ModelDescriptor?
+    public var textContextWindow: Int? { textModel?.contextWindow ?? configuration.contextWindow }
     typealias Transport = @Sendable (URLRequest, PhaseHandler?, AnswerDelta?) async throws -> (Data, Int)
     let sendRequest: Transport
 
@@ -138,6 +162,17 @@ public struct ModelClient: Sendable {
 
     public static var appleAvailable: Bool { SystemLanguageModel.default.isAvailable }
     public static var codexPath: String? { CodexProvider.executablePath }
+
+    /// Resolve the catalog once for a text recap, including manually entered
+    /// models. Only this returned copy can reuse the descriptor across parts.
+    public func preparingTextRecap() async throws -> Self {
+        guard configuration.provider == .codex else { return self }
+        var prepared = self
+        prepared.textModel = try await requesting {
+            try await CodexProvider(configuration: configuration).selectModel(audio: false)
+        }
+        return prepared
+    }
 
     public typealias PairDelta = @Sendable (Int, String) -> Void
     public typealias PairAnswer = @Sendable (Int, String) throws -> Void
@@ -202,7 +237,8 @@ public struct ModelClient: Sendable {
             case .codex:
                 result = try await CodexProvider(configuration: configuration).generate(
                     instructions: instructions, input: input, audio: try AudioClip.load(audioURL),
-                    references: try Self.referenceClips(references), onPhase: onPhase, onDelta: onDelta
+                    references: try Self.referenceClips(references), preparedTextModel: textModel,
+                    onPhase: onPhase, onDelta: onDelta
                 )
             case .openAI, .openRouter, .compatible, .ollama, .localCompatible:
                 result = try await HTTPProvider(configuration: configuration, sendRequest: sendRequest)

@@ -5,6 +5,35 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct MeetingTitleTests {
+    @Test func selectedModelWindowFollowsTheModelAndEndpoint() throws {
+        var prefs = Preferences()
+        prefs.writer = .codex
+        let model = ModelDescriptor(id: "test", name: "Test", supportsAudio: false, contextWindow: 96_000)
+        prefs.endpoint.select(model)
+        let saved = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
+        #expect(try saved.configuration()?.contextWindow == 96_000)
+        prefs.endpoint.enterModel("other", catalog: [model])
+        #expect(prefs.endpoint.contextWindow == nil)
+        prefs.endpoint.select(model)
+        prefs.endpoint.baseURL = "https://example.com/v1"
+        #expect(prefs.endpoint.contextWindow == nil)
+    }
+
+    @Test func freeformIsTheDefaultAndExistingStylesRoundTrip() throws {
+        let note = Meeting(title: "Recording", origin: .imported)
+        let prefs = Preferences()
+        #expect(AnalysisChoice(prefs, for: note).template == .automatic)
+        let original = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(prefs)) as? [String: Any])
+        for (key, expected) in [("Let the model choose", NoteTemplate.automatic), ("Meeting", .general),
+                                ("Project review", .project), ("Custom", .custom)] {
+            var saved = original
+            saved["template"] = key
+            let recovered = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: saved))
+            #expect(AnalysisChoice(recovered, for: note).template == expected)
+            #expect(RecordingWorkflow(note, settings: recovered).settings.template == expected)
+        }
+    }
+
     @Test func legacyImportsAndExplicitChoices() throws {
         var prefs = Preferences()
         prefs.writer = .openAI
