@@ -981,6 +981,10 @@
 "%@ of %@ clips saved" = "已保留 %@/%@ 段转写";
 "%@ s" = "%@ 秒";
 "AI request details…" = "AI 请求详情…";
+"Updated voice suggestions. Speaker assignments are unchanged." = "已更新声纹姓名建议，发言归属未变。";
+"No unambiguous voice matches to merge. Check namesakes and disputed turns." = "暂无可直接合并的匹配，请核对同名联系人或有争议的发言。";
+"Merged %@ duplicate speaker IDs. Undo in transcript." = "已合并 %@ 个重复编号，可在转写稿中撤销。";
+"Merge speakers matching the same voice" = "合并同一声纹的发言人";
 "Voice matching processor" = "声纹匹配处理器";
 "Neural Engine (ANE)" = "神经网络引擎（ANE）";
 "Original CPU (sherpa-onnx)" = "原版 CPU（sherpa-onnx）";

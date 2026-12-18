@@ -96,6 +96,10 @@ Leave the separate speech setting off to transcribe with the main audio model. V
 
 ## Local acceleration for voice matching
 
+After matching, Voxwing combines eligible speaker IDs linked to the same voice contact. A question mark still means the suggested name is unconfirmed. A single unambiguous, already named speaker can serve as the destination. Groups with unresolved conflicts, overlaps or protected examples are excluded as sources. Different contacts can share a name. Suggested names from the meeting app alone do not establish voice identity.
+
+For previously matched meetings, choose **More → Merge speakers matching the same voice**. This uses saved suggestions without sending audio or transcribing again. Legacy suggestions without a contact ID require a unique name across the entire voice directory. **Restore version before regrouping** restores the previous grouping. Clearing suggestions alone keeps the speaker groups. Neither operation edits the voice directory.
+
 **Settings → Voices → Voice matching processor** applies to local regrouping and individual turn review. When all four verified Core ML packages are installed, the default is Neural Engine (ANE) with CPU assistance. GPU with CPU assistance, Core ML CPU and the original sherpa-onnx CPU are also available. Core ML decides which supported operations to run on the accelerator. Enrollment continues to use the original models so existing profiles stay usable.
 
 The two models accept the same unmodified speech intervals used in review, up to ten seconds. The 400- and 1000-frame variants ignore padded time steps. Longer enrollment samples and unavailable acceleration paths use the original CPU runtime. An initial Core ML load can take longer than subsequent runs. The original ONNX files must stay installed.

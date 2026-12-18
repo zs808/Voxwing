@@ -5,6 +5,8 @@ public struct TurnReview: Sendable {
     public var checks: [VoiceCheck]
     public var count: Int { speakers.count { $0.voiceSuggestion == true } }
     public var profiles: Int
+    /// Only a successful second opinion can resolve an earlier disputed turn.
+    public private(set) var resolvedChecks: Set<UUID> = []
 
     struct Probe: Sendable {
         let line: Utterance
@@ -169,6 +171,7 @@ public struct TurnReview: Sendable {
 
     @concurrent static func analyze(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice],
                                     enhanced: Bool, backend: TurnBackend = .sherpa,
+                                    disputed: Set<UUID> = [],
                                     progress: NotebookIntelligence.Progress) async throws -> TurnReview {
         var result = TurnReview(speakers: note.speakers, checks: [], profiles: 0)
         let roster = note.matchingContacts(contacts)
@@ -197,13 +200,16 @@ public struct TurnReview: Sendable {
             let row = Reading(probe: p, scores: scores(v, against: bank, verify: false))
             observations[p.line.speaker, default: []].append(row)
         }
-        var conflicts: [(Probe, Hit)] = []
+        var conflicts: [(Probe, Hit, Bool)] = []
         for i in result.speakers.indices {
             let speaker = result.speakers[i]
             guard let rows = observations[speaker.id] else { continue }
             let name = speaker.name.nonEmpty ?? speaker.suggestedName
             var id: UUID?
-            if let name {
+            if speaker.voiceSuggestion == true, let contact = speaker.suggestedVoiceID {
+                guard bank.contains(where: { $0.id == contact }) else { continue }
+                id = contact
+            } else if let name {
                 let matches = roster.filter { $0.name == name }
                 guard matches.count == 1, let match = matches.first, bank.contains(where: { $0.id == match.id }) else { continue }
                 id = match.id
@@ -215,8 +221,10 @@ public struct TurnReview: Sendable {
             }
             guard let id else { continue }
             for row in rows {
-                guard let hit = best(row.scores), challenge(hit, duration: row.probe.length, against: id) else { continue }
-                conflicts.append((row.probe, hit))
+                guard let hit = best(row.scores), challenge(hit, duration: row.probe.length, against: nil) else { continue }
+                let rechecking = hit.id == id
+                if rechecking && (!disputed.contains(row.probe.line.id) || row.scores.count != roster.count) { continue }
+                conflicts.append((row.probe, hit, rechecking))
             }
         }
         for (i, entry) in conflicts.enumerated() {
@@ -224,11 +232,12 @@ public struct TurnReview: Sendable {
             if i % 5 == 0 {
                 await progress(String(format: String(localized: "Verifying conflicts · %@/%@"), "\(i+1)", "\(conflicts.count)"))
             }
-            let (probe, hit) = entry
+            let (probe, hit, rechecking) = entry
             guard let pcm = try readers[probe.line.track]?.read(probe.range),
                   let second = verifier.embedding(pcm),
                   let checked = best(scores(second, against: bank, verify: true)), agrees(hit, checked) else { continue }
-            result.checks.append(VoiceCheck(line: probe.line, contact: hit.id, primary: hit.score, verifier: checked.score))
+            if rechecking { result.resolvedChecks.insert(probe.line.id) }
+            else { result.checks.append(VoiceCheck(line: probe.line, contact: hit.id, primary: hit.score, verifier: checked.score)) }
         }
         return result
     }
@@ -258,7 +267,8 @@ extension FileTranscriber {
         }
         guard dual else { return TurnReview(speakers: note.speakers, checks: [], profiles: 0) }
         var result = try await TurnReview.analyze(note, vault: vault, contacts: contacts, enhanced: enhanced,
-                                                  backend: backend, progress: progress)
+                                                  backend: backend, disputed: Set(source.voiceChecks?.map(\.id) ?? []),
+                                                  progress: progress)
         if roster.count >= 2, roster.allSatisfy(\.hasReviewAudio), result.profiles < roster.count {
             let old = try await rematch(note, vault: vault, contacts: contacts, enhanced: enhanced, keepingSuggestions: true)
             result.speakers = old.speakers

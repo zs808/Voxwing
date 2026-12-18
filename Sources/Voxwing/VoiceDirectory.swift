@@ -389,7 +389,8 @@ extension Workspace {
         guard settings.matchVoices, preferences.matchVoices, installed.contains(.speakers),
               let source = meeting(id), let vault, !source.matchingContacts(knownVoices).isEmpty else { return }
         let dual = settings.voiceReview && preferences.voiceReview && installed.contains(.turnReview)
-        guard dual || source.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) else { return }
+        guard dual || source.hasRepeatedVoiceHints ||
+            source.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) else { return }
         let contacts = knownVoices
         busy[id] = String(localized: "Matching saved voices locally")
         do {
@@ -404,10 +405,8 @@ extension Workspace {
             // A change to learned evidence invalidates only the pending
             // suggestions. Let the rest of this meeting's workflow finish.
             if contacts == knownVoices, !dual || (preferences.voiceReview && installed.contains(.turnReview)) {
-                change(id) {
-                    $0.speakers = result.speakers
-                    if dual { $0.voiceChecks = result.checks.isEmpty ? nil : result.checks }
-                }
+                _ = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: true,
+                                         resolved: result.resolvedChecks)
             }
         } catch let error as WorkflowError { throw error }
         catch {
@@ -436,20 +435,67 @@ extension Workspace {
                   current.recordingEdit == note.recordingEdit, current.voiceContactIDs == note.voiceContactIDs,
                   current.voiceChecks == note.voiceChecks, dual == (preferences.voiceReview && installed.contains(.turnReview))
             else { throw WorkflowError.edited }
-            change(id) {
-                $0.speakers = result.speakers
-                $0.voiceChecks = result.checks.isEmpty ? nil : result.checks
-            }
-            guard !dirty.contains(id) else { throw WorkflowError.unsaved }
-            if dual && result.profiles < 2 {
+            let merged = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: false,
+                                              resolved: result.resolvedChecks)
+            let pendingCount = meeting(id)?.voiceChecks?.count ?? 0
+            if merged > 0 {
+                notifyVoiceConsolidation(merged)
+            } else if dual && result.profiles < 2 {
                 notify(String(localized: "Refreshed locally. Confirm samples for two participants to review individual turns."))
             } else if dual && result.profiles < note.matchingContacts(contacts).count {
                 notify(String(format: String(localized: "%@ voices available for review · %@ turns to check"),
-                              "\(result.profiles)", "\(result.checks.count)"))
+                              "\(result.profiles)", "\(pendingCount)"))
             } else {
                 notify(String(format: String(localized: "Refreshed · %@ name suggestions · %@ turns to review"),
-                              "\(result.count)", "\(result.checks.count)"))
+                              "\(result.count)", "\(pendingCount)"))
             }
         }
+    }
+
+    /// Explicit refresh saves the state from before matching. An automatic
+    /// workflow may already have saved a hand-edited transcript for undo.
+    func saveVoiceMatches(_ source: Meeting, speakers: [Speaker], checks: [VoiceCheck],
+                          automatic: Bool, includeLegacy: Bool = false, resolved: Set<UUID> = []) throws -> Int {
+        guard !screenLocked, meeting(source.id) == source else { throw WorkflowError.edited }
+        // A group-only refresh cannot resolve a prior per-turn conflict.
+        var pending = checks
+        if let old = source.voiceChecks {
+            let examined = Set(checks.map(\.id)).union(resolved)
+            pending += old.filter { !examined.contains($0.id) }
+        }
+        var next = source
+        next.speakers = speakers
+        next.voiceChecks = pending.isEmpty ? nil : pending
+        let merges = next.voiceConsolidation(in: knownVoices, includeLegacy: includeLegacy,
+                                              timelines: voiceSourceTimelines)
+        if !merges.isEmpty {
+            if !automatic || source.previousTranscript == nil {
+                next = source
+                next.saveBeforeRegroup()
+                next.speakers = speakers
+                next.voiceChecks = pending.isEmpty ? nil : pending
+            }
+            next.consolidateVoices(merges, directory: knownVoices)
+            try commitGrouping(next, replacing: source)
+        } else if next != source {
+            change(source.id) { $0 = next }
+            guard !dirty.contains(source.id) else { throw WorkflowError.unsaved }
+        }
+        return merges.count
+    }
+
+    func consolidateExistingVoices(_ id: UUID) {
+        guard !demo, !screenLocked, !voiceStorageError, busy[id] == nil,
+              let source = meeting(id), source.state != .recording else { return }
+        do {
+            let count = try saveVoiceMatches(source, speakers: source.speakers, checks: source.voiceChecks ?? [],
+                                             automatic: false, includeLegacy: true)
+            if count > 0 { notifyVoiceConsolidation(count) }
+            else { notify(String(localized: "No unambiguous voice matches to merge. Check namesakes and disputed turns.")) }
+        } catch { report(error) }
+    }
+
+    private func notifyVoiceConsolidation(_ count: Int) {
+        notify(String(format: String(localized: "Merged %@ duplicate speaker IDs. Undo in transcript."), count.formatted()))
     }
 }

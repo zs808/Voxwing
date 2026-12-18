@@ -5,6 +5,104 @@ import Testing
 @testable import Voxwing
 
 @MainActor @Suite struct SameNameMergeTests {
+    @Test(arguments: [false,true]) func matchingOneVoiceMergesIDsAndAllowsUndo(manualName: Bool) throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        let person = KnownVoice(name: "Casey", vector: [1,0])
+        app.knownVoices = [person]
+        var note = Meeting(title: "Demo", origin: .imported)
+        note.tracks = [.imported]
+        let a = note.addSpeaker(name: manualName ? person.name : "")
+        let b = note.addSpeaker()
+        let c = note.addSpeaker()
+        note.utterances = [a,b,c].enumerated().map { offset, speaker in
+            let start = Double(offset * 10)
+            return Utterance(speaker: speaker, start: start, end: start + Double(offset+1), text: "word", track: .imported)
+        }
+        note.recap.overview = "[[\(c)]]"
+        note.recap.items = [RecapItem(kind: .action, body: "[[\(b)]]", owner: c, citation: note.utterances[2].id)]
+        note.previousRecap = note.recap
+        try #require(app.insert(note))
+        var matched = note.speakers
+        for index in matched.indices { matched[index].suggestVoice(person, similarity: 0.72) }
+        #expect(try app.saveVoiceMatches(note, speakers: matched, checks: [], automatic: false) == 2)
+        let after = try #require(app.meeting(note.id))
+        #expect(after.speakers.map(\.id) == [a])
+        #expect(after.speakers[0].name == (manualName ? person.name : ""))
+        #expect(after.speakers[0].suggestedName == (manualName ? nil : person.name))
+        #expect(after.utterances.map(\.speaker) == [a,a,a])
+        #expect(after.utterances.map(\.id) == note.utterances.map(\.id))
+        #expect(after.recap.items.first?.owner == a && after.recap.items.first?.body == "[[\(a)]]")
+        #expect(after.previousRecap == after.recap && after.recap.overview == "[[\(a)]]")
+        #expect(after.canUndoRegroup && !after.hasRepeatedVoiceHints)
+        if manualName { #expect(after.confirmedVoiceExamples == [note.utterances[0].id]) }
+        #expect(!after.export(.json).contains(person.id.uuidString))
+        #expect(app.knownVoices == [person])
+        app.restoreTranscript(note.id)
+        let original = try #require(app.meeting(note.id))
+        #expect(original.speakers == note.speakers && original.utterances == note.utterances)
+        #expect(original.recap == note.recap && original.confirmedVoiceExamples == note.confirmedVoiceExamples)
+    }
+
+    @Test func oldMatchingRequiresUniqueDirectoryNameAndExplicitAction() {
+        let person = KnownVoice(name: "Lee", vector: [1,0])
+        let other = KnownVoice(name: "Lee", vector: [0,1])
+        var note = Meeting(title: "Old", origin: .room)
+        for i in 0..<3 {
+            let id = note.addSpeaker()
+            note.speakers[i].suggestedName = person.name
+            if i != 2 { note.speakers[i].voiceSuggestion = true }
+            let start = Double(i * 8)
+            note.utterances.append(Utterance(speaker: id, start: start, end: start+3, text: "text", track: .microphone))
+        }
+        #expect(note.hasRepeatedVoiceHints && note.voiceConsolidation(in: [person]).isEmpty)
+        #expect(note.voiceConsolidation(in: [person], includeLegacy: true) == ["p2":"p1"])
+        note.voiceContactIDs = [person.id]
+        #expect(note.voiceConsolidation(in: [person,other], includeLegacy: true).isEmpty)
+        note.speakers[1].suggestedVoiceID = UUID()
+        #expect(note.voiceConsolidation(in: [person], includeLegacy: true).isEmpty)
+    }
+
+    @Test func incompleteReviewProtectsDisputedGroupAndWorkflowKeepsExistingUndo() throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        let contact = KnownVoice(name: "New", vector: [1,0])
+        let alternative = KnownVoice(name: "Alternative", vector: [0,1])
+        app.knownVoices = [contact, alternative]
+        var note = Meeting(title: "Demo", origin: .room)
+        for i in 0..<3 {
+            let id = note.addSpeaker()
+            let start = Double(i * 8)
+            note.utterances.append(Utterance(speaker: id, start: start, end: start+3, text: "word", track: .microphone))
+        }
+        note.saveTranscriptRevision()
+        note.utterances[0].text = "After retranscription"
+        let check = VoiceCheck(line: note.utterances[2], contact: alternative.id, primary: 0.8, verifier: 0.9)
+        note.voiceChecks = [check]
+        try #require(app.insert(note))
+        var speakers = note.speakers
+        for i in speakers.indices { speakers[i].suggestVoice(contact, similarity: nil) }
+        speakers[0].suggestedName = "Before rename"
+        #expect(try app.saveVoiceMatches(note, speakers: speakers, checks: [], automatic: true) == 1)
+        var after = try #require(app.meeting(note.id))
+        #expect(after.speakers.first?.suggestedName == "New")
+        #expect(after.voiceChecks == [check])
+        #expect(after.utterances.map(\.speaker) == ["p1","p1","p3"])
+        #expect(try app.saveVoiceMatches(after, speakers: after.speakers, checks: [], automatic: false,
+                                         resolved: [UUID()]) == 0)
+        #expect(app.meeting(note.id)?.voiceChecks == [check])
+        #expect(try app.saveVoiceMatches(after, speakers: after.speakers, checks: [], automatic: false,
+                                         resolved: [check.id]) == 1)
+        #expect(app.meeting(note.id)?.voiceChecks == nil)
+        #expect(app.meeting(note.id)?.speakers.count == 1)
+        after.speakers[1].suggestedName = "Old suggestion"
+        #expect(after.hasRepeatedVoiceHints)
+        after.restoreTranscript()
+        #expect(after.utterances[0].text == "word" && after.speakers.count == 3)
+    }
+
     @Test func selectionTracksNameWithoutTakingOverManualChoices() {
         var note = Meeting(title: "Demo", origin: .room)
         note.addSpeaker()

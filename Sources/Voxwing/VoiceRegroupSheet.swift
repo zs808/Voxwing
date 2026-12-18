@@ -120,13 +120,17 @@ extension Workspace {
             installed.contains(.turnReview)
     }
 
+    var voiceSourceTimelines: [UUID: RecordingEdit] {
+        meetings.reduce(into: [:]) { map, item in
+            if let edit = item.recordingEdit { map[item.id] = edit }
+        }
+    }
+
     func regroupVoices(_ id: UUID, selected: Set<UUID>) {
         guard canRegroupVoices, let note = meeting(id), note.state != .recording,
               !note.tracks.isEmpty, !note.utterances.isEmpty, let vault else { return }
         let contacts = knownVoices
-        let timelines = meetings.reduce(into: [UUID: RecordingEdit]()) { map, item in
-            if let edit = item.recordingEdit { map[item.id] = edit }
-        }
+        let timelines = voiceSourceTimelines
         let enhanced = preferences.workflow.voicesEnhanced
         run(id, String(localized: "Regrouping speakers on this Mac")) { [self] in
             do {
@@ -136,11 +140,15 @@ extension Workspace {
                 try Task.checkCancellation()
                 guard canRegroupVoices, contacts == knownVoices, meeting(id) == note,
                       enhanced == preferences.workflow.voicesEnhanced else { throw WorkflowError.edited }
-                guard result.changed > 0 else {
+                guard result.meeting != note else {
                     notify(String(localized: "No confident changes. Previous version kept."), icon: "info.circle.fill")
                     return
                 }
                 try commitGrouping(result.meeting, replacing: note)
+                if result.changed == 0 {
+                    notify(String(localized: "Updated voice suggestions. Speaker assignments are unchanged."))
+                    return
+                }
                 notify(String(format: String(localized: "Regrouped %@ turns · %@ speakers · Undo in transcript"),
                               result.changed.formatted(), result.meeting.speakers.count.formatted()))
             } catch {

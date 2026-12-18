@@ -210,6 +210,7 @@ extension Meeting {
             speakers[index].suggestedName = person.suggestedName
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion
+            speakers[index].suggestedVoiceID = person.suggestedVoiceID
         }
         // Every transcription starts numbering at zero. Allocate fresh IDs for
         // this source, preserving both within-request conflicts and legacy nils.

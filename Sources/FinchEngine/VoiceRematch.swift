@@ -20,7 +20,9 @@ extension TranscriptDraft {
             let matches = rows.compactMap { lookup[$0.track]?[$0.start] }.filter { $0.voiceSuggestion == true }
             guard let first = matches.first else { continue }
             let ids = Set(matches.map(\.id))
-            if ids.count > 1 || (revised[i].voiceSuggestion == true && revised[i].suggestedName != first.suggestedName) {
+            let differentContact = revised[i].suggestedVoiceID.map { $0 != first.suggestedVoiceID && first.suggestedVoiceID != nil } ?? false
+            if ids.count > 1 || (revised[i].voiceSuggestion == true &&
+                (revised[i].suggestedName != first.suggestedName || differentContact)) {
                 revised[i].suggestedName = nil
                 revised[i].suggestionReason = nil
                 revised[i].voiceSuggestion = nil
@@ -28,6 +30,7 @@ extension TranscriptDraft {
                 revised[i].suggestedName = first.suggestedName
                 revised[i].suggestionReason = first.suggestionReason
                 revised[i].voiceSuggestion = true
+                revised[i].suggestedVoiceID = first.suggestedVoiceID
             }
         }
         self = TranscriptDraft(speakers: revised, utterances: utterances, enrollmentVectors: enrollmentVectors,

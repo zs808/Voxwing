@@ -68,6 +68,47 @@ struct VoiceRegroupingTests {
         #expect(repeated.meeting.canUndoRegroup)
     }
 
+    @Test func regroupClearsStaleNamesOnUnverifiedLeftovers() {
+        var note = fixture(["", ""], count: 4)
+        note.speakers[0].suggestVoice(a, similarity: 0.8)
+        note.speakers[1].suggestVoice(a, similarity: 0.7)
+        let ids = note.utterances.map(\.id)
+        let hits = [ids[0]:a.id, ids[1]:a.id, ids[2]:a.id]
+        let result = VoiceRegrouping.apply(to: note, directory: [a,b], selected: [a.id,b.id], verified: hits, protected: [])
+        #expect(result.changed == 1)
+        #expect(result.meeting.utterances.map(\.speaker) == ["p1","p1","p1","p2"])
+        #expect(result.meeting.speakers[0].suggestedVoiceID == a.id)
+        #expect(result.meeting.speakers[1].suggestedVoiceID == nil)
+        #expect(result.meeting.speakers[1].suggestedName == nil)
+        #expect(result.meeting.voiceConsolidation(in: [a,b]).isEmpty)
+        var undone = result.meeting
+        undone.restoreTranscript()
+        #expect(undone.speakers == note.speakers)
+    }
+
+    @Test func voiceGroupsRequireContactIdentityAndRespectRosterAndManualReview() throws {
+        var note = fixture(["","","","","","","",""], count: 8)
+        let other = KnownVoice(name: a.name, vector: [0.3,0.7])
+        for i in note.speakers.indices { note.speakers[i].suggestVoice(i == 2 ? other : a, similarity: nil) }
+        note.utterances[3].reviewedSpeaker = "p4"
+        note.utterances[4].overlap = true
+        note.speakers[5].isNoise = true
+        note.confirmedVoiceExamples = [note.utterances[6].id]
+        note.voiceChecks = [VoiceCheck(line: note.utterances[7], contact: b.id, primary: 0.7, verifier: 0.8)]
+        let people = [a,b,other]
+        #expect(note.voiceConsolidation(in: people) == ["p2":"p1"])
+        note.voiceContactIDs = [b.id]
+        #expect(note.voiceConsolidation(in: people).isEmpty)
+        note.voiceContactIDs = nil
+        let data = try JSONEncoder().encode(note)
+        let decoded = try JSONDecoder().decode(Meeting.self, from: data)
+        #expect(decoded.speakers[1].suggestedVoiceID == a.id)
+        #expect(!note.export(.json).contains(a.id.uuidString))
+        note.resetVoiceMatches()
+        #expect(note.speakers.allSatisfy { $0.suggestedVoiceID == nil })
+        #expect(!note.hasRepeatedVoiceHints)
+    }
+
     @Test func originalExamplesAndLearningSurviveAcrossEditedTimelines() throws {
         var note = fixture(["A"], count: 5)
         note.utterances[2].end = 28
@@ -99,6 +140,29 @@ struct VoiceRegroupingTests {
         let inherited = VoiceRegrouping.protectedLines(again, directory: [nested],
                                                         timelines: [joined.id: try #require(joined.recordingEdit)])
         #expect(again.utterances[4].id != joined.utterances[4].id && inherited.contains(again.utterances[4].id))
+        var edited = again
+        edited.utterances = [again.utterances.first!, again.utterances[4]]
+        edited.confirmedVoiceExamples = nil
+        var alias = edited.addSpeaker()
+        edited.utterances[0].speaker = alias
+        edited.speakers[edited.speakers.count - 1].suggestVoice(a, similarity: nil)
+        alias = edited.addSpeaker()
+        edited.utterances[1].speaker = alias
+        edited.speakers[edited.speakers.count - 1].suggestVoice(a, similarity: nil)
+        edited.speakers = Array(edited.speakers.suffix(2))
+        #expect(edited.voiceConsolidation(in: [a,nested]).count == 1)
+        let timelines = [joined.id: try #require(joined.recordingEdit)]
+        #expect(edited.voiceConsolidation(in: [a,nested], timelines: timelines).isEmpty)
+        var original = note
+        original.speakers = []
+        original.utterances = [lines[0], lines[2]]
+        for i in 0..<2 {
+            let id = original.addSpeaker()
+            original.utterances[i].speaker = id
+            original.speakers[i].suggestVoice(a, similarity: nil)
+        }
+        #expect(original.voiceConsolidation(in: [a,nested]).count == 1)
+        #expect(original.voiceConsolidation(in: [a,nested], timelines: timelines).isEmpty)
     }
 
     @Test func noNamesakeIsChosenByOrderOrByExcludingAnotherContact() {

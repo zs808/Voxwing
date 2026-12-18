@@ -41,6 +41,7 @@ extension Speaker {
         guard needsName else { return }
         suggestedName = contact.name
         voiceSuggestion = true
+        suggestedVoiceID = contact.id
         var detail = similarity == nil ? String(localized: "Reference voice match · unconfirmed")
             : String(localized: "Similar to a voice you saved")
         if let department = contact.department?.nonEmpty { detail += " · " + department }

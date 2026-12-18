@@ -981,6 +981,10 @@
 "%@ of %@ clips saved" = "%@ of %@ clips saved";
 "%@ s" = "%@ s";
 "AI request details…" = "AI request details…";
+"Updated voice suggestions. Speaker assignments are unchanged." = "Updated voice suggestions. Speaker assignments are unchanged.";
+"No unambiguous voice matches to merge. Check namesakes and disputed turns." = "No unambiguous voice matches to merge. Check namesakes and disputed turns.";
+"Merged %@ duplicate speaker IDs. Undo in transcript." = "Merged %@ duplicate speaker IDs. Undo in transcript.";
+"Merge speakers matching the same voice" = "Merge speakers matching the same voice";
 "Voice matching processor" = "Voice matching processor";
 "Neural Engine (ANE)" = "Neural Engine (ANE)";
 "Original CPU (sherpa-onnx)" = "Original CPU (sherpa-onnx)";

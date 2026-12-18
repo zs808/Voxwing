@@ -101,11 +101,11 @@ public struct VoiceRegrouping: Sendable {
         var note = source
         note.saveBeforeRegroup()
         let groups = Dictionary(grouping: source.utterances, by: \.speaker)
-        let named = Dictionary(grouping: directory, by: \.name)
-        let labelled = Dictionary(grouping: people, by: \.name)
+        let index = VoiceIdentityIndex(directory)
+        let labelled = Dictionary(grouping: people, by: { $0.name.trimmed })
         var destinations: [UUID: String] = [:]
         for person in participants {
-            guard named[person.name]?.count == 1, let matches = labelled[person.name],
+            guard index.unique(person.name)?.id == person.id, let matches = labelled[person.name.trimmed],
                   matches.count == 1, let speaker = matches.first else { continue }
             destinations[person.id] = speaker.id
         }
@@ -120,7 +120,7 @@ public struct VoiceRegrouping: Sendable {
             destinations[contact.id] = destination
             if let i = note.speakers.firstIndex(where: { $0.id == destination }), note.speakers[i].needsName {
                 note.speakers[i].suggestVoice(contact, similarity: nil)
-                if (named[contact.name]?.count ?? 0) > 1 { note.speakers[i].suggestedName = contact.displayName }
+                if index.unique(contact.name) == nil { note.speakers[i].suggestedName = contact.displayName }
             }
         }
 
@@ -133,7 +133,24 @@ public struct VoiceRegrouping: Sendable {
             moves[line.id] = (line.speaker, next)
             replacements[line.speaker, default: []].insert(next)
         }
-        guard !moves.isEmpty else { return unchanged }
+        // A partial reassignment can leave clips behind under the previous
+        // speaker ID. They did not pass verification. Do not keep displaying
+        // the destination's old name on those residual groups.
+        for i in note.speakers.indices {
+            let speaker = note.speakers[i]
+            guard let contact = index.suggested(speaker), used.contains(contact.id),
+                  destinations[contact.id] != speaker.id else { continue }
+            note.speakers[i].suggestedName = nil
+            note.speakers[i].suggestionReason = nil
+            note.speakers[i].voiceSuggestion = nil
+        }
+        guard !moves.isEmpty else {
+            guard note.speakers != source.speakers else { return unchanged }
+            // A label-only refresh must not consume the previous undo copy.
+            var updated = source
+            updated.speakers = note.speakers
+            return Self(meeting: updated, changed: 0, protectedCount: protected.count, matched: hits.count)
+        }
         let remaining = Set(note.utterances.map(\.speaker))
         let emptied = replacements.filter { !remaining.contains($0.key) }
         // Keep citations and owners consistent without regenerating either recap.

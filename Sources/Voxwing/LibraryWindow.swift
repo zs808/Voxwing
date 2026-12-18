@@ -286,6 +286,11 @@ struct MeetingMenu: View {
                     }.disabled(app.demo || app.screenLocked || app.voiceStorageError)
                 }
             }
+            if note.hasRepeatedVoiceHints {
+                Button(String(localized: "Merge speakers matching the same voice"), systemImage: "person.2.fill") {
+                    app.consolidateExistingVoices(note.id)
+                }.disabled(app.knownVoices.isEmpty || app.voiceStorageError || app.demo || app.screenLocked)
+            }
             if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) {
                 Button(String(localized: "Clear voice matches for this meeting"), systemImage: "person.crop.circle.badge.minus") {
                     app.change(note.id) { $0.resetVoiceMatches() }

@@ -79,6 +79,7 @@ extension Meeting {
                 copy.speakers[index].suggestedName = nil
                 copy.speakers[index].suggestionReason = nil
                 copy.speakers[index].voiceSuggestion = nil
+                copy.speakers[index].suggestedVoiceID = nil
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

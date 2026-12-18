@@ -18,7 +18,11 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var suggestedName: String?
     public var suggestionReason: String?
-    public var voiceSuggestion: Bool?
+    public var voiceSuggestion: Bool? {
+        didSet { if voiceSuggestion != true { suggestedVoiceID = nil } }
+    }
+    /// Local directory identity, independent of the displayed name and its question mark.
+    public var suggestedVoiceID: UUID?
     public var color: Int
     public var isMe: Bool
     // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
@@ -331,10 +335,12 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         }
         for i in speakers.indices where speakers[i].canAlignByVoice {
             guard let group = hints[speakers[i].id], let hint = group.first else { continue }
-            let consistent = group.allSatisfy { $0.suggestedName == hint.suggestedName }
+            let ids = Set(group.compactMap(\.suggestedVoiceID))
+            let consistent = ids.count <= 1 && group.allSatisfy { $0.suggestedName == hint.suggestedName }
             speakers[i].suggestedName = consistent ? hint.suggestedName : nil
             speakers[i].suggestionReason = consistent ? hint.suggestionReason : nil
             speakers[i].voiceSuggestion = consistent ? true : nil
+            speakers[i].suggestedVoiceID = consistent ? ids.first : nil
         }
         for (source, target) in merges { mergeSpeaker(source, into: target) }
         if savePrevious { previousTranscript?.speakerBreakdown = breakdown }
