@@ -1173,3 +1173,17 @@
 "Distinct clips %@ · Source meetings %@ · Review samples %@" = "独立样本 %@ 段 · 来源会议 %@ 场 · 可供复核 %@ 段";
 "No reference recording" = "无参考录音";
 "%@ voices available for review · %@ turns to check" = "可逐句复核的声纹 %@ 人 · %@ 句发言待核对";
+"Replace the existing voice reference" = "替换已有参考录音";
+"Save a voice reference (up to 6 seconds)" = "保留参考录音（最长 6 秒）";
+"Save missing voice references (up to 6 seconds each)" = "补充缺少的参考录音（每人最长 6 秒）";
+"Fill missing references (%@)" = "补齐参考录音（%@）";
+"Install LAME to create voice references." = "请安装 LAME 以生成参考录音。";
+"Fill reference from original recording" = "从原录音补充参考录音";
+"Use the original recording to fill gaps. Existing references stay unchanged. Private recordings are skipped." = "从原录音补充缺少的参考声音，保留已有参考录音，跳过私密会议。";
+"Reading audio %@/%@" = "读取录音 %@/%@";
+"Added %@ voice references." = "已补充 %@ 人的参考录音。";
+"%@ skipped. Choose a clip with Add voices from meeting." = "已跳过 %@ 人，可通过「从会议添加声纹」试听后手动选择片段。";
+"Link original recordings" = "关联原录音";
+"No exact match. Choose a clip with Add voices from meeting." = "未找到可靠来源，请通过「从会议添加声纹」手动试听并选择片段。";
+"Linked %@ samples to their recordings." = "已为 %@ 段样本关联原录音。";
+"Audio %@/100 · %@" = "录音 %@/100 · %@";

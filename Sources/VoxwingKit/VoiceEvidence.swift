@@ -29,6 +29,20 @@ extension Meeting {
 }
 
 extension KnownVoice {
+    /// Keep the pre-enrollment assessment. Comparing a saved clip against
+    /// itself later would count it as a duplicate.
+    public struct ClipRank: Codable, Equatable, Sendable {
+        public let score: Int
+        public let issue: Bool
+        public let duplicate: Bool
+
+        public init(score: Int, issue: Bool, duplicate: Bool) {
+            self.score = score
+            self.issue = issue
+            self.duplicate = duplicate
+        }
+    }
+
     /// Local-only vectors and playback coordinates. Never repurpose these
     /// samples as audio for a remote transcription request.
     public struct Evidence: Codable, Equatable, Sendable {
@@ -40,6 +54,7 @@ extension KnownVoice {
         public let enhanced: Bool
         public var primary: [Float]?
         public var verifier: [Float]?
+        public var rating: ClipRank?
 
         public init(source: UUID, line: UUID, track: AudioTrack, start: Double, seconds: Double, enhanced: Bool) {
             self.source = source

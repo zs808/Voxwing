@@ -18,8 +18,11 @@ extension Workspace {
 
 struct VoiceSampleManager: View {
     let app: Workspace
-    let original: KnownVoice
-    let info: VoiceQuality.Summary
+    @State private var original: KnownVoice
+    @State private var info: VoiceQuality.Summary
+    @State private var ratings: [Int: VoiceQuality.Rank] = [:]
+    @State private var linking: Task<Void, Never>?
+    @State private var linkStatus = ""
     @Environment(\.dismiss) private var dismiss
     @State private var originals: Set<Int> = []
     @State private var learned: Set<Int> = []
@@ -29,8 +32,8 @@ struct VoiceSampleManager: View {
 
     init(app: Workspace, original: KnownVoice) {
         self.app = app
-        self.original = original
-        info = VoiceQuality.assess(original, in: app.knownVoices)
+        _original = State(initialValue: original)
+        _info = State(initialValue: VoiceQuality.assess(original, in: app.knownVoices))
     }
 
     var body: some View {
@@ -48,13 +51,24 @@ struct VoiceSampleManager: View {
                     "\(info.distinct)", "\(info.meetings)", "\(info.confirmed)"))
                 Hint(String(localized: "Coverage is a guide, not accuracy. Samples 30 · Meetings 20 · Consistency 20 · Separation 10 · Review readiness 20."))
             }
-            if original.referenceMP3 != nil {
-                Button(app.referencePlayer.contactID == original.id ? String(localized: "Stop") :
-                       String(localized: "Listen to voice reference"), systemImage: "play.circle") {
-                    audio.close()
-                    do { try app.referencePlayer.toggle(original) } catch { self.error = error.localizedDescription }
-                }.buttonStyle(.link)
+            HStack {
+                if original.referenceMP3 != nil {
+                    Button(app.referencePlayer.contactID == original.id ? String(localized: "Stop") :
+                           String(localized: "Listen to voice reference"), systemImage: "play.circle") {
+                        audio.close()
+                        do { try app.referencePlayer.toggle(original) } catch { self.error = error.localizedDescription }
+                    }.buttonStyle(.link)
+                }
+                Spacer()
+                if linking != nil {
+                    ProgressView().controlSize(.small)
+                    Button(String(localized: "Cancel")) { linking?.cancel() }
+                } else if original.samples.indices.contains(where: { original.evidence?[$0] == nil }) {
+                    Button(String(localized: "Link original recordings"), systemImage: "link") { link() }
+                        .disabled(app.demo || app.voiceStorageError || !app.installed.contains(.speakers))
+                }
             }
+            if !linkStatus.isEmpty { Hint(linkStatus) }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(original.samples.indices, id: \.self) { i in
@@ -81,11 +95,45 @@ struct VoiceSampleManager: View {
                         try app.saveCleanedVoice(original, originals: originals, learned: learned)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
-                }.disabled(originals.isEmpty && learned.isEmpty)
+                }.disabled(linking != nil || (originals.isEmpty && learned.isEmpty))
             }
         }.frame(width: 510).padding(22)
-        .onDisappear { audio.close(); app.referencePlayer.stop() }
+        .task(id: original) { await scoreLinkedAudio() }
+        .onDisappear { linking?.cancel(); audio.close(); app.referencePlayer.stop() }
         .onChange(of: app.screenLocked) { if app.screenLocked { dismiss() } }
+    }
+
+    private func link() {
+        guard linking == nil, app.knownVoices.contains(original) else { return }
+        error = ""
+        linkStatus = ""
+        linking = Task {
+            defer { linking = nil }
+            do {
+                let count = try await app.fillVoiceReferences([original.id], linksOnly: true) { _, _ in }
+                try Task.checkCancellation()
+                guard let current = app.knownVoices.first(where: { $0.id == original.id }),
+                      current.samples == original.samples, current.corrections == original.corrections else {
+                    throw Workspace.WorkflowError.edited
+                }
+                original = current
+                info = VoiceQuality.assess(current, in: app.knownVoices)
+                linkStatus = count == 0 ? String(localized: "No exact match. Choose a clip with Add voices from meeting.") :
+                    String(format: String(localized: "Linked %@ samples to their recordings."), "\(count)")
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+
+    private func scoreLinkedAudio() async {
+        guard let vault = app.vault, !app.screenLocked else { return }
+        let person = original
+        let clips = person.samples.indices.map { person.evidence?[$0] } + (person.corrections ?? []).map(\.evidence)
+        for (i, item) in clips.enumerated() {
+            guard !Task.isCancelled, !app.screenLocked else { return }
+            guard let item, item.rating == nil, let note = app.meeting(item.source) else { continue }
+            let rank = await EnrollmentClip.rating(item, note: note, vault: vault, person: person, directory: app.knownVoices)
+            if !Task.isCancelled { ratings[i] = rank }
+        }
     }
 
     private func row(_ i: Int, item: KnownVoice.Evidence?, correction: Bool) -> some View {
@@ -107,11 +155,18 @@ struct VoiceSampleManager: View {
                                 score(info.agreement[position]), score(info.rival[position])))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-                if let item, let source, source.tracks.contains(item.track) {
-                    Text(source.title + " · " + ClockText.time(item.start)).lineLimit(1).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(String(localized: "No linked recording")).font(.caption).foregroundStyle(.secondary)
-                }
+                HStack(spacing: 8) {
+                    if let rank = item?.rating ?? ratings[position] {
+                        Text(String(format: String(localized: "Audio %@/100 · %@"), "\(rank.score)", rank.reason))
+                            .foregroundStyle(rank.issue ? Color.orange : Color.secondary)
+                            .monospacedDigit().fixedSize()
+                    }
+                    if let item, let source, source.tracks.contains(item.track) {
+                        Text(ClockText.time(item.start) + " · " + source.title).lineLimit(1).help(source.title)
+                    } else {
+                        Text(String(localized: "No linked recording"))
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if let item, let source, source.tracks.contains(item.track) {

@@ -1132,7 +1132,7 @@
 "Both models disagree with the group. Scores show similarity. Only the chosen turn changes." = "Both models disagree with the group. Scores show similarity. Only the chosen turn changes.";
 "Change this turn" = "Change this turn";
 "Check inconsistent clips first" = "Check inconsistent clips first";
-"Check speaker" = "Check speaker";
+"Check speaker" = "Listen again";
 "Check speaker on %@ turns" = "Check speaker on %@ turns";
 "Checking turns · %@/%@" = "Checking turns · %@/%@";
 "Choose participants with saved voices first." = "Choose participants with saved voices first.";
@@ -1173,3 +1173,17 @@
 "Distinct clips %@ · Source meetings %@ · Review samples %@" = "Distinct clips %@ · Source meetings %@ · Review samples %@";
 "No reference recording" = "No reference recording";
 "%@ voices available for review · %@ turns to check" = "%@ voices available for review · %@ turns to check";
+"Replace the existing voice reference" = "Replace the existing voice reference";
+"Save a voice reference (up to 6 seconds)" = "Save a voice reference (up to 6 seconds)";
+"Save missing voice references (up to 6 seconds each)" = "Save missing voice references (up to 6 seconds each)";
+"Fill missing references (%@)" = "Fill missing references (%@)";
+"Install LAME to create voice references." = "Install LAME to create voice references.";
+"Fill reference from original recording" = "Fill reference from original recording";
+"Use the original recording to fill gaps. Existing references stay unchanged. Private recordings are skipped." = "Use the original recording to fill gaps. Existing references stay unchanged. Private recordings are skipped.";
+"Reading audio %@/%@" = "Reading audio %@/%@";
+"Added %@ voice references." = "Added %@ voice references.";
+"%@ skipped. Choose a clip with Add voices from meeting." = "%@ skipped. Choose a clip with Add voices from meeting.";
+"Link original recordings" = "Link original recordings";
+"No exact match. Choose a clip with Add voices from meeting." = "No exact match. Choose a clip with Add voices from meeting.";
+"Linked %@ samples to their recordings." = "Linked %@ samples to their recordings.";
+"Audio %@/100 · %@" = "Audio %@/100 · %@";

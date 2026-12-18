@@ -99,6 +99,117 @@ import Testing
         #expect(player.contactID == nil)
     }
 
+    @Test func enrollingAgainCanAttachAudioButKeepsThePreviousReferenceByDefault() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var note = Meeting(title: "Meeting", origin: .room)
+        note.tracks = [.microphone]
+        let person = note.addSpeaker(name: "A")
+        let line = Utterance(speaker: person, start: 0, end: 5, text: "sample", track: .microphone)
+        note.utterances = [line]
+        app.meetings = [note]
+        var contact = KnownVoice(name: "A", vector: [1,0])
+        let item = KnownVoice.Evidence(source: note.id, line: line.id, track: .microphone, start: 0, seconds: 5, enhanced: false)
+        contact.attach(item, at: 0)
+        app.knownVoices = [contact]
+        let first = EnrollmentBatch(entries: [.init(name: "A", contact: contact.id, vectors: [contact.vector],
+            reference: Data([1]), records: [item], referenceIndex: 0)])
+        let trimmed = KnownVoice.Evidence(source: note.id, line: line.id, track: .microphone,
+                                           start: 0.15, seconds: 4.7, enhanced: false)
+        let different = EnrollmentBatch(entries: [.init(name: "A", contact: contact.id, vectors: [[0.99,0.01]],
+            reference: Data([3]), records: [trimmed], referenceIndex: 0)])
+        #expect(try app.storeEnrollment(different, source: note) == 0)
+        #expect(app.knownVoices == [contact])
+        #expect(try app.storeEnrollment(first, source: note) == 1)
+        let second = EnrollmentBatch(entries: [.init(name: "A", contact: contact.id, vectors: [[0.9,0.1]],
+            reference: Data([2]), records: [], referenceIndex: 0)])
+        #expect(try app.storeEnrollment(second, source: note) == 1)
+        let saved = try #require(try vault.loadVoices().first)
+        #expect(saved.referenceMP3 == Data([1]) && saved.referenceSample == 0 && saved.samples.count == 2)
+        note.localOnly = true
+        #expect(!app.allowsReference(from: note))
+        note.localOnly = false
+        note.state = .recording
+        #expect(!app.allowsReference(from: note))
+    }
+
+    @concurrent private static func synthesize(_ text: String, to audio: URL) async throws {
+        let say = Process()
+        say.executableURL = URL(filePath: "/usr/bin/say")
+        say.arguments = ["-v", "Samantha", "-o", audio.path, "--file-format=caff", "--data-format=LEI16@16000", text]
+        try say.run()
+        say.waitUntilExit()
+        try #require(say.terminationStatus == 0)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
+    func recoverReferencesFromOriginalAndLegacySamples() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.installed = [.speakers]
+        var note = Meeting(title: "Synthetic", origin: .imported)
+        note.tracks = [.imported]
+        let id = note.addSpeaker(name: "Alex")
+        let line = Utterance(speaker: id, start: 0, end: 5, text: "test", track: .imported)
+        note.utterances = [line]
+        try #require(app.insert(note))
+        let audio = vault.audio(.imported, for: note.id)
+        try await Self.synthesize("Friday morning sounds good to me. I will send the updated calendar to everyone after this meeting. Thank you for your time.", to: audio)
+        let rank = VoiceQuality.Rank(score: 86, issue: false, duplicate: false)
+        let batch = try await EnrollmentBatch.prepare(EnrollmentRow.rows(note, contacts: []), note: note,
+            voices: app.voices, vault: vault, enhanced: false, saveReference: false, ratings: [line.id: rank])
+        try #require(try app.storeEnrollment(batch, source: note) == 1)
+        let linked = try #require(app.knownVoices.first)
+        try #require(linked.referenceMP3 == nil && linked.evidence?[0]?.line == line.id)
+        #expect(try vault.loadVoices().first?.evidence?[0]?.rating == rank)
+        let unranked = KnownVoice.Evidence(source: note.id, line: line.id, track: .imported, start: 0, seconds: 5, enhanced: false)
+        let computed = await EnrollmentClip.rating(unranked, note: note, vault: vault, person: linked, directory: [linked])
+        #expect(computed?.duplicate == false && (computed?.score ?? 0) > 0)
+        app.meetings[0].rename(id, to: "Different person")
+        let changed = try await app.fillVoiceReferences([linked.id]) { _,_ in }
+        #expect(changed == 0 && app.knownVoices == [linked])
+        app.meetings[0].rename(id, to: "Alex")
+        var already = KnownVoice(name: "Other", vector: [1,0])
+        already.referenceMP3 = Data([1,2,3])
+        let unrelated = KnownVoice(name: "Alex", vector: Array(repeating: 0.02, count: 256))
+        app.knownVoices = [linked, already, unrelated]
+        let selected = Set(app.knownVoices.map(\.id))
+        app.meetings[0].localOnly = true
+        let blocked = try await app.fillVoiceReferences(selected) { _,_ in }
+        #expect(blocked == 0 && app.knownVoices[0].referenceMP3 == nil)
+        app.meetings[0].localOnly = false
+        let count = try await app.fillVoiceReferences(selected) { _,_ in }
+        #expect(count == 1)
+        let saved = try vault.loadVoices()
+        #expect(saved[0].referenceSample == 0 && saved[0].samples == linked.samples)
+        #expect(saved[0].evidence?[0]?.rating == rank)
+        #expect(saved[1] == already && saved[2] == unrelated)
+        let bytes = try #require(saved[0].referenceMP3)
+        let player = try AVAudioPlayer(data: bytes, fileTypeHint: AVFileType.mp3.rawValue)
+        #expect(player.duration >= 3 && player.duration < 6.2)
+        let noOp = try await app.fillVoiceReferences([linked.id]) { _,_ in }
+        #expect(noOp == 0 && app.meeting(note.id)?.utterances == [line])
+        var legacy = linked
+        legacy.evidence = nil
+        app.knownVoices = [legacy]
+        let restored = try await app.fillVoiceReferences([linked.id]) { _,_ in }
+        #expect(restored == 1)
+        #expect(app.knownVoices.first?.evidence?[0]?.line == line.id)
+        #expect(app.knownVoices.first?.referenceMP3 != nil)
+        #expect(app.knownVoices.first?.evidence?[0]?.rating != nil)
+        legacy.referenceMP3 = Data([3,2,1])
+        app.knownVoices = [legacy]
+        let links = try await app.fillVoiceReferences([linked.id], linksOnly: true) { _,_ in }
+        #expect(links == 1 && app.knownVoices.first?.referenceMP3 == legacy.referenceMP3)
+        #expect(app.knownVoices.first?.evidence?[0]?.rating?.duplicate == false)
+        app.knownVoices = [linked]
+        try FileManager.default.removeItem(at: audio)
+        let missing = try await app.fillVoiceReferences([linked.id]) { _,_ in }
+        #expect(missing == 0 && app.knownVoices == [linked])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
     func playSwitchStopAndFinishSilentReferences() async throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
@@ -205,12 +316,7 @@ import Testing
         note.utterances = [Utterance(speaker: id, start: 0, end: 5, text: text, track: .imported)]
         try #require(app.insert(note))
         let audio = vault.audio(.imported, for: note.id)
-        let say = Process()
-        say.executableURL = URL(filePath: "/usr/bin/say")
-        say.arguments = ["-v", "Samantha", "-o", audio.path, "--file-format=caff", "--data-format=LEI16@16000", text]
-        try say.run()
-        say.waitUntilExit()
-        try #require(say.terminationStatus == 0)
+        try await Self.synthesize(text, to: audio)
         let dual = ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil
         let batch = try await EnrollmentBatch.prepare(EnrollmentRow.rows(note, contacts: []), note: note,
             voices: app.voices, vault: vault, enhanced: false, saveReference: true, dual: dual)

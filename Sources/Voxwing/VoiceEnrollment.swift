@@ -34,13 +34,15 @@ struct EnrollmentBatch: Sendable {
     var entries: [Entry] = []
 
     @concurrent static func prepare(_ rows: [EnrollmentRow], note: Meeting, voices: VoiceEngine, vault: NotebookVault,
-                                    enhanced: Bool, saveReference: Bool, dual: Bool = false) async throws -> Self {
+                                    enhanced: Bool, saveReference: Bool, dual: Bool = false,
+                                    existingReferences: Set<UUID> = [],
+                                    ratings: [UUID: VoiceQuality.Rank] = [:]) async throws -> Self {
         let selected = rows.filter { !$0.selected.isEmpty }
         let samples = try await FileTranscriber(voices: voices).samples(
             for: note, vault: vault, excerpts: selected.flatMap(\.chosen), enhanced: enhanced)
         let grouped = Dictionary(grouping: samples, by: { $0.excerpt.speaker })
         let evidence = try await EnrollmentClip.evidence(samples.map(\.excerpt), note: note, vault: vault,
-                                                         enhanced: enhanced, dual: dual)
+                                                         enhanced: enhanced, dual: dual, ratings: ratings)
         var result = Self()
         for row in selected {
             try Task.checkCancellation()
@@ -49,7 +51,7 @@ struct EnrollmentBatch: Sendable {
             let samples = accepted.indices.map { matches[$0] }
             var reference: Data?
             var referenceIndex: Int?
-            if saveReference && !note.localOnly {
+            if saveReference && !note.localOnly && !existingReferences.contains(where: { $0 == row.contact }) {
                 for (index, sample) in samples.enumerated() {
                     let clip = sample.excerpt
                     reference = try? AudioFiles.reference(note, track: clip.track, vault: vault, enhanced: enhanced,
@@ -87,6 +89,19 @@ extension Array where Element == KnownVoice {
                 self[index].evidence?.first { $0.value.source == item.source && $0.value.line == item.line }?.key
             }
             if let old = bySource ?? self[index].samples.firstIndex(of: vector) {
+                if let previous = self[index].evidence?[old] {
+                    guard let evidence, bySource == old, previous.start == evidence.start,
+                          previous.track == evidence.track, previous.seconds == evidence.seconds,
+                          previous.enhanced == evidence.enhanced else { return nil }
+                }
+                if bySource == old, let reference, self[index].referenceMP3 == nil {
+                    self[index].referenceMP3 = reference
+                    self[index].referenceSample = old
+                    if let evidence, evidence.ready, self[index].evidence?[old]?.ready != true {
+                        self[index].attach(evidence, at: old)
+                    }
+                    return self[index].id
+                }
                 guard let evidence, self[index].evidence?[old] == nil ||
                       (bySource == old && self[index].evidence?[old]?.ready == false && evidence.ready)
                 else { return nil }
@@ -126,7 +141,8 @@ extension Workspace {
             var added = false
             for (offset, vector) in entry.vectors.enumerated() {
                 let item = entry.records.indices.contains(offset) ? entry.records[offset] : nil
-                let reference = !current.localOnly && entry.referenceIndex == offset ? entry.reference : nil
+                let hasReference = updated.contains { $0.id == owner && $0.referenceMP3 != nil }
+                let reference = !hasReference && allowsReference(from: current) && entry.referenceIndex == offset ? entry.reference : nil
                 if let id = updated.registerSample(vector, evidence: item, reference: reference, owner: owner, name: entry.name) {
                     owner = id
                     added = true
@@ -151,7 +167,7 @@ struct VoiceEnrollmentSheet: View {
     @State private var expanded: String?
     @State private var playing: UUID?
     @State private var preview = Playback()
-    @State private var reference = false
+    @State private var reference = true
     @State private var ranking = true
     @State private var ranks: [UUID: VoiceQuality.Rank] = [:]
     @State private var task: Task<Void, Never>?
@@ -192,8 +208,8 @@ struct VoiceEnrollmentSheet: View {
             }
             if !app.installed.contains(.speakers) {
                 Hint(String(localized: "Install speaker recognition in Settings first."))
-            } else if !note.localOnly && AudioCompression.lame != nil {
-                Toggle(String(localized: "Keep a short audio sample per person for optional model matching"), isOn: $reference)
+            } else if app.allowsReference(from: note) && AudioCompression.lame != nil {
+                Toggle(String(localized: "Save missing voice references (up to 6 seconds each)"), isOn: $reference)
                     .toggleStyle(.checkbox).disabled(task != nil)
             }
             if ranking {
@@ -303,9 +319,11 @@ struct VoiceEnrollmentSheet: View {
             defer { task = nil }
             do {
                 let directory = app.knownVoices
+                let existing = Set(directory.filter { $0.referenceMP3 != nil }.map(\.id))
+                let include = reference && app.allowsReference(from: note) && AudioCompression.lame != nil
                 let batch = try await EnrollmentBatch.prepare(rows, note: note, voices: app.voices, vault: vault,
-                    enhanced: app.preferences.workflow.voicesEnhanced, saveReference: reference,
-                    dual: app.installed.contains(.turnReview))
+                    enhanced: app.preferences.workflow.voicesEnhanced, saveReference: include,
+                    dual: app.installed.contains(.turnReview), existingReferences: existing, ratings: ranks)
                 try Task.checkCancellation()
                 guard directory == app.knownVoices else { throw Workspace.WorkflowError.edited }
                 guard !batch.entries.isEmpty else {
@@ -314,7 +332,9 @@ struct VoiceEnrollmentSheet: View {
                 }
                 let count = try app.storeEnrollment(batch, source: note)
                 var message = String(format: String(localized: "Saved %@ voices · Skipped %@"), count.formatted(), (selected - count).formatted())
-                if reference && batch.entries.contains(where: { $0.reference == nil }) {
+                if include && batch.entries.contains(where: { entry in
+                    entry.reference == nil && !existing.contains(where: { $0 == entry.contact })
+                }) {
                     message += " · " + String(localized: "Some reference audio could not be saved")
                 }
                 app.notify(message)

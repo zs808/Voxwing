@@ -49,6 +49,8 @@ struct VoiceDirectory: View {
     @State private var managing: KnownVoice?
     @State private var coverage: [UUID: VoiceQuality.Summary] = [:]
     @State private var source: Meeting?
+    @State private var filling: Task<Void, Never>?
+    @State private var status = ""
     private var preview: VoiceReferencePlayer { app.referencePlayer }
 
     private var people: [KnownVoice] {
@@ -57,81 +59,35 @@ struct VoiceDirectory: View {
     }
 
     var body: some View {
+        let missing = app.knownVoices.filter { $0.referenceMP3 == nil }
         Section(String(localized: "Voice contacts")) {
-            Menu(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
-                let available = app.meetings.filter { !$0.tracks.isEmpty && $0.state != .recording &&
-                    $0.speakers.contains(where: { !$0.isNoise && !$0.name.trimmed.isEmpty }) }
-                if available.isEmpty { Text(String(localized: "Name a speaker in this meeting first.")) }
-                ForEach(available) { note in
-                    Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) {
-                        preview.stop()
-                        source = note
-                    }
-                        .disabled(app.busy[note.id] != nil)
-                }
-            }.disabled(app.demo || app.voiceStorageError)
-            if app.knownVoices.isEmpty {
-                Hint(String(localized: "There are no saved voices on this Mac."))
-            } else {
-                TextField(String(localized: "Search by name or department"), text: $filter)
-                ForEach(people) { person in
-                    HStack {
-                        Image(systemName: "person.wave.2").foregroundStyle(.tint)
-                        VStack(alignment: .leading) {
-                            Text(person.displayName).fontWeight(.medium).lineLimit(2)
-                            if let info = coverage[person.id] {
-                                Text(String(format: String(localized: "Coverage %@/100"), "\(info.score)") + " · " + info.advice)
-                                    .font(.caption).foregroundStyle(info.needsReview ? Color.orange : Color.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            HStack {
-                                Text(person.samples.count == 1 ? String(localized: "1 voice sample") :
-                                     String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
-                                if let count = person.corrections?.count, count > 0 {
-                                    Text(String(format: String(localized: "Learned · %@"), count.formatted()))
-                                }
-                                if person.referenceMP3 != nil {
-                                    Text(String(localized: "Voice reference"))
-                                } else {
-                                    Text(String(localized: "Voiceprint only"))
-                                }
-                            }.font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if person.referenceMP3 != nil {
-                            let playing = preview.contactID == person.id
-                            Button(playing ? String(localized: "Stop") : String(localized: "Listen"),
-                                   systemImage: playing ? "stop.circle.fill" : "play.circle.fill") {
-                                guard !app.screenLocked else { return }
-                                if app.player.playing { app.player.pause() }
-                                do { try preview.toggle(person) }
-                                catch { app.report(error) }
-                            }
-                            .buttonStyle(.plain).labelStyle(.iconOnly).font(.title2).foregroundStyle(.tint)
-                            .accessibilityLabel(String(format: playing ? String(localized: "Stop playing %@") :
-                                String(localized: "Listen to %@’s voice reference"), person.displayName))
-                            .help(playing ? String(localized: "Stop") : String(localized: "Listen to voice reference"))
-                        }
-                        Button(String(localized: "Samples…")) { preview.stop(); managing = person }
-                        Button(String(localized: "Edit…")) { preview.stop(); editing = person }
-                        Button(String(localized: "Forget…"), role: .destructive) {
-                            preview.stop()
-                            app.confirmation = .voice(person.id)
-                        }
-                    }
-                }
-                if app.knownVoices.contains(where: { $0.referenceMP3 == nil }) {
-                    Hint(String(localized: "Listen to linked recordings in Samples. Older voiceprints without a source cannot be played."))
+            HStack {
+                enrollmentMenu
+                Spacer()
+                if filling != nil {
+                    ProgressView().controlSize(.small)
+                    Text(status).font(.callout.monospacedDigit())
+                    Button(String(localized: "Cancel")) { filling?.cancel() }
+                } else if !missing.isEmpty {
+                    Button(String(format: String(localized: "Fill missing references (%@)"), "\(missing.count)"),
+                           systemImage: "waveform.badge.plus") { fill(missing) }
+                        .disabled(app.demo || app.voiceStorageError || AudioCompression.lame == nil)
                 }
             }
-            Hint(String(localized: "After editing voices, use More → Refresh from voice contacts. Your recording, transcript and confirmed names are kept."))
+            if !missing.isEmpty && AudioCompression.lame == nil {
+                Hint(String(localized: "Install LAME to create voice references."))
+            } else if !status.isEmpty && filling == nil {
+                Hint(status)
+            }
+            directory
         }
         .task(id: app.knownVoices) {
             let snapshot = app.knownVoices
             let values = await Self.assess(snapshot)
             if !Task.isCancelled { coverage = values }
         }
-        .onDisappear { preview.stop() }
+        .onDisappear { preview.stop(); filling?.cancel() }
+        .onChange(of: app.screenLocked) { if app.screenLocked { filling?.cancel() } }
         .onChange(of: filter) { _, _ in preview.stop() }
         .onChange(of: app.knownVoices) { _, _ in preview.stop() }
         .sheet(item: $editing) { person in
@@ -142,6 +98,105 @@ struct VoiceDirectory: View {
         }
         .sheet(item: $source) { note in
             VoiceEnrollmentSheet(app: app, note: note)
+        }
+    }
+
+    private var enrollmentMenu: some View {
+        Menu(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
+            let available = app.meetings.filter { !$0.tracks.isEmpty && $0.state != .recording &&
+                $0.speakers.contains(where: { !$0.isNoise && !$0.name.trimmed.isEmpty }) }
+            if available.isEmpty { Text(String(localized: "Name a speaker in this meeting first.")) }
+            ForEach(available) { note in
+                Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) {
+                    preview.stop()
+                    source = note
+                }
+                    .disabled(app.busy[note.id] != nil)
+            }
+        }.disabled(app.demo || app.voiceStorageError || filling != nil)
+    }
+
+    @ViewBuilder private var directory: some View {
+        if app.knownVoices.isEmpty {
+            Hint(String(localized: "There are no saved voices on this Mac."))
+        } else {
+            TextField(String(localized: "Search by name or department"), text: $filter)
+            ForEach(people) { person in
+                HStack {
+                    Image(systemName: "person.wave.2").foregroundStyle(.tint)
+                    VStack(alignment: .leading) {
+                        Text(person.displayName).fontWeight(.medium).lineLimit(2)
+                        if let info = coverage[person.id] {
+                            Text(String(format: String(localized: "Coverage %@/100"), "\(info.score)") + " · " + info.advice)
+                                .font(.caption).foregroundStyle(info.needsReview ? Color.orange : Color.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack {
+                            Text(person.samples.count == 1 ? String(localized: "1 voice sample") :
+                                 String(format: String(localized: "%@ voice samples"), "\(person.samples.count)"))
+                            if let count = person.corrections?.count, count > 0 {
+                                Text(String(format: String(localized: "Learned · %@"), count.formatted()))
+                            }
+                            if person.referenceMP3 != nil {
+                                Text(String(localized: "Voice reference"))
+                            } else {
+                                Text(String(localized: "Voiceprint only"))
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if person.referenceMP3 != nil {
+                        let playing = preview.contactID == person.id
+                        Button(playing ? String(localized: "Stop") : String(localized: "Listen"),
+                               systemImage: playing ? "stop.circle.fill" : "play.circle.fill") {
+                            guard !app.screenLocked else { return }
+                            if app.player.playing { app.player.pause() }
+                            do { try preview.toggle(person) }
+                            catch { app.report(error) }
+                        }
+                        .buttonStyle(.plain).labelStyle(.iconOnly).font(.title2).foregroundStyle(.tint)
+                        .accessibilityLabel(String(format: playing ? String(localized: "Stop playing %@") :
+                            String(localized: "Listen to %@’s voice reference"), person.displayName))
+                        .help(playing ? String(localized: "Stop") : String(localized: "Listen to voice reference"))
+                    } else {
+                        Button(String(localized: "Fill reference from original recording"), systemImage: "waveform.badge.plus") {
+                            fill([person])
+                        }
+                        .buttonStyle(.plain).labelStyle(.iconOnly).font(.title3).foregroundStyle(.tint)
+                        .help(String(localized: "Fill reference from original recording"))
+                        .disabled(filling != nil || app.demo || app.voiceStorageError || AudioCompression.lame == nil)
+                    }
+                    Button(String(localized: "Samples…")) { preview.stop(); managing = person }
+                    Button(String(localized: "Edit…")) { preview.stop(); editing = person }
+                    Button(String(localized: "Forget…"), role: .destructive) {
+                        preview.stop()
+                        app.confirmation = .voice(person.id)
+                    }
+                }
+            }
+            if app.knownVoices.contains(where: { $0.referenceMP3 == nil }) {
+                Hint(String(localized: "Use the original recording to fill gaps. Existing references stay unchanged. Private recordings are skipped."))
+            }
+        }
+        Hint(String(localized: "After editing voices, use More → Refresh from voice contacts. Your recording, transcript and confirmed names are kept."))
+    }
+
+    private func fill(_ people: [KnownVoice]) {
+        guard filling == nil else { return }
+        preview.stop()
+        filling = Task {
+            defer { filling = nil }
+            do {
+                let count = try await app.fillVoiceReferences(Set(people.map(\.id))) { index, total in
+                    status = String(format: String(localized: "Reading audio %@/%@"), "\(index)", "\(total)")
+                }
+                status = String(format: String(localized: "Added %@ voice references."), "\(count)")
+                if count < people.count {
+                    status += " " + String(format: String(localized: "%@ skipped. Choose a clip with Add voices from meeting."),
+                                           "\(people.count - count)")
+                }
+            } catch is CancellationError { status = "" }
+            catch { status = error.localizedDescription }
         }
     }
 

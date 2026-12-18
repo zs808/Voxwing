@@ -44,8 +44,26 @@ extension EnrollmentClip {
         return result
     }
 
+    @concurrent public static func rating(_ item: KnownVoice.Evidence, note: Meeting, vault: NotebookVault,
+                                         person: KnownVoice, directory: [KnownVoice]) async -> VoiceQuality.Rank? {
+        if let rating = item.rating { return rating }
+        guard !Task.isCancelled, note.id == item.source, note.tracks.contains(item.track),
+              item.start.isFinite, item.start >= 0, (3...10.001).contains(item.seconds) else { return nil }
+        let clip = Self(id: item.line, speaker: "", track: item.track,
+                        range: item.start..<(item.start + item.seconds), text: "")
+        guard let (url, range) = clip.excerpt(note, vault: vault, enhanced: item.enhanced),
+              let pcm = try? TurnAudio(url).read(range), !pcm.isEmpty else { return nil }
+        var comparison = person
+        comparison.evidence = person.evidence?.filter {
+            $0.value.source != item.source || $0.value.line != item.line
+        }
+        return VoiceQuality.rank(pcm, embedding: item.primary, contact: comparison, directory: directory,
+                                 source: item.source, line: item.line)
+    }
+
     @concurrent public static func evidence(_ clips: [Self], note: Meeting, vault: NotebookVault,
-                                             enhanced: Bool, dual: Bool) async throws -> [UUID: KnownVoice.Evidence] {
+                                             enhanced: Bool, dual: Bool,
+                                             ratings: [UUID: VoiceQuality.Rank] = [:]) async throws -> [UUID: KnownVoice.Evidence] {
         guard !clips.isEmpty else { return [:] }
         let primary = dual ? try TurnExtractor() : nil
         let verifier = dual ? try TurnExtractor(verify: true) : nil
@@ -55,11 +73,16 @@ extension EnrollmentClip {
             try Task.checkCancellation()
             var item = KnownVoice.Evidence(source: note.id, line: clip.id, track: clip.track,
                 start: clip.range.lowerBound, seconds: clip.duration, enhanced: enhanced)
+            item.rating = ratings[clip.id]
             if let (url, range) = clip.excerpt(note, vault: vault, enhanced: enhanced), let primary, let verifier {
                 if readers[url] == nil { readers[url] = try TurnAudio(url) }
                 let pcm = try readers[url]?.read(range) ?? []
                 item.primary = primary.embedding(pcm)
                 item.verifier = verifier.embedding(pcm)
+                if item.rating == nil, !pcm.isEmpty {
+                    item.rating = VoiceQuality.rank(pcm, embedding: item.primary, contact: nil,
+                                                   directory: [], source: note.id, line: clip.id)
+                }
             }
             result[clip.id] = item
         }

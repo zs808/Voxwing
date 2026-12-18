@@ -1,5 +1,13 @@
 import Foundation
 
+extension KnownVoice.ClipRank {
+    public var reason: String {
+        if issue { return String(localized: "Check speaker") }
+        if duplicate { return String(localized: "Similar sample") }
+        return String(localized: "Clear speech")
+    }
+}
+
 public enum VoiceQuality {
     public static func cosine(_ a: [Float], _ b: [Float]) -> Float? {
         guard a.count == b.count, !a.isEmpty else { return nil }
@@ -73,16 +81,7 @@ public enum VoiceQuality {
                        agreement: consistency, rival: competitor, needsReview: flagged)
     }
 
-    public struct Rank: Sendable {
-        public let score: Int
-        public let issue: Bool
-        public let duplicate: Bool
-        public var reason: String {
-            if issue { return String(localized: "Check speaker") }
-            if duplicate { return String(localized: "Similar sample") }
-            return String(localized: "Clear speech")
-        }
-    }
+    public typealias Rank = KnownVoice.ClipRank
 
     /// Prefer audible solo speech, good level, a consistent identity and new
     /// acoustic evidence. Treat ambiguous candidates as reviewable, never delete them.

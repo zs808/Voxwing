@@ -127,8 +127,8 @@ extension FileTranscriber {
     /// Learning needs a few clean clips. Seek directly into the underlying
     /// files even if the user joined two hours of room recordings.
     public func correctionSamples(for note: Meeting, speaker: String, vault: NotebookVault,
-                                  enhanced: Bool) async throws -> [VoiceSample] {
-        let candidates = EnrollmentClip.candidates(in: note, limit: 3)[speaker] ?? []
+                                  enhanced: Bool, limit: Int = 3) async throws -> [VoiceSample] {
+        let candidates = EnrollmentClip.candidates(in: note, limit: limit)[speaker] ?? []
         var files: [URL: [(EnrollmentClip, Range<Double>)]] = [:]
         for candidate in candidates {
             var range = candidate.range

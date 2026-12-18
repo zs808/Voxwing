@@ -25,9 +25,13 @@ struct SpeakerSheet: View {
     }
     @State private var contact: UUID?
     @State private var department = ""
-    @State private var saveReference = false
+    @State private var saveReference = true
+    @State private var replacing: KnownVoice?
+    private var existingReference: KnownVoice? {
+        app.knownVoices.first { $0.id == contact && $0.referenceMP3 != nil }
+    }
     private var canSaveReference: Bool {
-        guard !note.localOnly, let sample, sample.end - sample.start >= 3, note.tracks.contains(sample.track),
+        guard app.allowsReference(from: note), let sample, sample.end - sample.start >= 3, note.tracks.contains(sample.track),
               AudioCompression.lame != nil else { return false }
         let end = min(sample.end, sample.start + 6)
         return !note.utterances.contains { $0.track == sample.track && $0.speaker != speaker.id &&
@@ -134,7 +138,7 @@ struct SpeakerSheet: View {
                         Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
                     } else if vector != nil && !app.voiceStorageError {
                         Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
-                            .onChange(of: remember) { _, enabled in if !enabled { contact = nil; saveReference = false } }
+                            .onChange(of: remember) { _, enabled in if !enabled { contact = nil; saveReference = true } }
                         if remember {
                             Picker(String(localized: "Save sample to"), selection: $contact) {
                                 Text(String(localized: "New contact")).tag(UUID?.none)
@@ -143,6 +147,8 @@ struct SpeakerSheet: View {
                                 }
                             }
                             .onChange(of: contact) { _, id in
+                                replacing = nil
+                                saveReference = true
                                 if let person = app.knownVoices.first(where: { $0.id == id }) { name = person.name }
                             }
                             if contact == nil {
@@ -150,8 +156,15 @@ struct SpeakerSheet: View {
                                     .textFieldStyle(.roundedBorder)
                             }
                             if canSaveReference {
-                                Toggle(String(localized: "With consent, save or replace the first 6 seconds for optional model matching"), isOn: $saveReference)
-                                    .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+                                if let existingReference {
+                                    Toggle(String(localized: "Replace the existing voice reference"), isOn: Binding(
+                                        get: { replacing == existingReference },
+                                        set: { replacing = $0 ? existingReference : nil }
+                                    )).toggleStyle(.checkbox)
+                                } else {
+                                    Toggle(String(localized: "Save a voice reference (up to 6 seconds)"), isOn: $saveReference)
+                                        .toggleStyle(.checkbox)
+                                }
                             }
                         }
                         Text(String(localized: "With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings."))
@@ -251,8 +264,9 @@ struct SpeakerSheet: View {
             do {
                 try app.validateSpeaker(speaker, in: note)
                 var audio: Data?
-                if saveReference {
-                    guard canSaveReference, let sample, let vault = app.vault, let current = app.meeting(note.id),
+                let include = existingReference.map { $0 == replacing } ?? saveReference
+                if include && canSaveReference {
+                    guard let sample, let vault = app.vault, let current = app.meeting(note.id),
                           !current.localOnly, current.utterances == note.utterances else { throw Workspace.WorkflowError.edited }
                     audio = try AudioFiles.reference(note, track: sample.track, vault: vault, enhanced: evidence?.enhanced ?? false,
                                                            start: sample.start, duration: sample.end - sample.start)
