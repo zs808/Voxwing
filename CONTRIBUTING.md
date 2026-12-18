@@ -16,7 +16,18 @@ open -n dist/Voxwing.app --args --demo
 
 Demo mode uses a new temporary notebook with fictional meetings. It prevents real capture, voice downloads, credential storage, agent sharing and model processing. Close it before installing another build.
 
-To run from Xcode, use `xcodegen generate`, open `Voxwing.xcodeproj` and select the **Voxwing** scheme and **My Mac**. Add `--demo` to the run arguments for a disposable notebook. Make project changes in `project.yml`. The generated project is ignored.
+To run from Xcode, run `bash scripts/prepare-voice-runtime.sh` followed by `xcodegen generate`, open `Voxwing.xcodeproj` and select the **Voxwing** scheme and **My Mac**. Add `--demo` to the run arguments for a disposable notebook. Make project changes in `project.yml`. The generated project is ignored.
+
+The build script fetches a pinned static sherpa-onnx runtime and verifies its SHA-256 digest. The app downloads the separate model files from Settings → Voices. With speaker recognition and both review models installed, test the native extraction and synthetic speaker correction paths from the repo root.
+
+```bash
+bash scripts/prepare-voice-runtime.sh
+VOXWING_TEST_RUNTIME=1 VOXWING_SAMPLE_TEST=local swift test --disable-automatic-resolution \
+    -Xlinker "$PWD/.build/VoiceRuntime/libVoiceModels.a" \
+    -Xlinker -u -Xlinker _SherpaOnnxCreateSpeakerEmbeddingExtractor -Xlinker -export_dynamic \
+    -Xlinker -framework -Xlinker Accelerate -Xlinker -framework -Xlinker CoreML -Xlinker -lc++ \
+    --filter 'VoiceReviewTests|VoiceDirectoryTests'
+```
 
 The release script builds an arm64 app and helper, signs both locally, verifies the bundle and produces `dist/Voxwing-macOS-arm64.zip` and its SHA-256 file. It checks the FluidAudio revision against [Package.resolved](Package.resolved). No model weights or signing credentials are required.
 

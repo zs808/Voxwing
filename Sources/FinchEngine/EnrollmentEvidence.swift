@@ -1,0 +1,68 @@
+import Foundation
+
+extension EnrollmentClip {
+    /// Match the exact excerpt offered by the rename sheet, never the other
+    /// turns that happen to share its provisional speaker number.
+    public static func example(in note: Meeting, speaker: String) -> Self? {
+        guard let line = note.utterances.filter({ $0.speaker == speaker && !$0.overlap })
+            .max(by: { min(10, $0.end - $0.start) < min(10, $1.end - $1.start) }) else { return nil }
+        let end = min(line.end, line.start + 10)
+        guard end - line.start >= 3, !note.utterances.contains(where: {
+            $0.id != line.id && $0.track == line.track && $0.start < end && $0.end > line.start
+        }) else { return nil }
+        return EnrollmentClip(id: line.id, speaker: speaker, track: line.track, range: line.start..<end, text: line.text)
+    }
+
+    private func excerpt(_ note: Meeting, vault: NotebookVault, enhanced: Bool) -> (URL, Range<Double>)? {
+        var source = note.id
+        var start = range.lowerBound
+        if let edit = note.recordingEdit {
+            guard let piece = edit.pieces.first(where: {
+                $0.tracks.contains(track) && $0.start <= start && $0.end >= range.upperBound
+            }) else { return nil }
+            source = piece.source
+            start = start - piece.start + piece.offset
+        }
+        return (vault.audio(track, for: source, enhanced: enhanced), start..<(start + duration))
+    }
+
+    @concurrent public static func rank(_ clips: [Self], note: Meeting, contacts: [KnownVoice],
+                                         targets: [String: UUID], vault: NotebookVault,
+                                         enhanced: Bool, dual: Bool) async throws -> [UUID: VoiceQuality.Rank] {
+        let engine = dual ? try TurnExtractor() : nil
+        var readers: [URL: TurnAudio] = [:]
+        var result: [UUID: VoiceQuality.Rank] = [:]
+        for clip in clips {
+            try Task.checkCancellation()
+            guard let (url, range) = clip.excerpt(note, vault: vault, enhanced: enhanced) else { continue }
+            if readers[url] == nil { readers[url] = try TurnAudio(url) }
+            let samples = try readers[url]?.read(range) ?? []
+            let contact = contacts.first { $0.id == targets[clip.speaker] }
+            result[clip.id] = VoiceQuality.rank(samples, embedding: engine?.embedding(samples),
+                contact: contact, directory: contacts, source: note.id, line: clip.id)
+        }
+        return result
+    }
+
+    @concurrent public static func evidence(_ clips: [Self], note: Meeting, vault: NotebookVault,
+                                             enhanced: Bool, dual: Bool) async throws -> [UUID: KnownVoice.Evidence] {
+        guard !clips.isEmpty else { return [:] }
+        let primary = dual ? try TurnExtractor() : nil
+        let verifier = dual ? try TurnExtractor(verify: true) : nil
+        var result: [UUID: KnownVoice.Evidence] = [:]
+        var readers: [URL: TurnAudio] = [:]
+        for clip in clips {
+            try Task.checkCancellation()
+            var item = KnownVoice.Evidence(source: note.id, line: clip.id, track: clip.track,
+                start: clip.range.lowerBound, seconds: clip.duration, enhanced: enhanced)
+            if let (url, range) = clip.excerpt(note, vault: vault, enhanced: enhanced), let primary, let verifier {
+                if readers[url] == nil { readers[url] = try TurnAudio(url) }
+                let pcm = try readers[url]?.read(range) ?? []
+                item.primary = primary.embedding(pcm)
+                item.verifier = verifier.embedding(pcm)
+            }
+            result[clip.id] = item
+        }
+        return result
+    }
+}

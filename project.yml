@@ -39,7 +39,11 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES
+        LIBRARY_SEARCH_PATHS: '$(inherited) "$(SRCROOT)/.build/VoiceRuntime"'
+        OTHER_LDFLAGS: '$(inherited) -Wl,-u,_SherpaOnnxCreateSpeakerEmbeddingExtractor -Wl,-export_dynamic -lc++ -framework Accelerate -framework CoreML'
     dependencies:
+      - framework: .build/VoiceRuntime/libVoiceModels.a
+        embed: false
       - package: VoxwingRuntime
         product: FinchEngine
       - target: VoxwingBridge

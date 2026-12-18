@@ -25,7 +25,7 @@ struct LocalInferenceTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_VOICE_FIXTURE"] == "local"))
     func englishFrenchMeeting() async throws {
         let engine = VoiceEngine()
-        for model in VoiceModel.allCases { try #require(await engine.isInstalled(model)) }
+        for model in [VoiceModel.speakers, .parakeet] { try #require(await engine.isInstalled(model)) }
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }

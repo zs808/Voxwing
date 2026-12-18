@@ -16,7 +16,8 @@ let package = Package(
     targets: [
         .target(name: "FinchAudio"),
         .target(name: "FinchIntelligence"),
-        .target(name: "FinchVoices", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
+        .target(name: "VoiceRuntime"),
+        .target(name: "FinchVoices", dependencies: ["VoiceRuntime", .product(name: "FluidAudio", package: "FluidAudio")]),
         .target(name: "VoxwingKit"),
         .target(name: "FinchEngine", dependencies: ["VoxwingKit", "FinchAudio", "FinchIntelligence", "FinchVoices"]),
         .executableTarget(name: "Voxwing", dependencies: ["FinchEngine", "VoxwingKit", "FinchAudio", "FinchVoices", "FinchIntelligence"]),

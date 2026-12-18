@@ -38,3 +38,11 @@ https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/7dd20fe6b
 The FluidAudio runtime is distributed under Apache 2.0. Its license and the
 VBx and fastcluster notices accompany this document.
 https://github.com/FluidInference/FluidAudio/tree/v0.18.7
+
+Optional local review of speaker changes
+
+3D-Speaker CAM++ and ERes2NetV2 ONNX models are obtained separately.
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+https://github.com/modelscope/3D-Speaker
+The bundled sherpa-onnx 2.0.4 and ONNX Runtime 1.28.2 libraries are
+accompanied by their licenses and third-party notices.

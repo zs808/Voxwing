@@ -55,6 +55,8 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     public var track: AudioTrack
     public var overlap: Bool
     public var edited: Bool
+    /// A speaker confirmation alone is not a text edit and must not disable the recording workflow.
+    public var reviewedSpeaker: String?
     /// Per-track request index for aligning anonymous speakers. Absent in older libraries.
     public var modelClip: Int?
 
@@ -216,6 +218,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     /// Nil keeps automatic matching against the directory. An explicit roster
     /// stays local and never grants permission to send reference audio.
     public var voiceContactIDs: Set<UUID>?
+    public var voiceChecks: [VoiceCheck]?
     public var duration: Double = 0
     /// Wall-clock time of the first turn in a transcript without a recording.
     /// Utterance offsets, bookmarks and subtitles remain relative to the meeting.
@@ -300,6 +303,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func rename(_ id: String, to name: String) {
         guard let i = speakers.firstIndex(where: { $0.id == id }) else { return }
+        voiceChecks?.removeAll { $0.speaker == id }
         speakers[i].name = String(name.trimmed.prefix(120))
         speakers[i].suggestedName = nil
         speakers[i].suggestionReason = nil
@@ -366,6 +370,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         for index in utterances.indices where utterances[index].speaker == source {
             utterances[index].speaker = destination
         }
+        voiceChecks?.removeAll { $0.speaker == source || $0.speaker == destination }
         speakers.removeAll { $0.id == source }
     }
 
@@ -373,6 +378,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         guard speaker(destination) != nil, let i = utterances.firstIndex(where: { $0.id == lineID }) else { return }
         let source = utterances[i].speaker
         utterances[i].speaker = destination
+        voiceChecks?.removeAll { $0.id == lineID }
         utterances[i].edited = true
         for index in recap.items.indices where recap.items[index].citation == lineID && recap.items[index].owner == source {
             recap.items[index].owner = destination
@@ -435,6 +441,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func prepareForNewTranscript() {
+        voiceChecks = nil
         saveTranscriptRevision()
         recap = Recap()
         previousRecap = nil
@@ -453,6 +460,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func restoreTranscript() {
         guard let old = previousTranscript else { return }
+        voiceChecks = nil
         previousTranscript = revision
         previousTranscript?.speakerBreakdown = old.speakerBreakdown
         speakers = old.speakers
@@ -486,6 +494,7 @@ public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
         public let source: UUID
         public let lines: Set<UUID>
         public let vector: [Float]
+        public var evidence: Evidence?
         public init(source: UUID, lines: Set<UUID>, vector: [Float]) {
             self.source = source
             self.lines = lines
@@ -503,6 +512,9 @@ public struct KnownVoice: Identifiable, Codable, Equatable, Sendable {
     public var vector: [Float]
     public var department: String?
     public var additionalSamples: [[Float]]?
+    /// Indexed by original sample position. Absent for legacy vector-only enrollments.
+    public var evidence: [Int: Evidence]?
+    public var referenceSample: Int?
     /// Optional audio for one deliberately approved reference, separate from local embeddings.
     public var referenceMP3: Data?
     public var samples: [[Float]] { [vector] + (additionalSamples ?? []) }

@@ -239,9 +239,19 @@ private struct VoiceSettings: View {
         Section {
             Toggle(String(localized: "Suggest names from saved voices"), isOn: $app.preferences.matchVoices)
             Hint(String(localized: "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them."))
+            if app.installed.contains(.turnReview) {
+                Toggle(String(localized: "Review individual turns locally"), isOn: $app.preferences.voiceReview)
+                    .disabled(!app.preferences.matchVoices)
+            } else if app.installing == VoiceModel.turnReview.rawValue {
+                ProgressView(value: app.installProgress)
+            } else {
+                Button(String(localized: "Download CAM++ and ERes2NetV2 (100 MB)")) { app.install(.turnReview) }
+                    .disabled(app.installing != nil || app.demo)
+            }
+            Hint(String(localized: "After transcription, CAM++ checks each turn. ERes2NetV2 verifies conflicts. Review suggestions before making changes."))
             Toggle(String(localized: "Learn from confirmed speakers on this Mac"), isOn: $app.preferences.learnVoices)
                 .disabled(!app.preferences.matchVoices)
-            Hint(String(localized: "When you confirm a contact, keep up to six recent voiceprints for that person. No new audio is stored."))
+            Hint(String(localized: "Choose to learn the preview when confirming a name. Up to six learned voiceprints per contact stay on this Mac."))
             if !app.installed.contains(.speakers) { Hint(String(localized: "Install speaker recognition in Settings first.")) }
         }
         VoiceDirectory(app: app)

@@ -33,6 +33,7 @@ struct TranscriptView: View {
     @State private var speaker: String?
     @State private var follow = true
     @State private var pointed: UUID?
+    @State private var showingChecks = false
 
     var body: some View {
         // Keep filtering outside the scroll reader and interim caption updates.
@@ -80,6 +81,15 @@ struct TranscriptView: View {
             if let preview {
                 TranscriptPreviewView(app: app, note: note, preview: preview)
             } else {
+                if let checks = note.voiceChecks, !checks.isEmpty {
+                    HStack {
+                        Label(String(format: String(localized: "Check speaker on %@ turns"), "\(checks.count)"),
+                              systemImage: "person.wave.2").fontWeight(.medium)
+                        Spacer()
+                        Button(String(localized: "Review turns…")) { showingChecks = true }
+                            .disabled(app.busy[note.id] != nil)
+                    }.padding(.bottom, 10)
+                }
                 if let changes = note.speakerChanges {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -108,6 +118,7 @@ struct TranscriptView: View {
         }
         .onChange(of: group) { _, _ in speaker = nil }
         .onChange(of: people) { _, _ in if selection == nil { speaker = nil } }
+        .sheet(isPresented: $showingChecks) { VoiceCheckSheet(app: app, id: note.id) }
     }
 
     private func transcript(_ lines: [Utterance]) -> some View {

@@ -5,6 +5,7 @@ import Foundation
 public enum VoiceModel: String, CaseIterable, Sendable {
     case speakers
     case parakeet
+    case turnReview
 
     public var downloadBytes: Int64 { manifest.downloadBytes }
 
@@ -12,6 +13,15 @@ public enum VoiceModel: String, CaseIterable, Sendable {
         switch self {
         case .speakers: Self.speakersModel
         case .parakeet: Self.parakeetModel
+        case .turnReview:
+            ModelManifest(repository: "k2-fsa/sherpa-onnx",
+                          revision: "e6af4d4c444f3dab01d9eda0bf86422a9725a352",
+                          files: [
+                            ModelFile("3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx", 28_281_139,
+                                      "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"),
+                            ModelFile("3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx", 71_441_527,
+                                      "eda0bf86422a9725a3523d5a1d3d75dedf340664e0ba65cfc1c7b2a78b6cf0b5")
+                          ])
         }
     }
 

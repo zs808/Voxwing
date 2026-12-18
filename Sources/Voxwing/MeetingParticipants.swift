@@ -28,6 +28,7 @@ struct MeetingParticipants: Equatable {
         var seen: Set<String> = []
         let invitees = (people.map(\.name) + names).filter { seen.insert($0).inserted }
         if scope != note.voiceContactIDs || invitees != note.invitees {
+            note.voiceChecks = nil
             for i in note.speakers.indices where note.speakers[i].needsName {
                 note.speakers[i].suggestedName = nil
                 note.speakers[i].suggestionReason = nil

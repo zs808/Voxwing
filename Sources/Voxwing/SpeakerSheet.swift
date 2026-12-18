@@ -9,10 +9,10 @@ struct SpeakerSheet: View {
     @State private var name: String
     @State private var remember = false
     @State private var selectedPerson: UUID?
-    @State private var learn = true
+    @State private var learn = false
     private var roster: [KnownVoice] { note.matchingContacts(app.knownVoices) }
     private var learningTarget: KnownVoice? {
-        guard !remember, !preparing, app.canLearnVoice(in: note),
+        guard !remember, !preparing, app.canLearnVoice(in: note), example != nil,
               selectedPerson != nil || name.trimmed != speaker.name,
               let person = VoiceLearning.contact(named: name, selected: selectedPerson, in: roster)
         else { return nil }
@@ -34,7 +34,7 @@ struct SpeakerSheet: View {
             $0.start < end && $0.end > sample.start }
     }
     @State private var merge: String?
-    @State private var playing = false
+    @State private var preview = Playback()
     @State private var confirming = false
     @State private var preparing = false
     @State private var prepared: [Float]?
@@ -43,9 +43,11 @@ struct SpeakerSheet: View {
         note.utterances.filter { $0.speaker == speaker.id && !$0.overlap }
             .max { min(10, $0.end - $0.start) < min(10, $1.end - $1.start) }
     }
-    private var vector: [Float]? { prepared ?? app.vectors[note.id]?[speaker.id] }
+    @State private var evidence: KnownVoice.Evidence?
+    private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id) }
+    private var vector: [Float]? { prepared }
     private var canPrepare: Bool {
-        !app.demo && !app.voiceStorageError && app.installed.contains(.speakers) && !note.tracks.isEmpty
+        !app.demo && !app.voiceStorageError && app.installed.contains(.speakers) && !note.tracks.isEmpty && example != nil
     }
 
     init(app: Workspace, note: Meeting, speaker: Speaker) {
@@ -64,11 +66,20 @@ struct SpeakerSheet: View {
                 HStack(alignment: .top, spacing: 10) {
                     if !note.tracks.isEmpty {
                         Button {
-                            if playing && app.player.playing { app.player.pause(); playing = false }
-                            else { app.play(note, from: sample.start, for: min(12, max(2, sample.end - sample.start))); playing = true }
+                            if preview.playing { preview.pause(); return }
+                            guard !app.screenLocked, let vault = app.vault else { return }
+                            app.player.pause()
+                            app.referencePlayer.stop()
+                            var source = note
+                            source.tracks = [sample.track]
+                            do {
+                                preview.close()
+                                try preview.load(source, from: vault, preferEnhanced: app.preferences.workflow.voicesEnhanced)
+                                preview.play(from: sample.start, for: min(10, sample.end - sample.start))
+                            } catch { app.report(error) }
                         } label: {
-                            Label(playing && app.player.playing ? String(localized: "Pause") : String(localized: "Listen"),
-                                  systemImage: playing && app.player.playing ? "pause.fill" : "play.fill")
+                            Label(preview.playing ? String(localized: "Pause") : String(localized: "Listen"),
+                                  systemImage: preview.playing ? "pause.fill" : "play.fill")
                                 .labelStyle(.iconOnly).foregroundStyle(.white).frame(width: 30, height: 30)
                                 .background(Circle().fill(Color.indigo)).contentShape(Circle())
                         }.buttonStyle(.plain)
@@ -118,7 +129,7 @@ struct SpeakerSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     if learningTarget != nil && learn {
-                        Text(String(localized: "Only clear speech is used. Undo the update in Voices → Edit."))
+                        Text(String(localized: "Only this preview is learned. Other turns stay out of your contacts."))
                     } else if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
                         Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
                     } else if vector != nil && !app.voiceStorageError {
@@ -181,7 +192,7 @@ struct SpeakerSheet: View {
             }
         }
         .onDisappear {
-            if playing { app.player.pause() }
+            preview.close()
             if preparing { app.cancel(note.id) }
         }
         .confirmationDialog(String(localized: "Combine these speakers throughout this meeting?"), isPresented: $confirming, titleVisibility: .visible) {
@@ -213,14 +224,19 @@ struct SpeakerSheet: View {
 
     private func prepare() {
         guard let vault = app.vault, app.busy[note.id] == nil, !app.screenLocked else { return }
-        let selection = EnrollmentClip.candidates(in: note, limit: 3)[speaker.id] ?? []
+        guard let example else { return }
+        let selection = [example]
         preparing = true
+        let enhanced = app.preferences.workflow.voicesEnhanced
         app.run(note.id, String(localized: "Checking saved voice")) {
             defer { preparing = false }
             let result = try await FileTranscriber(voices: app.voices).samples(for: note, vault: vault, excerpts: selection,
-                enhanced: app.preferences.workflow.voicesEnhanced)
+                enhanced: enhanced)
+            let proofs = try await EnrollmentClip.evidence(selection, note: note, vault: vault,
+                enhanced: enhanced, dual: app.installed.contains(.turnReview))
             try Task.checkCancellation()
             guard !app.screenLocked, app.meeting(note.id)?.utterances == note.utterances else { return }
+            evidence = proofs[example.id]
             prepared = VoiceMatcher.pooled(result.map(\.vector))
             if prepared != nil { remember = true }
             if prepared == nil {
@@ -238,11 +254,11 @@ struct SpeakerSheet: View {
                 if saveReference {
                     guard canSaveReference, let sample, let vault = app.vault, let current = app.meeting(note.id),
                           !current.localOnly, current.utterances == note.utterances else { throw Workspace.WorkflowError.edited }
-                    audio = try AudioFiles.reference(note, track: sample.track, vault: vault,
+                    audio = try AudioFiles.reference(note, track: sample.track, vault: vault, enhanced: evidence?.enhanced ?? false,
                                                            start: sample.start, duration: sample.end - sample.start)
                 }
                 try app.enroll(name: String(name.prefix(120)), vector: vector, contact: contact,
-                               department: department, reference: audio)
+                               department: department, reference: audio, evidence: evidence)
             }
             catch { app.report(error); return }
         }
@@ -295,6 +311,7 @@ struct LineSheet: View {
             }
             note.utterances[index].text = text.trimmed
             note.utterances[index].edited = true
+            note.voiceChecks?.removeAll { $0.id == phrase.id }
         }
         if speaker != phrase.speaker {
             app.retireLearning(in: note.id, lines: [phrase.id])

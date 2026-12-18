@@ -128,6 +128,8 @@ extension Workspace {
         change(note.id) { meeting in
             for index in meeting.speakers.indices where ids.contains(meeting.speakers[index].id) {
                 meeting.speakers[index].isNoise = value
+                let id = meeting.speakers[index].id
+                meeting.voiceChecks?.removeAll { $0.speaker == id }
             }
         }
         if !dirty.contains(note.id) {

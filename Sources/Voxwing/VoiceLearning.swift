@@ -77,8 +77,11 @@ extension Workspace {
         let enhanced = preferences.workflow.voicesEnhanced
         run(saved.id, String(localized: "Learning from your confirmation")) { [self] in
             do {
-                let samples = try await FileTranscriber(voices: voices).correctionSamples(for: saved,
-                    speaker: speaker.id, vault: vault, enhanced: enhanced)
+                guard let example = EnrollmentClip.example(in: saved, speaker: speaker.id) else { return }
+                let samples = try await FileTranscriber(voices: voices).samples(for: saved, vault: vault,
+                    excerpts: [example], enhanced: enhanced)
+                let evidence = try await EnrollmentClip.evidence([example], note: saved, vault: vault,
+                    enhanced: enhanced, dual: installed.contains(.turnReview))
                 try Task.checkCancellation()
                 guard canLearnVoice(in: saved), let latest = meeting(saved.id), !dirty.contains(saved.id),
                       latest.utterances == saved.utterances, latest.speaker(speaker.id) == saved.speaker(speaker.id),
@@ -97,6 +100,10 @@ extension Workspace {
                                                           originals: knownVoices.enrolledProfiles) else {
                     notify(String(localized: "Name saved. No new reliable voice sample."), icon: "info.circle.fill")
                     return
+                }
+                if var history = updated[index].corrections, !history.isEmpty {
+                    history[history.count-1].evidence = evidence[example.id]
+                    updated[index].corrections = history
                 }
                 try vault.saveVoices(updated)
                 knownVoices = updated

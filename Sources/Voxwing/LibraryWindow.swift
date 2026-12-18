@@ -274,11 +274,16 @@ struct MeetingMenu: View {
                     Button(String(localized: "Align speakers across clips…"), systemImage: "person.2") {
                         app.sheet = .mergeSpeakers(note.id)
                     }.disabled(app.demo || note.speakers.count < 2)
-                    Button(String(localized: "Match saved voices again"), systemImage: "person.wave.2") {
+                    Button(String(localized: "Refresh from voice contacts"), systemImage: "arrow.triangle.2.circlepath") {
                         app.rematchVoices(note.id)
                     }.disabled(!app.preferences.matchVoices || !app.installed.contains(.speakers) ||
                                app.knownVoices.isEmpty || app.demo)
                 }
+            }
+            if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) {
+                Button(String(localized: "Clear voice matches for this meeting"), systemImage: "person.crop.circle.badge.minus") {
+                    app.change(note.id) { $0.resetVoiceMatches() }
+                }.disabled(app.busy[note.id] != nil || note.state == .recording)
             }
             if note.previousRecap != nil {
                 Button(String(localized: "Restore Previous Summary"), systemImage: "arrow.uturn.backward") {

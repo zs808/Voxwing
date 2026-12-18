@@ -69,6 +69,7 @@ public struct TranscriptDraft: Sendable {
 
     public func applying(to note: Meeting) -> Meeting {
         var result = note
+        result.voiceChecks = nil
         result.speakers = speakers
         result.utterances = utterances
         result.duration = max(note.duration, utterances.map(\.end).max() ?? 0)

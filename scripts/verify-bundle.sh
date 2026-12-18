@@ -15,7 +15,16 @@ done
 test -s "$contents/Resources/AppIcon.icns"
 test -s "$contents/Resources/Assets.car"
 test -s "$contents/Resources/Licenses/Optional Models.txt"
-for label in Voxwing FluidAudio VBx fastcluster; do test -s "$contents/Resources/Licenses/$label.txt"; done
+exports="$(nm -gU "$contents/MacOS/Voxwing")"
+for name in CreateSpeakerEmbeddingExtractor SpeakerEmbeddingExtractorDim DestroySpeakerEmbeddingExtractor \
+    SpeakerEmbeddingExtractorCreateStream OnlineStreamAcceptWaveform OnlineStreamInputFinished \
+    SpeakerEmbeddingExtractorIsReady SpeakerEmbeddingExtractorComputeEmbedding \
+    SpeakerEmbeddingExtractorDestroyEmbedding DestroyOnlineStream; do
+    grep -F " _SherpaOnnx$name" <<< "$exports" >/dev/null || { echo "Missing voice runtime symbol $name"; exit 1; }
+done
+for label in Voxwing FluidAudio VBx fastcluster sherpa-onnx ONNXRuntime ONNXRuntime-ThirdParty; do
+    test -s "$contents/Resources/Licenses/$label.txt"
+done
 plutil -lint "$contents/Info.plist" "$contents/Resources/PrivacyInfo.xcprivacy"
 [[ "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" == com.robinvivant.Voxwing ]] || {
     echo "Unexpected bundle identifier." >&2; exit 1;

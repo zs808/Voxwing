@@ -138,6 +138,11 @@ struct Preferences: Codable, Equatable {
     var parakeet = false
     var speakerSeparation = false
     var matchVoices = false
+    private var reviewTurns: Bool?
+    var voiceReview: Bool {
+        get { reviewTurns ?? true }
+        set { reviewTurns = newValue }
+    }
     private var learnOnConfirmation: Bool?
     var learnVoices: Bool {
         get { learnOnConfirmation ?? true }

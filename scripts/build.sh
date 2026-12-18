@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -m)" == arm64 ]] || { echo "Use a native Apple silicon shell." >&2; exit 1; }
 command -v xcodegen >/dev/null || { echo "Install XcodeGen with brew install xcodegen." >&2; exit 1; }
+bash scripts/prepare-voice-runtime.sh
 xcodegen generate
 root="$PWD"
 derived="$root/.build/Native"

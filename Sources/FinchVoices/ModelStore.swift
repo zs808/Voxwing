@@ -13,6 +13,7 @@ public enum VoiceError: LocalizedError, Equatable, Sendable {
         switch self {
         case .notInstalled(.speakers): String(localized: "Install speaker recognition in Settings first.")
         case .notInstalled(.parakeet): String(localized: "Install Parakeet in Settings first.")
+        case .notInstalled(.turnReview): String(localized: "Install voice review in Settings → Voices.")
         case .invalidAudio: String(localized: "Choose a readable local audio file.")
         case .integrity: String(localized: "The model files failed verification. Please reinstall the model.")
         case .busy: String(localized: "This model is already in use. Try again when the current operation finishes.")
@@ -93,7 +94,10 @@ struct ModelStore: Sendable {
         var completed: Int64 = 0
         for asset in manifest.files {
             try Task.checkCancellation()
-            guard let url = URL(string: "https://huggingface.co/\(manifest.repository)/resolve/\(manifest.revision)/\(asset.name)")
+            let base = model == .turnReview
+                ? "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
+                : "https://huggingface.co/\(manifest.repository)/resolve/\(manifest.revision)"
+            guard let url = URL(string: "\(base)/\(asset.name)")
             else { throw URLError(.badURL) }
             let prior = completed
             let temporary = try await fetch(url) { written in

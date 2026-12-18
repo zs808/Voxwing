@@ -8,6 +8,82 @@ import Testing
 @testable import Voxwing
 
 @MainActor @Suite struct VoiceDirectoryTests {
+    @Test func removingLocalMatchesLeavesHistoryNamesAndDirectoryAlone() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        let contact = KnownVoice(name: "A", vector: [1,0])
+        app.knownVoices = [contact]
+        try vault.saveVoices([contact])
+        var note = Meeting(title: "Saved", origin: .imported)
+        let p = note.addSpeaker(name: "B")
+        _ = note.addSpeaker()
+        _ = note.addSpeaker()
+        note.speakers[1].suggestVoice(contact, similarity: 0.73)
+        note.speakers[2].suggestedName = "Calendar"
+        note.utterances = [Utterance(speaker: p, start: 0, end: 5, text: "same", track: .imported)]
+        note.voiceChecks = [VoiceCheck(line: note.utterances[0], contact: contact.id, primary: 0.7, verifier: 0.6)]
+        #expect(!note.export(.json).contains(contact.id.uuidString))
+        let before = note
+        note.resetVoiceMatches()
+        #expect(note.voiceChecks == nil && note.speakers[1].suggestedName == nil)
+        #expect(note.speakers[0].name == "B" && note.speakers[2].suggestedName == "Calendar")
+        #expect(before.utterances == note.utterances && note.title == "Saved")
+        #expect(try vault.loadVoices() == [contact])
+    }
+
+    @Test func acceptingOneTurnNeverRenamesTheWholeGroupOrLearnsIt() throws {
+        let person = KnownVoice(name: "B", vector: [1,2])
+        var note = Meeting(title: "History", origin: .room)
+        let a = note.addSpeaker(name: "A")
+        let b = note.addSpeaker(name: "B")
+        note.utterances = [
+            Utterance(speaker: a, start: 0, end: 5, text: "one", track: .microphone),
+            Utterance(speaker: a, start: 6, end: 11, text: "two", track: .microphone)
+        ]
+        let checks = note.utterances.map { VoiceCheck(line: $0, contact: person.id, primary: 0.7, verifier: 0.6) }
+        note.voiceChecks = checks
+        var ambiguous = note
+        ambiguous.decide(checks[0], use: person, ambiguous: true)
+        #expect(ambiguous.utterances[0].speaker != b && ambiguous.speakers.count == 3)
+        note.decide(checks[0], use: person)
+        #expect(note.voiceChecks == [checks[1]])
+        #expect(note.utterances.map(\.speaker) == [b,a] && note.utterances.map(\.text) == ["one","two"])
+        note.decide(checks[1], use: nil)
+        #expect(note.voiceChecks == nil && note.utterances[1].reviewedSpeaker == a)
+        #expect(!note.utterances[1].edited && note.utterances[0].edited)
+        #expect(TurnReview.probes(note, track: .microphone).isEmpty)
+        note.decide(checks[1], use: person)
+        #expect(note.utterances[1].speaker == a)
+    }
+
+    @Test func batchSkipsOtherOwnersAndPreservesAudioLinkOnCleanup() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var note = Meeting(title: "Demo", origin: .room)
+        note.tracks = [.microphone]
+        let p = note.addSpeaker(name: "A")
+        note.utterances = [Utterance(speaker: p, start: 0, end: 5, text: "solo", track: .microphone)]
+        app.meetings = [note]
+        var a = KnownVoice(name: "A", vector: [1,0])
+        let old = KnownVoice.Evidence(source: note.id, line: note.utterances[0].id, track: .microphone,
+                                      start: 0, seconds: 5, enhanced: false)
+        a.attach(old, at: 0)
+        let b = KnownVoice(name: "B", vector: [0,1])
+        app.knownVoices = [a,b]
+        #expect(EnrollmentRow.rows(note, contacts: [a,b], select: false).first?.selected.isEmpty == true)
+        let batch = EnrollmentBatch(entries: [.init(name: "B", contact: b.id, vectors: [[1,0],[0.9,0.1],[0.1,0.9]],
+            reference: Data([1]), records: [nil,old,nil], referenceIndex: 1)])
+        #expect(try app.storeEnrollment(batch, source: note) == 1)
+        let saved = try #require(try vault.loadVoices().last)
+        #expect(saved.samples.count == 2 && saved.referenceMP3 == nil && app.knownVoices.first == a)
+        try app.saveCleanedVoice(saved, originals: [1], learned: [])
+        #expect(try vault.loadVoices() == [a,b])
+        #expect(throws: Workspace.WorkflowError.self) { try app.saveCleanedVoice(saved, originals: [0], learned: []) }
+        #expect(try vault.loadVoices() == [a,b])
+    }
+
     private func scratch() throws -> Workspace {
         let home = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let app = Workspace(demo: false)
@@ -135,11 +211,29 @@ import Testing
         try say.run()
         say.waitUntilExit()
         try #require(say.terminationStatus == 0)
+        let dual = ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil
         let batch = try await EnrollmentBatch.prepare(EnrollmentRow.rows(note, contacts: []), note: note,
-            voices: app.voices, vault: vault, enhanced: false, saveReference: true)
+            voices: app.voices, vault: vault, enhanced: false, saveReference: true, dual: dual)
         #expect(try app.storeEnrollment(batch, source: note) == 1)
         let voices = try vault.loadVoices()
         #expect(voices.first?.samples.first?.count == 256)
+        if dual {
+            #expect(voices.first?.evidence?[0]?.ready == true)
+            #expect(voices.first?.referenceSample == 0)
+            let other = KnownVoice(name: "Other", vector: [1])
+            var second = other
+            let first = try #require(voices.first)
+            var proof = try #require(first.evidence?[0])
+            proof.primary = proof.primary?.map { -$0 }
+            proof.verifier = proof.verifier?.map { -$0 }
+            second.attach(proof, at: 0)
+            var wrong = note
+            wrong.rename(id, to: second.name)
+            let reviewed = try await FileTranscriber(voices: app.voices).reviewVoices(wrong, vault: vault,
+                contacts: [first, second], enhanced: false, dual: true, refreshing: true, progress: { _ in })
+            #expect(reviewed.speakers == wrong.speakers && reviewed.checks.first?.contact == first.id)
+            #expect(try vault.loadVoices() == voices)
+        }
         #expect((voices.first?.referenceMP3?.count ?? 0) > 1000)
         #expect(app.meeting(note.id)?.utterances == note.utterances)
         note.speakers[0].name = ""

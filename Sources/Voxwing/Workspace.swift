@@ -438,22 +438,13 @@ final class Workspace {
         return choices.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    func enroll(name: String, vector: [Float], contact: UUID? = nil, department: String = "", reference: Data? = nil) throws {
+    func enroll(name: String, vector: [Float], contact: UUID? = nil, department: String = "", reference: Data? = nil,
+                evidence: KnownVoice.Evidence? = nil) throws {
         guard let vault, !voiceStorageError, !vector.isEmpty, let name = name.nonEmpty else { return }
-        guard !knownVoices.contains(where: { $0.samples.contains(vector) }) else { return }
         var updated = knownVoices
-        if let contact {
-            guard let index = updated.firstIndex(where: { $0.id == contact && $0.name == name }) else {
-                throw WorkflowError.edited
-            }
-            updated[index].appendSample(vector)
-            if let reference { updated[index].referenceMP3 = reference }
-        } else {
-            var person = KnownVoice(name: name, vector: vector)
-            person.department = String(department.trimmed.prefix(80)).nonEmpty
-            person.referenceMP3 = reference
-            updated.append(person)
-        }
+        if let contact, !updated.contains(where: { $0.id == contact && $0.name == name }) { throw WorkflowError.edited }
+        guard updated.registerSample(vector, evidence: evidence, reference: reference, owner: contact, name: name,
+                                     department: String(department.trimmed.prefix(80)).nonEmpty) != nil else { return }
         try vault.saveVoices(updated)
         knownVoices = updated
         preferences.matchVoices = true
@@ -492,7 +483,7 @@ final class Workspace {
                     do {
                         try await voices.remove(model)
                         if model == .speakers { preferences.speakerSeparation = false }
-                        else { preferences.parakeet = false }
+                        else if model == .parakeet { preferences.parakeet = false }
                         await refreshModels()
                     } catch { report(error) }
                 }
@@ -508,7 +499,7 @@ final class Workspace {
         if player.meetingID == id { player.close() }
         try vault?.removeAudio(id)
         vectors[id] = nil
-        change(id) { $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil }
+        change(id) { $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil; $0.voiceChecks = nil }
     }
 
     func applyRetention() {
