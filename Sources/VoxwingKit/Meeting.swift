@@ -223,6 +223,9 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
     private var previousRecapTitle: SavedTitle?
     public var startedAt: Date
+    /// Retention starts when the recording enters this library, even when
+    /// the source file was created years earlier. Absent in older notebooks.
+    public var audioImportedAt: Date?
     public var origin: MeetingOrigin
     public var appName: String
     public var calendarTitle: String?

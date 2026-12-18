@@ -149,9 +149,22 @@ extension Workspace {
         } catch { report(error) }
     }
 
+    /// Read the user-selected file, before conversion or compression creates a
+    /// new file in the vault. Some volumes provide only a modification date.
+    static func recordingFileDate(_ source: URL) throws -> Date {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let metadata = try source.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        guard let date = metadata.creationDate ?? metadata.contentModificationDate else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: source])
+        }
+        return date
+    }
+
     private func processImports(_ urls: [URL], plan: ImportPlan? = nil, participants: MeetingParticipants = .init()) {
         guard hasBooted, !screenLocked, let vault else { return }
         let snapshot = plan?.primary.options ?? preferences.forWorkflow(preferences.workflow.imported)
+        var importedRecording = false
         for source in urls where source.isFileURL {
             let ext = source.pathExtension.lowercased()
             let title = source.deletingPathExtension().lastPathComponent
@@ -162,11 +175,16 @@ extension Workspace {
                 } catch { report(error) }
                 continue
             }
-            var note = Meeting(title: title, origin: .imported, appName: ext.uppercased())
+            let recordedAt: Date
+            do { recordedAt = try Self.recordingFileDate(source) }
+            catch { report(error); continue }
+            var note = Meeting(title: title, origin: .imported, appName: ext.uppercased(), startedAt: recordedAt)
+            note.audioImportedAt = .now
             participants.apply(to: &note, contacts: knownVoices)
             note.defaultTitle = true
             note.state = .interrupted
             guard insert(note) else { continue }
+            importedRecording = true
             let id = note.id
             show(id, tab: plan == nil ? .summary : .transcript)
             run(id, String(localized: "Importing audio")) { [self] in
@@ -216,6 +234,9 @@ extension Workspace {
                 }
             }
         }
+        // A prior text import or recording edit can be at the top regardless
+        // of its date. Restore the vault's chronological order once per batch.
+        if importedRecording { meetings.sort { $0.startedAt > $1.startedAt } }
     }
 
     func analyzeImport(_ id: UUID, options: Preferences, engine: NotebookIntelligence?,

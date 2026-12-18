@@ -526,7 +526,7 @@ final class Workspace {
         for note in meetings where note.state == .ready && !note.tracks.isEmpty && busy[note.id] == nil {
             guard !isRecordingSource(note.id), note.recordingEdit == nil, note.splitSuggestion == nil else { continue }
             if let days = preferences.lifetime.days {
-                if Date.now.timeIntervalSince(note.startedAt) < Double(days) * 86_400 { continue }
+                if Date.now.timeIntervalSince(note.audioImportedAt ?? note.startedAt) < Double(days) * 86_400 { continue }
             } else if preferences.lifetime != .onTranscript || note.transcriptComplete != true
                         || note.utterances.isEmpty || !note.warnings.isEmpty || vault?.hasPendingTranscript(note.id) == true { continue }
             guard persist(note.id) else { continue }

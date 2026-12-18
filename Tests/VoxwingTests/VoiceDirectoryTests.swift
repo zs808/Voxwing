@@ -670,6 +670,58 @@ import Testing
         #expect(app.preferences.writer == .codex)
     }
 
+    @Test(arguments: [false, true])
+    func mediaImportsUseSourceCreationDateAndRetainFromImport(batch: Bool) async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.hasBooted = true
+        app.preferences.lifetime = .day
+        app.preferences.workflow.imported.transcribe = .off
+        app.preferences.workflow.imported.summarize = false
+        app.preferences.workflow.imported.compress = .off
+        let existing = Meeting(title: "Today", origin: .room)
+        try #require(app.insert(existing))
+        let older = Meeting(title: "Earlier text", origin: .imported, startedAt: Date(timeIntervalSince1970: 1_650_000_000))
+        try #require(app.insert(older))
+        let dates = [Date(timeIntervalSince1970: 1_700_000_123), Date(timeIntervalSince1970: 1_600_001_245)]
+        var urls: [URL] = []
+        for (index, created) in dates.prefix(batch ? 2 : 1).enumerated() {
+            let url = vault.root.appending(path: "Record\(index).caf")
+            let writer = try AudioFiles.writableFile(url)
+            let pcm = try #require(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 16000))
+            pcm.frameLength = pcm.frameCapacity
+            pcm.int16ChannelData?[0].update(repeating: 1, count: Int(pcm.frameLength))
+            try writer.write(from: pcm)
+            writer.close()
+            try FileManager.default.setAttributes([.creationDate: created, .modificationDate: created.addingTimeInterval(1800)],
+                                                  ofItemAtPath: url.path)
+            let values = try url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+            try #require(values.creationDate == created && values.contentModificationDate != created)
+            urls.append(url)
+        }
+        let before = Date()
+        app.importURLs(urls)
+        if !batch { app.confirmImport(urls[0], choice: ImportChoice()) }
+        for task in Array(app.jobs.values) { await task.value }
+        let expected = ([existing.startedAt, older.startedAt] + Array(dates.prefix(urls.count))).sorted(by: >)
+        #expect(app.visible.map(\.startedAt) == expected)
+        let reloaded = try vault.load().meetings
+        #expect(reloaded.map(\.startedAt) == expected)
+        app.applyRetention()
+        #expect(reloaded.first { $0.id == older.id }?.audioImportedAt == nil)
+        for item in reloaded where item.id != existing.id && item.id != older.id {
+            let importedAt = try #require(item.audioImportedAt)
+            #expect(importedAt >= before && importedAt <= Date())
+            #expect(!item.export(.json).contains("audioImportedAt"))
+            #expect(app.meeting(item.id)?.tracks == [.imported])
+            app.change(item.id) { $0.audioImportedAt = before.addingTimeInterval(-90_000) }
+            app.applyRetention()
+            #expect(app.meeting(item.id)?.tracks.isEmpty == true)
+        }
+        for file in urls { #expect(FileManager.default.fileExists(atPath: file.path)) }
+    }
+
     @Test func textAndSubtitleImportsKeepTheirDirectPath() throws {
         let app = try scratch()
         let vault = try #require(app.vault)

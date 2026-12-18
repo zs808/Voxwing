@@ -22,6 +22,8 @@ Use FileVault and protect your backups. Directory permissions restrict other Mac
 
 **Settings → Privacy → Delete audio** defaults to **Until I delete it**. You can choose deletion after successful transcription, one day, one week or 30 days. Changing retention can remove existing eligible audio immediately. Time-based cleanup runs while Voxwing is open and skips interrupted records. Live batches alone never qualify as a complete transcript. Review the result before deleting audio. Deletion disables playback, new transcription and voice preparation from that recording. It cannot remove exports, backups or copies already shared.
 
+For new audio and video imports, the meeting date comes from the original file's creation time. If the volume supplies only a modification time, Voxwing uses that time. Day-based audio retention starts at import, so an older file gets the full retention period. Existing meeting dates and text transcript imports stay unchanged.
+
 ## Permissions and detection
 
 Call detection checks Core Audio process activity. It needs no recording to compare input and output activity. Recording uses the selected app's audio processes, all other Mac audio, or the default microphone. Recording a browser can capture every audible tab. Calendar and Accessibility hints are optional. Calendar access can supply a meeting title, participant names and links. Accessibility hints are limited to supported foreground call apps.

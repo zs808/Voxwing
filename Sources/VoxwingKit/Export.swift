@@ -70,6 +70,7 @@ extension Meeting {
             copy.removeHistoryForExport()
             copy.invitees = []
             copy.voiceContactIDs = nil
+            copy.audioImportedAt = nil
             copy.voiceChecks = nil
             copy.confirmedVoiceExamples = nil
             for i in copy.utterances.indices { copy.utterances[i].reviewedSpeaker = nil }
