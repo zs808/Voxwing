@@ -1,7 +1,9 @@
 import AVFoundation
 import CryptoKit
-import FinchEngine
+@testable import FinchEngine
+@testable import FinchIntelligence
 import Foundation
+import Synchronization
 import Testing
 
 /// The fixture binds a random port on IPv4 loopback only. These requests go
@@ -28,6 +30,7 @@ struct LoopbackTests {
         let data = pipe.fileHandleForReading.availableData
         let port = try #require(UInt16(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         let server = "http://localhost:\(port)"
+        try await checkResponsesStream(server: server, directory: root)
         var original = Meeting(title: "Private event", origin: .imported)
         original.notes = "Do not disclose"
         original.localOnly = true
@@ -62,6 +65,35 @@ struct LoopbackTests {
             #expect(task.citation == note.utterances.last?.id)
             try vault.save(note)
             #expect(try vault.load().meetings.first?.recap == result)
+        }
+    }
+
+    private func checkResponsesStream(server: String, directory: URL) async throws {
+        let endpoint = try #require(URL(string: "\(server)/v1/responses"))
+        let provider = HTTPProvider(configuration: .init(provider: .openAI, model: "gpt-6.3-astra",
+                                                         apiKey: "fixture", timeout: 10)) { request, phase, delta in
+            #expect(request.url?.path == endpoint.path)
+            var loopback = request
+            loopback.url = endpoint
+            loopback.setValue(nil, forHTTPHeaderField: "Authorization")
+            return try await HTTPProvider.send(loopback, onPhase: phase, onDelta: delta)
+        }
+        let audio = directory.appending(path: "synthetic.wav")
+        let file = try AudioFiles.writableFile(audio)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_000))
+        buffer.frameLength = 32_000
+        buffer.int16ChannelData?[0].update(repeating: 10, count: 32_000)
+        try file.write(from: buffer)
+        file.close()
+        let deltas = Mutex<[String]>([])
+        let result = try await provider.generate(instructions: "", input: "Transcript", audioURL: audio,
+                                                 onDelta: { delta in deltas.withLock { $0.append(delta) } })
+        #expect(deltas.withLock { $0 } == ["第", "一句"])
+        #expect(result == "completed")
+        let recap = try await provider.generate(instructions: "", input: "Recap", audioURL: nil, onDelta: nil)
+        #expect(recap == "completed")
+        await #expect(throws: ModelError.incomplete) {
+            try await provider.generate(instructions: "", input: "Interrupt", audioURL: nil, onDelta: nil)
         }
     }
 }

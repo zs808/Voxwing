@@ -89,9 +89,38 @@ extension CapturePlanTests {
         #expect(restored.transcriptionSeconds == 900 && restored.continuePairs)
         #expect(try restored.configuration()?.timeout == 1200)
         restored.workflow.imported.compress = .off
-        #expect(!restored.longClipsAvailable(for: restored.workflow.imported))
-        #expect(restored.longClipsAvailable(for: restored.workflow.after) == (AudioCompression.lame != nil))
+        #expect(restored.forWorkflow(restored.workflow.imported).transcriptionSeconds == 900)
+        #expect(restored.forWorkflow(restored.workflow.after).transcriptionSeconds == 900)
         #expect(restored.forWorkflow(restored.workflow.imported).uploadKbps == nil)
+    }
+
+    @Test func automaticDefaultsAndExplicitDurationsSurviveRelaunch() throws {
+        var settings = Preferences()
+        for writer in Writer.allCases where writer.supportsAudio {
+            settings.writer = writer
+            #expect(settings.transcriptionSeconds == 0)
+            settings.transcriptionSeconds = writer == .openAI ? 1200 : 300
+        }
+        var restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
+        for writer in Writer.allCases where writer.supportsAudio {
+            restored.writer = writer
+            #expect(restored.transcriptionSeconds == (writer == .openAI ? 1200 : 300))
+        }
+        restored.writer = .openAI
+        restored.endpoint.api = .chatCompletions
+        #expect(restored.endpoint.api == .responses)
+        restored.transcriptionSeconds = 0
+        #expect(restored.transcriptionSeconds == 0)
+    }
+
+    @Test func migratingOldOpenAISettingsRetainsModelCapabilities() throws {
+        var old = Preferences()
+        old.writer = .openAI
+        old.endpoints[Writer.openAI.rawValue] = Endpoint(model: "recap", api: .chatCompletions, supportsAudio: false,
+                                                       contextWindow: 8192, maxOutputTokens: 4096)
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(old))
+        #expect(restored.endpoint.api == .responses && !restored.endpoint.canTranscribe)
+        #expect(restored.endpoint.contextWindow == 8192 && restored.endpoint.maxOutputTokens == 4096)
     }
 
     @Test func compressionDefaultsAndRouting() throws {

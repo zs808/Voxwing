@@ -12,7 +12,8 @@ struct HTTPProviderTests {
                 return (Data("""
                 {"data":[
                     {"id":"text","architecture":{"input_modalities":["text"]}},
-                    {"id":"vendor/custom","name":"Voice","context_length":131072,"architecture":{"input_modalities":["audio","text"]}},
+                    {"id":"vendor/custom","name":"Voice","context_length":131072,"max_audio_duration_seconds":800,
+                     "max_output_tokens":16384,"architecture":{"input_modalities":["audio","text"]}},
                     {"id":"image","architecture":{"output_modalities":["image"]}},
                     {"id":"unknown"},
                     {"id":"text"}
@@ -38,6 +39,7 @@ struct HTTPProviderTests {
         #expect(models.map(\.supportsAudio) == [false, nil, true])
         #expect(models.last?.name == "Voice")
         #expect(models.map(\.contextWindow) == [nil, nil, 131_072])
+        #expect(models.last?.maxAudioSeconds == 800 && models.last?.maxOutputTokens == 16_384)
         let url = try makeClip()
         defer { try? FileManager.default.removeItem(at: url) }
         let result = try await client.generate(instructions: "Analyze.", input: "Clip", audioURL: url)
@@ -101,13 +103,16 @@ struct HTTPProviderTests {
             (400, .responses, #"{"error":{"param":"max_output_tokens","code":"context_length_exceeded"}}"#, .http(400)),
             (200, .responses, #"{"status":"incomplete","output_text":"private"}"#, .incomplete),
             (200, .responses, #"{"output":[{"type":"message","content":[{"type":"refusal","refusal":"private"}]}]}"#, .refused),
-            (200, .chatCompletions, #"{"choices":[{"finish_reason":"length","message":{"content":"private"}}]}"#, .incomplete),
+            (400, .responses, #"{"error":{"code":"audio_too_large"}}"#, .audioTooLarge),
+            (422, .responses, #"{"error":{"message":"Audio input is too long"}}"#, .audioDuration),
+            (200, .chatCompletions, #"{"choices":[{"finish_reason":"length","message":{"content":"private"}}]}"#, .outputLimit),
             (200, .chatCompletions, #"{"choices":[{"message":{"content":"  "}}]}"#, .noText),
             (200, .chatCompletions, #"{"error":{"message":"private"}}"#, .invalidResponse),
             (200, .responses, "private", .invalidResponse),
         ]
         for (status, api, body, expected) in cases {
-            let config = ModelConfiguration(provider: .openAI, model: "model", api: api, apiKey: "private")
+            let config = ModelConfiguration(provider: api == .responses ? .openAI : .compatible, model: "model",
+                                            api: api, baseURL: "https://example.test", apiKey: "private")
             #expect(!String(reflecting: config).contains("private"))
             let client = ModelClient(configuration: config) { _ in (Data(body.utf8), status) }
             do {

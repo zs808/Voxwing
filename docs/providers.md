@@ -26,7 +26,7 @@ Live model captions arrive in batches. Voxwing looks for a quiet boundary after 
 3. Choose **Load models**, then select an installed chat model. A waveform indicates advertised audio input.
 4. Open an example meeting and choose **Summarize**. For a text-only model, leave **Include audio with the transcript** off.
 
-Voxwing checks `/api/tags` and `/api/show`, excludes remote models and uses the `:local` selector on `/api/chat`. Older servers without local selection or capability metadata may reject a request. Native audio uses WAV clips of up to 30 seconds.
+Voxwing checks `/api/tags` and `/api/show`, excludes remote models and uses the `:local` selector on `/api/chat`. Older servers without local selection or capability metadata may reject a request. Native audio uses WAV. Select shorter clips if a local model has a small context window.
 
 ### Local OpenAI-compatible
 
@@ -45,9 +45,7 @@ Only `127.0.0.1`, `localhost` and `[::1]` are accepted. Voxwing uses numeric loo
 
 Voxwing uses the selected model for import and speaker comparison. The default `gpt-6.3-astra` requests **xhigh** reasoning, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and choose **Codex**. This path and the Codex recording workflows can include up to six approved reference clips. Voxwing sends them in order before the first clip of each independent conversation, excluding the personal microphone track in a call.
 
-In **Settings → Intelligence → Recording transcription**, Codex offers clips of up to 15 minutes with LAME and compression enabled in the applicable workflow. If either is unavailable, a 15-minute selection uses 5-minute clips. If the encoder fails or the provider rejects the length, choose shorter clips and retry. Voxwing does not replay completed requests automatically.
-
-**Continue in pairs** is off by default. Each pair sends consecutive clips in order in one temporary conversation. With 15-minute clips this gives 30 minutes of context across two requests. Each clip keeps its own clock. The second turn can reuse the first turn’s letter labels, or introduce new labels for uncertain voices. A new pair or track starts a fresh conversation. An odd final clip runs alone. Continuity can cost extra tokens and can still cause incorrect assignments. Confirm matches before using speaker names. Live captions and recap requests use their own processing paths.
+**Continue in pairs** is off by default. Codex can send two consecutive clips in the same temporary conversation if both fit the estimated context and decoded audio budgets. Each clip keeps its own clock. The second turn can reuse the first turn’s speaker labels. A new pair or track starts a fresh conversation. An odd final clip runs alone. If the second turn exceeds the combined input budget, Voxwing can retry it independently without sending the first turn again. Continuity can cost extra tokens. Confirm matches before using speaker names.
 
 Saved recordings and post-call transcription with compatible audio models through Codex or OpenAI Responses can process up to five clips concurrently. Codex and OpenAI API requests share five slots across the app, including recaps and live requests. Quota and rate limits still apply. Cancelling stops queued work and discards the temporary preview. Requests already sent may still count toward usage.
 
@@ -61,7 +59,9 @@ The single-recording import sheet reads the OpenAI settings independently of the
 
 Use a project key from the organization holding the [API credits](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing). The app does not know the remaining grant balance or enforce a spending cap. Paid credits may be used after a grant is exhausted. The app does not change data-sharing or billing settings.
 
-Select **OpenAI API**, save your key and choose **Responses** for `gpt-6.3-astra` if available. Use **Chat Completions** for models that accept nested `input_audio` parts. For a separate transcription service, enable **Use a separate transcription model**, enter `gpt-transcribe` and select **Text**. The main model can then be text-only. Check [audio input](https://developers.openai.com/api/docs/guides/audio/) and [transcription formats](https://developers.openai.com/api/docs/guides/speech-to-text/) for your model.
+Select **OpenAI API**, save your key and choose a model that supports [Responses](https://developers.openai.com/api/docs/guides/streaming-responses). Voxwing streams all OpenAI generation requests, including transcripts, recaps and questions. It requests `store: false` and commits only completed answers. Existing OpenAI settings switch to Responses. Custom compatible endpoints retain their protocol picker.
+
+For a dedicated [speech-to-text model](https://developers.openai.com/api/docs/guides/speech-to-text/), enable **Use a separate transcription model**. This uses the transcription endpoint. Selecting Astra in this field uses Responses for transcription and preserves the main model for recaps.
 
 ### OpenRouter
 
@@ -84,9 +84,15 @@ Model IDs are editable. A model missing an audio marker may still accept audio. 
 
 Leave the separate speech setting off to transcribe with the main audio model. Voxwing asks it for timed JSON. If you enable a separate speech model, it handles transcription only. Summaries, questions and any audio explicitly attached to a summary go to the main model. A speech-only service can be used via **Transcribe** on a saved recording.
 
-**Text** gives a plain result the start time of its clip, with clips up to 30 seconds. **Timestamps** requests `verbose_json`. **Speaker labels** asks for `diarized_json` with automatic chunking on compatible servers, or `verbose_json` with `diarize` on OpenRouter. Select only formats supported by the model. A provider returning only text cannot supply precise times or speaker boundaries.
+**Text** assigns the start time of the clip to its entire result. Select 30-second clips for finer navigation. **Timestamps** requests `verbose_json`. **Speaker labels** asks for `diarized_json` with automatic chunking on compatible servers, or `verbose_json` with `diarize` on OpenRouter. Select only formats supported by the model. A provider returning only text cannot supply precise times or speaker boundaries.
 
-Other saved audio requests use clips from 30 to 300 seconds. Reduce the length for smaller context windows or upload limits. Voxwing normalizes recordings to 16 kHz mono PCM per track. Anonymous speaker labels are scoped to a single conversation. You can merge them manually or use local speaker separation across the track.
+## Recording transcription
+
+**Settings → Intelligence → Recording transcription** defaults to **Automatic · Prefer full track**. Imports, post-call processing and retranscription plan each normalized 16 kHz mono track separately. A call with two 10-minute tracks can use one request for each. Longer recordings are divided into as few evenly sized clips as the estimated limits permit. Live captions and audio attached to recaps follow their own schedules.
+
+- Voxwing checks transport size and available model metadata. When estimating context, it allows 10 audio and 20 transcript tokens per second, plus prompt and reference space. Actual output varies with speech density. The [OpenAI audio guide](https://developers.openai.com/api/docs/guides/audio-understanding) lists 20 minutes per recording, 50 MiB per inline data URL and 64 MiB of decoded audio across all recordings in context. The planner uses 48 kB/s to estimate cumulative decoded size.
+- Explicit duration, size, context or output-limit errors allow smaller requests for the affected clip. Network interruptions, cancellations and quota errors do not trigger replay. In automatic mode, a successful reduced size can be remembered for seven days for the same model, endpoint, audio format and reference count. This local hint contains a hashed configuration identifier, a duration and an expiry.
+- Choose a fixed maximum from 30 seconds to 20 minutes per provider. The old shared 5-minute default becomes automatic. Existing custom durations and explicit Codex selections are retained. You can still set 5 minutes manually. Speaker labels are scoped to one conversation.
 
 ## When a request fails
 

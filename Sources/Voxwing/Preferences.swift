@@ -52,10 +52,14 @@ struct Endpoint: Codable, Equatable, Sendable {
     var speech: SpeechAPI?
     var supportsAudio: Bool?
     var contextWindow: Int?
+    var maxAudioSeconds: Int?
+    var maxOutputTokens: Int?
 
     private mutating func clearMetadata() {
         supportsAudio = nil
         contextWindow = nil
+        maxAudioSeconds = nil
+        maxOutputTokens = nil
     }
 
     var acceptsAudio: Bool { supportsAudio != false && model.nonEmpty != nil }
@@ -68,6 +72,8 @@ struct Endpoint: Codable, Equatable, Sendable {
         model = descriptor.id
         supportsAudio = descriptor.supportsAudio
         contextWindow = descriptor.contextWindow
+        maxAudioSeconds = descriptor.maxAudioSeconds
+        maxOutputTokens = descriptor.maxOutputTokens
     }
 
     mutating func enterModel(_ id: String, catalog: [ModelDescriptor]) {
@@ -186,18 +192,25 @@ struct Preferences: Codable, Equatable {
         set { retainPCM = newValue }
     }
     var uploadKbps: Int? {
-        let apiAudio = writer == .openAI && endpoint.api == .responses && endpoint.acceptsAudio
+        let apiAudio = writer == .openAI && (endpoint.acceptsAudio || ModelConfiguration.isAstra(endpoint.transcriptionModel))
         return compressAudio && (writer == .codex || apiAudio) ? compressionKbps : nil
     }
     var audioClipSeconds: Int = 300
     private var codexClipSeconds: Int?
     private var codexContinuation: Bool?
+    private var clipSecondsByWriter: [String: Int]?
 
+    /// Zero selects automatic planning. Older versions always wrote the
+    /// shared 300-second default, even if the picker had never been touched.
     var transcriptionSeconds: Int {
-        get { writer == .codex ? codexClipSeconds ?? audioClipSeconds : audioClipSeconds }
         set {
-            if writer == .codex { codexClipSeconds = newValue }
-            else { audioClipSeconds = min(300, newValue) }
+            if clipSecondsByWriter == nil { clipSecondsByWriter = [:] }
+            clipSecondsByWriter?[writer.rawValue] = newValue
+        }
+        get {
+            if let chosen = clipSecondsByWriter?[writer.rawValue] { return chosen }
+            if writer == .codex, let codexClipSeconds { return codexClipSeconds }
+            return audioClipSeconds == 300 ? 0 : audioClipSeconds
         }
     }
 
@@ -206,9 +219,6 @@ struct Preferences: Codable, Equatable {
         set { codexContinuation = newValue }
     }
 
-    func longClipsAvailable(for flow: FileWorkflow) -> Bool {
-        flow.compress != .off && AudioCompression.lame != nil
-    }
     var theme = DisplayTheme.system
     var floatingControls = true
 
@@ -221,7 +231,15 @@ struct Preferences: Codable, Equatable {
     }
 
     var endpoint: Endpoint {
-        get { endpoints[writer.rawValue] ?? writer.defaultSettings }
+        get {
+            let result = endpoints[writer.rawValue] ?? writer.defaultSettings
+            guard writer == .openAI, result.api != .responses else { return result }
+            // A format migration retains catalog facts about the same model.
+            return Endpoint(model: result.model, api: .responses, baseURL: result.baseURL,
+                            codexPath: result.codexPath, speech: result.speech, supportsAudio: result.supportsAudio,
+                            contextWindow: result.contextWindow, maxAudioSeconds: result.maxAudioSeconds,
+                            maxOutputTokens: result.maxOutputTokens)
+        }
         set { endpoints[writer.rawValue] = newValue }
     }
 
@@ -235,9 +253,15 @@ struct Preferences: Codable, Equatable {
         let config = endpoint
         return ModelConfiguration(provider: provider, model: config.model, api: config.api,
                                   baseURL: config.baseURL, apiKey: key, codexPath: config.codexPath,
-                                  timeout: writer == .codex && transcriptionSeconds == 900 ? 1200 : config.acceptsAudio ? 480 : 240,
+                                  timeout: audioTimeout,
                                   speech: provider.hasSpeechAPI ? config.speech : nil, supportsAudio: config.supportsAudio,
-                                  contextWindow: config.contextWindow)
+                                  contextWindow: config.contextWindow, maxAudioSeconds: config.maxAudioSeconds,
+                                  maxOutputTokens: config.maxOutputTokens)
+    }
+
+    private var audioTimeout: TimeInterval {
+        guard endpoint.canTranscribe else { return 240 }
+        return transcriptionSeconds == 0 || transcriptionSeconds > 300 ? 1200 : 480
     }
 
     static func read(from storage: NotebookVault) throws -> Self {

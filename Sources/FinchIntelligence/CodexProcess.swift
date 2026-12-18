@@ -178,7 +178,7 @@ final class CodexPipe {
         while true {
             let end = buffer.firstIndex(of: 10)
             line.append(buffer[..<(end ?? buffer.endIndex)])
-            guard line.count <= 32 * 1_024 * 1_024 else { throw ModelError.invalidResponse }
+            guard line.count <= 64 * 1_024 * 1_024 else { throw ModelError.invalidResponse }
             if let end {
                 buffer.removeSubrange(...end)
                 guard let object = try JSONSerialization.jsonObject(with: line) as? CodexSession.Object else {

@@ -25,6 +25,7 @@ import SwiftUI
     private let labels: Bool
     @ObservationIgnored private var parts: [Key: [Row]] = [:]
     @ObservationIgnored private var finished: Set<Key> = []
+    @ObservationIgnored private var attempts: [Key: Int] = [:]
     @ObservationIgnored private var pairSpeakers: [Key: [Int: Int]] = [:]
     private(set) var rows: [Row] = []
 
@@ -36,7 +37,10 @@ import SwiftUI
 
     func accept(_ clip: TranscriptClip) {
         let key = Key(track: clip.track, index: clip.index)
-        guard !finished.contains(key), clip.isFinal || clip.lines.count > (parts[key]?.count ?? 0) else { return }
+        let last = attempts[key] ?? 0
+        guard !finished.contains(key), clip.attempt >= last,
+              clip.attempt > last || clip.isFinal || clip.lines.count > (parts[key]?.count ?? 0) else { return }
+        attempts[key] = clip.attempt
         if clip.isFinal { finished.insert(key) }
         let pair = clip.pairStart.map { Key(track: clip.track, index: $0) }
         var speakers: [Int: Int] = pair.flatMap { pairSpeakers[$0] } ?? [:]

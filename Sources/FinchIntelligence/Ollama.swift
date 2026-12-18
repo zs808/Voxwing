@@ -55,8 +55,10 @@ extension HTTPProvider {
             "model": id + ":local", "stream": false, "truncate": false, "shift": false, "messages": messages,
         ])
         guard !Self.isRemote(answer) else { throw ModelError.localModelUnavailable }
-        guard answer["done"] as? Bool == true,
-              answer["done_reason"] as? String ?? "stop" == "stop" else { throw ModelError.incomplete }
+        guard answer["done"] as? Bool == true else { throw ModelError.incomplete }
+        if let reason = answer["done_reason"] as? String, reason != "stop" {
+            throw reason == "length" ? ModelError.outputLimit : .incomplete
+        }
         guard let message = answer["message"] as? [String: Any],
               let text = message["content"] as? String else { throw ModelError.invalidResponse }
         return text

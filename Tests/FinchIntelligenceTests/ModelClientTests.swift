@@ -36,7 +36,7 @@ struct ModelClientTests {
             try await client.generate(instructions: "", input: "x", audioURL: url)
         }
         let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: 20 * 1_024 * 1_024 + 1)
+        try handle.truncate(atOffset: UInt64(config.audioByteLimit + 1))
         try handle.close()
         await #expect(throws: ModelError.audioTooLarge) {
             try await client.generate(instructions: "", input: "x", audioURL: url)
@@ -59,7 +59,7 @@ struct ModelClientTests {
     @Test func openAIResponsesUsesInlineAudioAndDoesNotStore() async throws {
         let reference = Data("ID3".utf8) + Data(repeating: 7, count: 1024)
         let config = ModelConfiguration(
-            provider: .openAI, model: "gpt-6.3-astra", api: .responses,
+            provider: .openAI, model: "gpt-6.3-astra", api: .chatCompletions,
             baseURL: "https://different.example/v1", apiKey: "fixture"
         )
         let client = ModelClient(configuration: config) { request in
@@ -69,6 +69,7 @@ struct ModelClientTests {
             let body = try request.bodyObject()
             #expect(body["model"] as? String == "gpt-6.3-astra")
             #expect(body["store"] as? Bool == false)
+            #expect(body["stream"] as? Bool == true)
             #expect(body["instructions"] as? String == "Transcribe.")
             let messages = try #require(body["input"] as? [[String: Any]])
             let user = try #require(messages.first)

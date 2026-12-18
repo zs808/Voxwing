@@ -87,7 +87,8 @@ public struct NotebookIntelligence: Sendable {
     typealias PairRequest = @Sendable (String, URL, URL, Bool, @escaping ModelClient.PairDelta,
                                       @escaping ModelClient.PairAnswer) async throws -> Void
     let pairRequest: PairRequest?
-    let canSendLongClips: Bool
+    let transcriptionKbps: Int?
+    let transcriptionLimits: TranscriptionLimits
     typealias VoiceRequest = @Sendable (String, String, URL, @escaping ModelClient.PhaseHandler) async throws -> String
     let voiceRequest: VoiceRequest
     private var onDevice: Bool { config.provider.isLocal }
@@ -108,45 +109,50 @@ public struct NotebookIntelligence: Sendable {
         self.textClient = config.provider == .codex ? client : nil
         self.config = config
         self.references = references
-        canSendLongClips = config.provider == .codex && uploadKbps != nil && AudioCompression.lame != nil
-        @Sendable func compressedClip(_ url: URL) throws -> URL? {
-            guard let uploadKbps else { return nil }
+        let bitrate = uploadKbps.flatMap { AudioCompression.rates.contains($0) && AudioCompression.lame != nil ? $0 : nil }
+        transcriptionKbps = bitrate
+        transcriptionLimits = .shared
+        @Sendable func compressedClip(_ url: URL, byteLimit: Int) throws -> URL? {
+            guard let uploadKbps = bitrate else { return nil }
             do { return try AudioCompression.mp3(url, kbps: uploadKbps) }
             catch {
                 try Task.checkCancellation()
                 // A long uncompressed WAV can exceed the upload limit. Do not
                 // upload it, or replay other clips that have already completed.
-                if try AudioFiles.duration(url) > 600 { throw ModelError.clipCompression }
+                if (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > byteLimit {
+                    throw ModelError.clipCompression
+                }
                 return nil
             }
         }
         pairRequest = { instructions, first, second, useReferences, delta, finish in
             let samples = useReferences ? references.compactMap(\.referenceMP3) : []
             guard !useReferences || samples.count == references.count else { throw ModelError.invalidAudio }
-            let a = try compressedClip(first)
+            let a = try compressedClip(first, byteLimit: config.audioByteLimit)
             defer { if let a { try? FileManager.default.removeItem(at: a) } }
             try Task.checkCancellation()
-            let b = try compressedClip(second)
+            let b = try compressedClip(second, byteLimit: config.audioByteLimit)
             defer { if let b { try? FileManager.default.removeItem(at: b) } }
             try Task.checkCancellation()
             try await client.consecutive(instructions: instructions, initial: AudioTranscript.prompt,
                                          continuation: AudioTranscript.continuation, first: a ?? first, second: b ?? second,
                                          references: samples, delta: delta, finish: finish)
         }
-        @Sendable func send(_ instructions: String, _ input: String, _ url: URL?, _ samples: [Data],
+        @Sendable func send(_ target: ModelConfiguration, _ instructions: String, _ input: String, _ url: URL?, _ samples: [Data],
                             _ onDelta: ModelClient.AnswerDelta?, onPhase: ModelClient.PhaseHandler? = nil) async throws -> String {
-            let compressed = try url.flatMap(compressedClip)
+            let compressed = try url.flatMap { try compressedClip($0, byteLimit: target.audioByteLimit) }
             defer { if let compressed { try? FileManager.default.removeItem(at: compressed) } }
             try Task.checkCancellation()
-            return try await client.generate(instructions: instructions, input: input, audioURL: compressed ?? url,
-                                             references: samples, onDelta: onDelta, onPhase: onPhase)
+            return try await ModelClient(configuration: target).generate(
+                instructions: instructions, input: input, audioURL: compressed ?? url,
+                references: samples, onDelta: onDelta, onPhase: onPhase)
         }
-        generate = { try await send($0, $1, $2, [], nil) }
-        voiceRequest = { try await send($0, $1, $2, [], nil, onPhase: $3) }
+        generate = { try await send(config, $0, $1, $2, [], nil) }
+        voiceRequest = { try await send(config, $0, $1, $2, [], nil, onPhase: $3) }
         audioRequest = { instructions, input, url, useReferences, onDelta in
             let samples = useReferences ? references.compactMap(\.referenceMP3) : []
             guard !useReferences || samples.count == references.count else { throw ModelError.invalidAudio }
-            return try await send(instructions, input, url, samples, onDelta)
+            return try await send(config.transcriber, instructions, input, url, samples, onDelta)
         }
     }
 
@@ -156,7 +162,8 @@ public struct NotebookIntelligence: Sendable {
         self.config = config
         self.references = references
         self.pairRequest = pairRequest
-        self.canSendLongClips = config.provider == .codex
+        self.transcriptionKbps = nil
+        self.transcriptionLimits = TranscriptionLimits()
         self.audioRequest = audioRequest ?? { rules, input, url, _, _ in try await generate(rules, input, url) }
         self.voiceRequest = voiceRequest ?? { rules, input, url, phase in
             phase(.waiting)

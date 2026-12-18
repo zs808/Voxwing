@@ -4,7 +4,7 @@ extension NotebookIntelligence {
     func recognize(_ url: URL, range: Range<Double>, clip: Int, preserveWords: Bool = false,
                    useReferences: Bool, onDelta: ModelClient.AnswerDelta? = nil) async throws -> (lines: [VoiceLine], words: Bool) {
         try Task.checkCancellation()
-        if config.speech != nil {
+        if config.transcriber.speech != nil {
             let result = try await ModelClient(configuration: config).transcribe(url)
             try Task.checkCancellation()
             let lines = try AudioTranscript.decode(result, range: range, clip: clip, preserveWords: preserveWords)
@@ -38,7 +38,7 @@ extension NotebookIntelligence {
 
     /// Explicit, user-initiated transcription. A track and its sibling share an
     /// absolute clock but never share speaker labels across tracks or independent sessions.
-    public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 180,
+    public func transcribe(_ note: Meeting, vault: NotebookVault, clipSize: Double = 0,
                            enhanced: Bool = false, labelSpeakers: Bool = true, continuePairs: Bool = false,
                            preview: Preview? = nil, progress: Progress = { _ in }) async throws -> TranscriptDraft {
         try authorize([note], mode: .audio)
@@ -54,17 +54,17 @@ extension NotebookIntelligence {
             defer { rendered.cleanUp() }
             let url = rendered.url
             let duration = try AudioFiles.duration(url)
-            let shortClips = config.provider == .ollama || config.speech?.output == .text
-            let extended = canSendLongClips && supportsTranscriptPreview && clipSize == 900
-            let maximum = shortClips ? 30 : extended ? 900 : min(300, max(30, clipSize))
-            let ranges = AudioFiles.ranges(duration: duration, maximum: maximum, extended: extended)
-            let batches = try await transcribeTrack(track, url: url, ranges: ranges,
-                continuePairs: continuePairs,
-                mine: track == .microphone && note.origin == .call, scratch: scratch, preview: preview, progress: progress)
+            let mine = track == .microphone && note.origin == .call
+            let plan = TranscriptionPlan(config: config.transcriber, kbps: transcriptionKbps, requested: clipSize,
+                                         references: mine ? 0 : references.count)
+            let learned = await transcriptionLimits.maximum(plan.key)
+            let ranges = plan.ranges(duration: duration, learned: learned)
+            let batches = try await transcribeTrack(track, url: url, ranges: ranges, plan: plan,
+                continuePairs: continuePairs, mine: mine, scratch: scratch, preview: preview, progress: progress)
             for batch in batches {
                 if batch.words { wordTracks.insert(track) }
                 if batch.lines.isEmpty {
-                    gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(ranges[batch.index].lowerBound))")
+                    gaps.append("\(NSLocalizedString(track.rawValue, comment: "")) @ \(ClockText.time(batch.start))")
                 }
                 let lines = labelSpeakers ? batch.lines : batch.lines.map {
                     VoiceLine(start: $0.start, end: $0.end, text: $0.text)

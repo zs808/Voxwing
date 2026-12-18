@@ -62,6 +62,27 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(speech)
             return
         body = json.loads(data)
+        if self.path == "/v1/responses":
+            assert self.headers["Accept"] == "text/event-stream"
+            assert body["stream"] is True and body["store"] is False
+            parts = body["input"][0]["content"]
+            prompt = parts[0]["text"]
+            if prompt == "Transcript":
+                assert parts[1]["type"] == "input_audio"
+                prefix, audio = parts[1]["audio_url"].split(",", 1)
+                assert prefix == "data:audio/wav;base64"
+                verify_audio(base64.b64decode(audio))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.end_headers()
+            events = [{"type": "response.output_text.delta", "delta": text} for text in ["第", "一句"]]
+            if prompt != "Interrupt":
+                events.append({"type": "response.completed",
+                               "response": {"status": "completed", "output_text": "completed"}})
+            for event in events:
+                self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\r\n\r\n").encode())
+                self.wfile.flush()
+            return
         if self.path == "/api/show":
             assert body["model"] == "voice:latest:local"
             self.reply({"capabilities": ["completion", "audio"]})

@@ -8,7 +8,13 @@ struct AudioClip: Sendable {
     var base64: String { data.base64EncodedString() }
     var dataURL: String { "data:\(format == "wav" ? "audio/wav" : "audio/mpeg");base64,\(base64)" }
 
-    static func load(_ url: URL?) throws -> AudioClip? {
+    // Inline data URLs include the MIME prefix and base64 expansion. Reserve
+    // the longer prefix and round down to a complete base64 quartet.
+    static func byteLimit(inline: Bool) -> Int {
+        inline ? (50 * 1_024 * 1_024 - "data:audio/mpeg;base64,".utf8.count) / 4 * 3 : 20 * 1_024 * 1_024
+    }
+
+    static func load(_ url: URL?, inline: Bool = false) throws -> AudioClip? {
         guard let url else { return nil }
         try Task.checkCancellation()
         let format = url.pathExtension.lowercased()
@@ -25,7 +31,7 @@ struct AudioClip: Sendable {
         guard fstat(fd, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG else {
             throw ModelError.invalidAudio
         }
-        let limit = 20 * 1_024 * 1_024
+        let limit = byteLimit(inline: inline)
         guard attributes.st_size <= limit else { throw ModelError.audioTooLarge }
         guard let data = try? handle.read(upToCount: limit + 1), data.count == attributes.st_size else {
             throw ModelError.invalidAudio

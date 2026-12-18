@@ -29,6 +29,24 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     /// Optional catalog metadata. Nil means the provider did not advertise its modalities.
     public let supportsAudio: Bool?
     public let contextWindow: Int?
+    public let maxAudioSeconds: Int?
+    public let maxOutputTokens: Int?
+    public var usesInlineAudio: Bool { speech == nil && (provider == .openAI || provider == .codex) }
+    public var audioByteLimit: Int { AudioClip.byteLimit(inline: usesInlineAudio) }
+    public static func isAstra(_ model: String) -> Bool {
+        let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name == "gpt-6.3-astra" || name.hasPrefix("gpt-6.3-astra-")
+    }
+
+    /// Astra is a Responses model even when selected in the optional
+    /// transcription field. Keep the main model and its limits for recaps.
+    public var transcriber: Self {
+        guard provider == .openAI, let speech, Self.isAstra(speech.model) else { return self }
+        let same = model == speech.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(provider: provider, model: speech.model, apiKey: apiKey, timeout: timeout,
+                    supportsAudio: same ? supportsAudio : true, contextWindow: same ? contextWindow : nil,
+                    maxAudioSeconds: same ? maxAudioSeconds : nil, maxOutputTokens: same ? maxOutputTokens : nil)
+    }
     let apiKey: String
     public var hasKey: Bool { !apiKey.isEmpty }
     public var supportsVoiceReferences: Bool {
@@ -38,11 +56,14 @@ public struct ModelConfiguration: Sendable, CustomStringConvertible {
     public init(
         provider: ModelProvider, model: String = "", api: ModelAPI = .chatCompletions,
         baseURL: String = "", apiKey: String = "", codexPath: String = "", timeout: TimeInterval = 180,
-        speech: SpeechAPI? = nil, supportsAudio: Bool? = nil, contextWindow: Int? = nil
+        speech: SpeechAPI? = nil, supportsAudio: Bool? = nil, contextWindow: Int? = nil,
+        maxAudioSeconds: Int? = nil, maxOutputTokens: Int? = nil
     ) {
         self.provider = provider
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.api = api
+        self.api = provider == .openAI ? .responses : api
+        self.maxAudioSeconds = maxAudioSeconds
+        self.maxOutputTokens = maxOutputTokens
         self.baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.codexPath = codexPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,11 +93,26 @@ public struct ModelDescriptor: Sendable, Identifiable, Hashable {
     public let supportsAudio: Bool?
     public let contextWindow: Int?
 
-    public init(id: String, name: String, supportsAudio: Bool?, contextWindow: Int? = nil) {
+    public let maxAudioSeconds: Int?
+    public let maxOutputTokens: Int?
+
+    public init(id: String, name: String, supportsAudio: Bool?, contextWindow: Int? = nil,
+                maxAudioSeconds: Int? = nil, maxOutputTokens: Int? = nil) {
         self.id = id
         self.name = name
         self.supportsAudio = supportsAudio
         self.contextWindow = contextWindow
+        self.maxAudioSeconds = maxAudioSeconds
+        self.maxOutputTokens = maxOutputTokens
+    }
+
+    init(id: String, name: String, supportsAudio: Bool?, entry: [String: Any]) {
+        func positive(_ keys: [String]) -> Int? {
+            keys.compactMap { entry[$0] as? Int }.first { $0 > 1 }
+        }
+        self.init(id: id, name: name, supportsAudio: supportsAudio, contextWindow: Self.window(in: entry),
+                  maxAudioSeconds: positive(["max_audio_duration_seconds", "maxAudioDurationSeconds", "max_audio_seconds"]),
+                  maxOutputTokens: positive(["max_output_tokens", "maxOutputTokens", "max_completion_tokens"]))
     }
 
     /// Use the advertised window, not a larger optional maximum or an output limit.
@@ -90,7 +126,7 @@ public struct ModelDescriptor: Sendable, Identifiable, Hashable {
 
 /// Safe to display. Never forward provider payloads, subprocess output, local paths or keys.
 public enum ModelError: Error, LocalizedError, Equatable {
-    case audioDuration, clipCompression
+    case audioDuration, clipCompression, outputLimit
     case appleUnavailable, appleFailed, codexUnavailable, codexSignature, codexIsolation, codexLogin, codexFailed, codexModel
     case missingModel, invalidKey, invalidEndpoint, audioUnsupported, invalidAudio, audioTooLarge, apiBalance
     case invalidLocalEndpoint, localModelUnavailable, localServerUnavailable, ollamaAudio
@@ -118,7 +154,8 @@ public enum ModelError: Error, LocalizedError, Equatable {
         case .ollamaAudio: String(localized: "Use a WAV clip for Ollama audio input.")
         case .audioUnsupported: String(localized: "This model needs a text transcript. Choose an audio model to send a recording.")
         case .invalidAudio: String(localized: "Use a readable WAV or MP3 clip.")
-        case .audioTooLarge: String(localized: "Use an audio clip of 20 MiB or less.")
+        case .audioTooLarge: String(localized: "The recording exceeds the upload limit. Choose a shorter clip.")
+        case .outputLimit: String(localized: "The model reached its output limit. Try a shorter selection.")
         case .network: String(localized: "Could not connect to the model provider. Check the endpoint and network connection.")
         case .http(300...399): String(localized: "The endpoint redirected the request. Enter the final API root directly.")
         case .http(401), .http(403): String(localized: "The provider denied access. Check your API key and model access.")
@@ -192,7 +229,8 @@ public struct ModelClient: Sendable {
         guard configuration.provider == .codex, configuration.speech == nil, configuration.supportsAudio != false,
               references.count <= 6 else { throw ModelError.audioUnsupported }
         try await requesting(turns: 2) {
-            guard let a = try AudioClip.load(first), let b = try AudioClip.load(second) else { throw ModelError.invalidAudio }
+            guard let a = try AudioClip.load(first, inline: true), let b = try AudioClip.load(second, inline: true)
+            else { throw ModelError.invalidAudio }
             try await CodexProvider(configuration: configuration).consecutive(
                 instructions: instructions, initial: initial, continuation: continuation, first: a, second: b,
                 references: try Self.referenceClips(references), delta: delta, finish: finish)
@@ -236,7 +274,7 @@ public struct ModelClient: Sendable {
                 }
             case .codex:
                 result = try await CodexProvider(configuration: configuration).generate(
-                    instructions: instructions, input: input, audio: try AudioClip.load(audioURL),
+                    instructions: instructions, input: input, audio: try AudioClip.load(audioURL, inline: true),
                     references: try Self.referenceClips(references), preparedTextModel: textModel,
                     onPhase: onPhase, onDelta: onDelta
                 )

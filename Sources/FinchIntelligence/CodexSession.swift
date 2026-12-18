@@ -38,7 +38,7 @@ final class CodexSession {
                     id: id,
                     name: entry["displayName"] as? String ?? id,
                     supportsAudio: (entry["inputModalities"] as? [String])?.contains("audio"),
-                    contextWindow: ModelDescriptor.window(in: entry)
+                    entry: entry
                 )
                 if entry["isDefault"] as? Bool == true { catalog.insert(descriptor, at: 0) }
                 else { catalog.append(descriptor) }
@@ -190,8 +190,7 @@ final class CodexSession {
 
     private func failure(_ value: Any?) -> ModelError {
         let code = (value as? Object)?["codexErrorInfo"]
-        if let message = (value as? Object)?["message"] as? String,
-           message.localizedCaseInsensitiveContains("audio input is too long") { return .audioDuration }
+        if let details = value as? Object, let limit = ModelError.audioLimit(details) { return limit }
         if let details = code as? Object, !Set(details.keys).isDisjoint(with: [
             "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected",
             "responseTooManyFailedAttempts",

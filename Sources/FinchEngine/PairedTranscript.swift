@@ -25,7 +25,8 @@ extension NotebookIntelligence {
         let state = Mutex(PairState())
         @Sendable func clip(_ offset: Int, _ lines: [VoiceLine], final: Bool) -> TranscriptClip {
             let values = mine ? lines.map { VoiceLine(start: $0.start, end: $0.end, text: $0.text, speakerID: 1) } : lines
-            return TranscriptClip(track: track, index: first + offset, lines: values, isFinal: final, pairStart: first)
+            return TranscriptClip(track: track, index: first + offset, lines: values, isFinal: final, pairStart: first,
+                                  start: ranges[first + offset].lowerBound)
         }
         try await request(rules, files[0], files[1], count > 0, { offset, delta in
             guard let preview, files.indices.contains(offset) else { return }

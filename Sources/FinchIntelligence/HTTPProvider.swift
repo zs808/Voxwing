@@ -17,16 +17,15 @@ struct HTTPProvider {
         var request = try request(path: responses ? "responses" : "chat/completions")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let audio = try AudioClip.load(audioURL)
+        let audio = try AudioClip.load(audioURL, inline: configuration.usesInlineAudio)
         var body: [String: Any] = ["model": configuration.model]
-        let streaming = responses && configuration.provider == .openAI && (onDelta != nil || onPhase != nil)
+        let streaming = configuration.provider == .openAI
         if streaming {
             body["stream"] = true
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         }
         if configuration.model == "gpt-6.3-astra", configuration.provider == .openAI {
-            if responses { body["reasoning"] = ["effort": "xhigh"] }
-            else { body["reasoning_effort"] = "xhigh" }
+            body["reasoning"] = ["effort": "xhigh"]
         } else if configuration.model == "openai/gpt-6.3-astra", configuration.provider == .openRouter {
             body["reasoning"] = ["effort": "xhigh"]
         }
@@ -54,7 +53,6 @@ struct HTTPProvider {
                 ["role": "system", "content": instructions],
                 ["role": "user", "content": content],
             ] as [[String: Any]]
-            if configuration.provider == .openAI { body["store"] = false }
         }
         if configuration.provider == .openRouter { body["provider"] = ["data_collection": "deny"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
@@ -96,21 +94,14 @@ struct HTTPProvider {
             let input = (architecture?["input_modalities"] ?? entry["input_modalities"]) as? [String]
             let audio = dedicated ? true : input?.contains("audio") ?? knownAudioSupport(id)
             return ModelDescriptor(id: id, name: entry["name"] as? String ?? id, supportsAudio: audio,
-                                   contextWindow: ModelDescriptor.window(in: entry))
+                                   entry: entry)
         }.sorted { $0.id < $1.id }
     }
 
     // The OpenAI /models list traditionally omits modalities. Never infer a negative from a missing field.
     private func knownAudioSupport(_ id: String) -> Bool? {
         guard configuration.provider == .openAI else { return nil }
-        switch configuration.api {
-        case .chatCompletions where id.hasPrefix("gpt-audio") || id.hasPrefix("gpt-4o-audio-preview"):
-            return true
-        case .responses where id == "gpt-6.3-astra" || id.hasPrefix("gpt-6.3-astra-"):
-            return true
-        default:
-            return nil
-        }
+        return ModelConfiguration.isAstra(id) ? true : nil
     }
 
     func request(path: String) throws -> URLRequest {
@@ -171,8 +162,9 @@ struct HTTPProvider {
                let code = error["code"] as? String, ["credit_balance_exhausted", "insufficient_quota"].contains(code) {
                 throw ModelError.apiBalance
             }
-            if status == 400, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if [400, 422].contains(status), let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let error = body["error"] as? [String: Any]
+                if let limit = ModelError.audioLimit(error ?? body) { throw limit }
                 let message = (error?["message"] as? String ?? body["error"] as? String ?? "").lowercased()
                 let param = error?["param"] as? String ?? ""
                 let outputOnly = ["max_tokens", "max_output_tokens", "max_completion_tokens", "output length"]
@@ -199,7 +191,9 @@ struct HTTPProvider {
         if message["refusal"] is String || choice["finish_reason"] as? String == "content_filter" {
             throw ModelError.refused
         }
-        if let reason = choice["finish_reason"] as? String, reason != "stop" { throw ModelError.incomplete }
+        if let reason = choice["finish_reason"] as? String, reason != "stop" {
+            throw reason == "length" ? ModelError.outputLimit : .incomplete
+        }
         if let text = message["content"] as? String { return text }
         let parts = message["content"] as? [[String: Any]] ?? []
         return parts.filter { $0["type"] as? String == "text" }
@@ -207,7 +201,7 @@ struct HTTPProvider {
     }
 
     private func responseText(_ body: [String: Any]) throws -> String {
-        if let status = body["status"] as? String, status != "completed" { throw ModelError.incomplete }
+        if let status = body["status"] as? String, status != "completed" { throw ModelError.incompleteReason(body) }
         guard let output = body["output"] as? [[String: Any]] else {
             guard let text = body["output_text"] as? String else { throw ModelError.invalidResponse }
             return text
@@ -244,13 +238,15 @@ struct HTTPProvider {
         onPhase?(.waiting)
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw ModelError.invalidResponse }
-        let errorResponse = [400, 429].contains(response.statusCode)
+        let errorResponse = [400, 422, 429].contains(response.statusCode)
         guard (200...299).contains(response.statusCode) || errorResponse else {
             return (Data(), response.statusCode)
         }
-        let limit = errorResponse ? 65_536 : 8 * 1_024 * 1_024
+        let streaming = request.value(forHTTPHeaderField: "Accept") == "text/event-stream"
+        let limit = errorResponse ? 65_536 : (streaming ? 64 : 8) * 1_024 * 1_024
         guard response.expectedContentLength <= limit else { throw ModelError.invalidResponse }
-        if onDelta != nil || onPhase != nil, !errorResponse, response.mimeType == "text/event-stream" {
+        if streaming && !errorResponse {
+            guard response.mimeType == "text/event-stream" else { throw ModelError.invalidResponse }
             return (try await ResponsesStream.read(bytes, limit: limit, onPhase: onPhase,
                                                    onDelta: onDelta ?? { _ in }), response.statusCode)
         }

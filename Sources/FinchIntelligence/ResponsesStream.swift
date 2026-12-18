@@ -1,5 +1,24 @@
 import Foundation
 
+extension ModelError {
+    static func audioLimit(_ error: [String: Any]) -> Self? {
+        let code = error["code"] as? String
+        let message = (error["message"] as? String ?? error["error"] as? String ?? "").lowercased()
+        if code == "audio_too_long" || code == "audio_duration_exceeded" ||
+            message.contains("audio input is too long") || message.contains("audio duration exceeds") {
+            return .audioDuration
+        }
+        if code == "audio_too_large" || message.contains("audio_too_large") ||
+            message.contains("audio input is too large") { return .audioTooLarge }
+        return nil
+    }
+
+    static func incompleteReason(_ response: [String: Any]?) -> Self {
+        let details = response?["incomplete_details"] as? [String: Any]
+        return details?["reason"] as? String == "max_output_tokens" ? .outputLimit : .incomplete
+    }
+}
+
 /// Only a completed Responses object can be used as the final transcript.
 /// A truncated stream must never trigger a second, potentially billable request.
 enum ResponsesStream {
@@ -56,11 +75,14 @@ enum ResponsesStream {
                 guard let result = event["response"] as? [String: Any],
                       result["status"] as? String == "completed" else { throw ModelError.incomplete }
                 return try JSONSerialization.data(withJSONObject: result)
-            case "response.incomplete", "response.cancelled":
+            case "response.incomplete":
+                throw ModelError.incompleteReason(event["response"] as? [String: Any])
+            case "response.cancelled":
                 throw ModelError.incomplete
             case "response.failed", "error":
                 let response = event["response"] as? [String: Any]
-                let error = response?["error"] as? [String: Any]
+                let error = (response?["error"] ?? event["error"]) as? [String: Any]
+                if let limit = ModelError.audioLimit(error ?? event) { throw limit }
                 if (error?["code"] ?? event["code"]) as? String == "context_length_exceeded" {
                     throw ModelError.contextExceeded
                 }

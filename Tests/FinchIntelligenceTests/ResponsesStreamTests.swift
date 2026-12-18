@@ -16,7 +16,7 @@ struct ResponsesStreamTests {
         }
     }
 
-    @Test func apiRequestsStreamingForPreviewsOrProgress() async throws {
+    @Test func apiAlwaysStreamsIncludingRecapsWithoutCallbacks() async throws {
         let client = ModelClient(configuration: config) { request in
             let body = try request.bodyObject()
             #expect(request.url?.absoluteString == "https://api.openai.com/v1/responses")
@@ -26,7 +26,8 @@ struct ResponsesStreamTests {
             #expect((body["stream"] as? Bool ?? false) == stream)
             let messages = try #require(body["input"] as? [[String: Any]])
             let parts = try #require(messages.first?["content"] as? [[String: String]])
-            #expect(stream == parts.contains(where: { $0["type"] == "input_audio" }))
+            #expect(stream)
+            #expect(parts.contains(where: { $0["type"] == "input_text" }))
             return (Data(#"{"status":"completed","output_text":"Final"}"#.utf8), 200)
         }
         let clip = try makeClip()
@@ -35,6 +36,20 @@ struct ResponsesStreamTests {
         #expect(result == "Final")
         #expect(try await client.generate(instructions: "", input: "Merge", audioURL: clip, onPhase: { _ in }) == "Final")
         #expect(try await client.generate(instructions: "", input: "Recap") == "Final")
+    }
+
+    @Test func onlyExplicitLimitErrorsPermitShorterRequests() async {
+        for (event, expected) in [
+            (#"{"type":"error","code":"audio_too_large"}"#, ModelError.audioTooLarge),
+            (#"{"type":"response.failed","response":{"error":{"code":"audio_too_long"}}}"#, .audioDuration),
+            (#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#, .outputLimit),
+            (#"{"type":"response.cancelled"}"#, .incomplete),
+            (#"{"type":"response.incomplete"}"#, .incomplete)
+        ] {
+            await #expect(throws: expected) {
+                try await ResponsesStream.read(bytes([event]), limit: 8192, onDelta: { _ in })
+            }
+        }
     }
 
     @Test func streamSkipsCommentaryAndRequiresFinalResponse() async throws {

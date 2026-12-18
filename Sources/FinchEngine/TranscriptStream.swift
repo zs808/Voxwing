@@ -8,9 +8,14 @@ public struct TranscriptClip: Sendable {
     public let lines: [VoiceLine]
     public let isFinal: Bool
     public let pairStart: Int?
+    public let attempt: Int
+    let start: Double
     let words: Bool
 
-    init(track: AudioTrack, index: Int, lines: [VoiceLine], isFinal: Bool, words: Bool = false, pairStart: Int? = nil) {
+    init(track: AudioTrack, index: Int, lines: [VoiceLine], isFinal: Bool, words: Bool = false, pairStart: Int? = nil,
+         start: Double = 0, attempt: Int = 0) {
+        self.start = start
+        self.attempt = attempt
         self.track = track
         self.index = index
         self.lines = lines
@@ -90,42 +95,48 @@ extension NotebookIntelligence {
     public typealias Preview = @Sendable (TranscriptClip) -> Void
 
     public var supportsTranscriptPreview: Bool {
-        config.supportsAudio != false && config.speech == nil &&
-            (config.provider == .codex || (config.provider == .openAI && config.api == .responses))
+        let transcriber = config.transcriber
+        return transcriber.supportsAudio != false && transcriber.usesInlineAudio
     }
 
-    func transcribeTrack(_ track: AudioTrack, url: URL, ranges: [Range<Double>], continuePairs: Bool = false,
+    func transcribeTrack(_ track: AudioTrack, url: URL, ranges: [Range<Double>], plan: TranscriptionPlan, continuePairs: Bool = false,
                          mine: Bool, scratch: URL,
                          preview: Preview?, progress: Progress) async throws -> [TranscriptClip] {
         let parallel = supportsTranscriptPreview
-        let paired = continuePairs && parallel && config.provider == .codex && pairRequest != nil
+        let paired = continuePairs && parallel && config.provider == .codex && pairRequest != nil &&
+            zip(ranges, ranges.dropFirst()).allSatisfy { $1.upperBound - $0.lowerBound <= plan.conversationBudget }
         let stride = paired ? 2 : 1
         let window = parallel ? ModelClient.codexSessionLimit : 1
         let label = NSLocalizedString(track.rawValue, comment: "")
-        @Sendable func report(_ done: Int) async {
+        @Sendable func report(_ done: Int, _ total: Int) async {
             await progress(String(format: String(localized: "Transcribing %@ · %@ of %@ complete"),
-                                  label, "\(done)", "\(ranges.count)"))
+                                  label, "\(done)", "\(total)"))
         }
         try Task.checkCancellation()
-        await report(0)
+        await report(0, ranges.count)
         // A pair only returns to the task group after both turns. Count each
         // validated answer as it settles, including while its sibling is running.
-        let completions = AsyncStream<Void>.makeStream()
+        enum Update { case split, completed }
+        let completions = AsyncStream<Update>.makeStream()
+        let nextID = Mutex(ranges.count)
         defer { completions.continuation.finish() }
         async let reporting: Void = {
             var done = 0
-            for await _ in completions.stream {
-                done += 1
-                await report(done)
+            var total = ranges.count
+            for await update in completions.stream {
+                switch update {
+                case .completed: done += 1
+                case .split: total += 1
+                }
+                await report(done, total)
             }
         }()
         let completed: Preview = { clip in
             preview?(clip)
-            if clip.isFinal { completions.continuation.yield(()) }
+            if clip.isFinal { completions.continuation.yield(.completed) }
         }
-        let readClip: @Sendable (Int) async throws -> TranscriptClip = { index in
+        let readClip: @Sendable (Int, Range<Double>, Int) async throws -> TranscriptClip = { index, range, attempt in
             try Task.checkCancellation()
-            let range = ranges[index]
             let file = scratch.appending(path: UUID().uuidString + ".wav")
             defer { try? FileManager.default.removeItem(at: file) }
             try AudioFiles.mix([url], start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: file)
@@ -135,23 +146,49 @@ extension NotebookIntelligence {
                 onDelta = { delta in
                     if let lines = stream.withLock({ $0.append(delta, range: range, index: index,
                                                                referenceCount: mine ? 0 : references.count) }) {
-                        preview(TranscriptClip(track: track, index: index, lines: lines, isFinal: false))
+                        preview(TranscriptClip(track: track, index: index, lines: lines, isFinal: false, attempt: attempt))
                     }
                 }
             }
             let batch = try await recognize(file, range: range, clip: index, preserveWords: true,
                                             useReferences: !mine, onDelta: onDelta)
             let lines = mine ? batch.lines.map { VoiceLine(start: $0.start, end: $0.end, text: $0.text, speakerID: 1) } : batch.lines
-            return TranscriptClip(track: track, index: index, lines: lines, isFinal: true, words: batch.words)
+            return TranscriptClip(track: track, index: index, lines: lines, isFinal: true, words: batch.words,
+                                  start: range.lowerBound, attempt: attempt)
         }
+        let recovery = ClipRecovery(track: track, plan: plan, transcriptionLimits: transcriptionLimits,
+                                    preview: preview, readClip: readClip, completed: completed, split: {
+            completions.continuation.yield(.split)
+            return nextID.withLock { id in
+                defer { id += 1 }
+                return id
+            }
+        })
         let readGroup: @Sendable (Int) async throws -> [TranscriptClip] = { index in
             if paired, index + 1 < ranges.count, let pairRequest {
-                return try await readPair(track, url: url, ranges: ranges, first: index, mine: mine,
-                                          scratch: scratch, request: pairRequest, preview: preview, completed: completed)
+                let saved = Mutex<[TranscriptClip]>([])
+                do {
+                    return try await readPair(track, url: url, ranges: ranges, first: index, mine: mine,
+                                              scratch: scratch, request: pairRequest, preview: preview) { clip in
+                        saved.withLock { $0.append(clip) }
+                        completed(clip)
+                    }
+                } catch let error as ModelError where error.canSplitAudio {
+                    let prior = saved.withLock { $0 }
+                    guard prior.count < 2 else { throw error }
+                    var result = prior
+                    if prior.isEmpty {
+                        result = try await recovery.independent(index, ranges[index], rejected: error)
+                    }
+                    // Turn two can exceed the cumulative budget even when it
+                    // fits on its own. Start fresh without replaying turn one.
+                    let splitImmediately = !prior.isEmpty && error == .outputLimit
+                    preview?(TranscriptClip(track: track, index: index + 1, lines: [], isFinal: false, attempt: 1))
+                    return try await result + recovery.independent(index + 1, ranges[index + 1], attempt: 1,
+                                                          rejected: splitImmediately ? error : nil)
+                }
             }
-            let clip = try await readClip(index)
-            completed(clip)
-            return [clip]
+            return try await recovery.independent(index, ranges[index])
         }
         let sorted = try await withThrowingTaskGroup(of: [TranscriptClip].self) { group in
             defer { group.cancelAll() }
@@ -173,11 +210,57 @@ extension NotebookIntelligence {
                 }
             }
             try Task.checkCancellation()
-            return results.sorted { $0.index < $1.index }
+            return results.sorted { $0.start < $1.start }
         }
         completions.continuation.finish()
         await reporting
         try Task.checkCancellation()
         return sorted
+    }
+}
+
+private extension ModelError {
+    var canSplitAudio: Bool {
+        switch self {
+        case .audioDuration, .audioTooLarge, .http(413), .contextExceeded, .outputLimit, .clipCompression: true
+        default: false
+        }
+    }
+}
+
+private struct ClipRecovery: Sendable {
+    let track: AudioTrack
+    let plan: TranscriptionPlan
+    let transcriptionLimits: TranscriptionLimits
+    let preview: NotebookIntelligence.Preview?
+    let readClip: @Sendable (Int, Range<Double>, Int) async throws -> TranscriptClip
+    let completed: NotebookIntelligence.Preview
+    let split: @Sendable () -> Int
+
+    // A retry stays in the failed job's slot. Existing siblings keep their
+    // identities, so a late delta can never replace another clip's preview.
+    func independent(_ index: Int, _ range: Range<Double>, attempt: Int = 0,
+                               rejected: ModelError? = nil) async throws -> [TranscriptClip] {
+        try Task.checkCancellation()
+        do {
+            if let rejected { throw rejected }
+            let clip = try await readClip(index, range, attempt)
+            completed(clip)
+            return [clip]
+        } catch {
+            guard let error = error as? ModelError, error.canSplitAudio else { throw error }
+            try Task.checkCancellation()
+            let seconds = range.upperBound - range.lowerBound
+            guard seconds >= 10 else { throw error }
+            let mid = TranscriptionPlan.frame(range.lowerBound + seconds / 2)
+            let rightID = split()
+            preview?(TranscriptClip(track: track, index: index, lines: [], isFinal: false, attempt: attempt + 1))
+            let left = try await independent(index, range.lowerBound..<mid, attempt: attempt + 1)
+            let right = try await independent(rightID, mid..<range.upperBound)
+            if plan.automatic && error != .clipCompression && left.count == 1 && right.count == 1 {
+                await transcriptionLimits.verified(plan.key, seconds: seconds / 2)
+            }
+            return left + right
+        }
     }
 }

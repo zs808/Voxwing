@@ -25,7 +25,7 @@ struct ProviderSettings: View {
             if provider.editableEndpoint { addressRow }
             if provider == .codex { codexRow }
             if provider.supportsKey { keyRow }
-            if [.openAI, .openRouter, .localCompatible, .compatible].contains(provider) {
+            if [.openRouter, .localCompatible, .compatible].contains(provider) {
                 Picker(String(localized: "API format"), selection: $app.preferences.endpoint.api) {
                     Text("Chat Completions").tag(ModelAPI.chatCompletions)
                     Text("Responses").tag(ModelAPI.responses)
@@ -53,37 +53,39 @@ struct ProviderSettings: View {
                 TitlePolicyPicker(policy: $app.preferences.titlePolicy)
             }
         }
-        if provider.supportsAudio && provider != .ollama {
+        if provider.supportsAudio {
             Section(String(localized: "Recording transcription")) {
                 Picker(String(localized: "Audio per request"), selection: $app.preferences.transcriptionSeconds) {
+                    Text(String(localized: "Automatic · Prefer full track")).tag(0)
                     Text(String(format: String(localized: "%@ seconds"), "30")).tag(30)
                     Text(String(localized: "1 minute")).tag(60)
-                    ForEach(provider == .codex ? [2, 3, 5, 15] : [2, 3, 5], id: \.self) { minutes in
+                    ForEach([2, 3, 5, 10, 15, 20], id: \.self) { minutes in
                         Text(String(format: String(localized: "%@ minutes"), "\(minutes)")).tag(minutes * 60)
                     }
                 }
-                if provider == .codex {
-                    if app.preferences.transcriptionSeconds == 900 {
-                        let workflow = app.preferences.workflow
-                        let imported = app.preferences.longClipsAvailable(for: workflow.imported)
-                        let after = app.preferences.longClipsAvailable(for: workflow.after)
-                        if !imported && !after {
-                            Hint(String(localized: "15-minute clips require audio compression and LAME. Using 5 minutes for now."))
-                        } else if !imported {
-                            Hint(String(localized: "Compression is off for imports. Imported recordings use 5-minute clips."))
-                        } else if !after {
-                            Hint(String(localized: "Compression is off after recording. Recorded meetings use 5-minute clips."))
-                        }
-                    }
-                    Toggle(String(localized: "Continue in pairs"), isOn: $app.preferences.continuePairs)
-                    Hint(app.preferences.continuePairs
-                         ? String(localized: "Two consecutive clips share context and speaker labels. Up to five pairs run at once. This can use more tokens.")
-                         : String(localized: "Clips run independently. Speaker labels may change between clips."))
+                if app.preferences.transcriptionSeconds == 0 {
+                    Hint(automaticHint)
                 } else {
-                    Hint(String(localized: "Use shorter clips if the model has a smaller context or audio limit. Transcription may label voices separately in each clip."))
+                    Hint(String(localized: "This sets the maximum per track. Clips may be shorter if required by the model or upload limit."))
+                }
+                if provider == .codex {
+                    Toggle(String(localized: "Continue in pairs"), isOn: $app.preferences.continuePairs)
+                        .toggleStyle(.switch)
+                    Hint(app.preferences.continuePairs
+                         ? String(localized: "Consecutive clips share context when they fit together. This can use more tokens.")
+                         : String(localized: "Clips run independently. Speaker labels may change between clips."))
                 }
             }
         }
+    }
+
+    private var automaticHint: String {
+        let endpoint = app.preferences.endpoint
+        if ModelConfiguration.isAstra(endpoint.transcriptionModel),
+           provider == .openAI || provider == .codex {
+            return String(localized: "Astra accepts up to 20 minutes per recording. Each track is sent in full when possible, or split evenly if needed.")
+        }
+        return String(localized: "Each track is transcribed in one request when possible. Longer tracks are split to fit the model and upload limits.")
     }
 
     private var explanation: String {
@@ -93,7 +95,7 @@ struct ProviderSettings: View {
             ? String(localized: "Use the built-in Apple Intelligence language model for text. Audio requires a transcript.")
             : String(localized: "Apple Intelligence is unavailable on this Mac. Check language and Apple Intelligence settings.")
         case .codex: String(localized: "Use a signed-in Codex CLI in an isolated session. Models that advertise audio can listen to recordings. Usage counts toward your ChatGPT limits.")
-        case .openAI: String(localized: "Use your OpenAI API account. Choose the API format supported by your model. API billing applies.")
+        case .openAI: String(localized: "OpenAI uses the Responses API with streaming. API billing applies.")
         case .openRouter: String(localized: "Use your OpenRouter account. Voxwing requests providers that deny data collection. Availability and charges vary.")
         case .ollama: String(localized: "Connect to an existing Ollama server on this Mac. Voxwing lists installed local models and never pulls a model. Audio requires a recent server and a model that advertises audio.")
         case .localCompatible: String(localized: "Connect to an existing OpenAI-compatible server on this Mac. Use a loopback address and trust the server to run locally. No models are downloaded.")
@@ -202,18 +204,22 @@ struct ProviderSettings: View {
                         .disabled(changed || !key.isEmpty || loading != nil || app.demo)
                         .popover(isPresented: Binding(get: { showList && speechCatalog }, set: { showList = $0 })) { modelList }
                 }
-                Picker(String(localized: "Speech output"), selection: Binding(get: { app.preferences.endpoint.speech?.output ?? .text },
-                    set: { app.preferences.endpoint.speech?.output = $0 })) {
-                    Text(String(localized: "Text")).tag(SpeechAPI.Output.text)
-                    Text(String(localized: "Timestamps")).tag(SpeechAPI.Output.timed)
-                    Text(String(localized: "Speaker labels")).tag(SpeechAPI.Output.speakers)
-                }
                 if speechCatalog, let message = description.nonEmpty { Hint(message) }
-                Hint(String(localized: "Live and saved transcription use /audio/transcriptions on this provider. The main model handles summaries and questions."))
-                if options.output == .text {
-                    Hint(String(localized: "Text-only responses get the clip’s start time. Saved recordings use clips of up to 30 seconds."))
+                if provider == .openAI && ModelConfiguration.isAstra(options.model) {
+                    Hint(String(localized: "Astra streams timestamps and speaker labels through Responses. The main model handles summaries and questions."))
                 } else {
-                    Hint(String(localized: "Choose a model that supports the selected format. Speaker labels may cost extra and are independent across clips."))
+                    Picker(String(localized: "Speech output"), selection: Binding(get: { app.preferences.endpoint.speech?.output ?? .text },
+                        set: { app.preferences.endpoint.speech?.output = $0 })) {
+                        Text(String(localized: "Text")).tag(SpeechAPI.Output.text)
+                        Text(String(localized: "Timestamps")).tag(SpeechAPI.Output.timed)
+                        Text(String(localized: "Speaker labels")).tag(SpeechAPI.Output.speakers)
+                    }
+                    Hint(String(localized: "Live and saved transcription use /audio/transcriptions on this provider. The main model handles summaries and questions."))
+                    if options.output == .text {
+                        Hint(String(localized: "Plain text uses the clip’s start time. Choose shorter clips for more precise navigation."))
+                    } else {
+                        Hint(String(localized: "Choose a model that supports the selected format. Speaker labels may cost extra and are independent across clips."))
+                    }
                 }
             }
         }
