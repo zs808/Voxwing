@@ -67,7 +67,14 @@ extension Workspace {
     func confirmSpeaker(_ speaker: Speaker, in note: Meeting, name: String, selected: UUID? = nil,
                         learn contact: KnownVoice?) throws {
         try validateSpeaker(speaker, in: note)
-        change(note.id) { $0.rename(speaker.id, to: name) }
+        let example = note.speakerExamples[speaker.id]?.id
+        change(note.id) { meeting in
+            meeting.rename(speaker.id, to: name)
+            if !name.trimmed.isEmpty, !note.tracks.isEmpty, let example {
+                if meeting.confirmedVoiceExamples == nil { meeting.confirmedVoiceExamples = [] }
+                meeting.confirmedVoiceExamples?.insert(example)
+            }
+        }
         guard !dirty.contains(note.id), let saved = meeting(note.id) else { throw WorkflowError.unsaved }
         let lines = Set(saved.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
         retireLearning(in: saved.id, lines: lines, keeping: selected ?? contact?.id, name: name.trimmed)

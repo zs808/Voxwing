@@ -43,10 +43,7 @@ struct SpeakerSheet: View {
     @State private var preparing = false
     @State private var prepared: [Float]?
     @State private var preparationMessage = ""
-    private var sample: Utterance? {
-        note.utterances.filter { $0.speaker == speaker.id && !$0.overlap }
-            .max { min(10, $0.end - $0.start) < min(10, $1.end - $1.start) }
-    }
+    private var sample: Utterance? { note.speakerExamples[speaker.id] }
     @State private var evidence: KnownVoice.Evidence?
     private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id) }
     private var vector: [Float]? { prepared }

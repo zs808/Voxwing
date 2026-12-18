@@ -1,11 +1,23 @@
 import Foundation
 
+extension Meeting {
+    /// The rename popover plays the first longest solo turn, capped at ten seconds.
+    public var speakerExamples: [String: Utterance] {
+        var result: [String: Utterance] = [:]
+        for line in utterances where !line.overlap {
+            if let best = result[line.speaker],
+               min(10, best.end - best.start) >= min(10, line.end - line.start) { continue }
+            result[line.speaker] = line
+        }
+        return result
+    }
+}
+
 extension EnrollmentClip {
     /// Match the exact excerpt offered by the rename sheet, never the other
     /// turns that happen to share its provisional speaker number.
     public static func example(in note: Meeting, speaker: String) -> Self? {
-        guard let line = note.utterances.filter({ $0.speaker == speaker && !$0.overlap })
-            .max(by: { min(10, $0.end - $0.start) < min(10, $1.end - $1.start) }) else { return nil }
+        guard let line = note.speakerExamples[speaker] else { return nil }
         let end = min(line.end, line.start + 10)
         guard end - line.start >= 3, !note.utterances.contains(where: {
             $0.id != line.id && $0.track == line.track && $0.start < end && $0.end > line.start

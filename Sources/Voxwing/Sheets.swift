@@ -12,6 +12,8 @@ struct SheetView: View {
             if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }
         case .mergeSpeakers(let id):
             if let note = app.meeting(id) { SpeakerMergeSheet(app: app, note: note) } else { missing }
+        case .regroupVoices(let id):
+            if let note = app.meeting(id) { VoiceRegroupSheet(app: app, note: note) } else { missing }
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .importTranscript: TranscriptImportSheet(app: app)
         case .capture: CaptureSheet(app: app)

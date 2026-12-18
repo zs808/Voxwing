@@ -150,6 +150,10 @@ public struct RecordingEdit: Codable, Equatable, Sendable {
             }
             let ids = Set(part.utterances.map(\.speaker))
             part.speakers = note.speakers.filter { ids.contains($0.id) }
+            if let examples = note.confirmedVoiceExamples {
+                let kept = examples.intersection(part.utterances.map(\.id))
+                if !kept.isEmpty { part.confirmedVoiceExamples = kept }
+            }
             part.bookmarks = note.bookmarks.compactMap { original in
                 guard (original.time >= cut) == tail else { return nil }
                 var mark = original
@@ -223,6 +227,11 @@ extension Meeting {
             utterances.append(Utterance(speaker: code, start: offset + line.start, end: offset + line.end,
                                         text: line.text, track: line.track, overlap: line.overlap, edited: line.edited,
                                         modelClip: line.modelClip.flatMap { clips[$0] }))
+            if line.reviewedSpeaker == line.speaker { utterances[utterances.count - 1].reviewedSpeaker = code }
+            if other.confirmedVoiceExamples?.contains(line.id) == true, let copied = utterances.last {
+                if confirmedVoiceExamples == nil { confirmedVoiceExamples = [] }
+                confirmedVoiceExamples?.insert(copied.id)
+            }
         }
     }
 }

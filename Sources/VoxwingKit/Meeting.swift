@@ -186,6 +186,13 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
     fileprivate var previousRecapTitle: Meeting.SavedTitle?
     var speakerBreakdown: SpeakerMergeBreakdown?
     fileprivate var missingPieces: [Bool]?
+    fileprivate var confirmedVoiceExamples: Set<UUID>?
+    fileprivate var regroup: RegroupState?
+
+    fileprivate struct RegroupState: Codable, Equatable, Sendable {
+        let checks: [VoiceCheck]?
+        let split: SplitSuggestion?
+    }
 }
 
 public struct Meeting: Identifiable, Codable, Equatable, Sendable {
@@ -219,6 +226,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     /// stays local and never grants permission to send reference audio.
     public var voiceContactIDs: Set<UUID>?
     public var voiceChecks: [VoiceCheck]?
+    /// Exact preview IDs from name confirmations. Not part of the transcript or exported data.
+    public var confirmedVoiceExamples: Set<UUID>?
     public var duration: Double = 0
     /// Wall-clock time of the first turn in a transcript without a recording.
     /// Utterance offsets, bookmarks and subtitles remain relative to the meeting.
@@ -339,7 +348,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     /// Derive the visible change from the undo copy, including for older recordings.
     public var speakerChanges: (before: Int, changed: Int, first: Utterance)? {
-        guard let old = previousTranscript, old.speakers.count > speakers.count,
+        guard let old = previousTranscript, canUndoRegroup || old.speakers.count > speakers.count,
               old.utterances.count == utterances.count else { return nil }
         var first: Utterance?
         var count = 0
@@ -368,6 +377,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         replace(&recap)
         if previousRecap != nil { replace(&previousRecap!) }
         for index in utterances.indices where utterances[index].speaker == source {
+            if utterances[index].reviewedSpeaker == source { utterances[index].reviewedSpeaker = destination }
             utterances[index].speaker = destination
         }
         voiceChecks?.removeAll { $0.speaker == source || $0.speaker == destination }
@@ -443,6 +453,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public mutating func prepareForNewTranscript() {
         voiceChecks = nil
         saveTranscriptRevision()
+        confirmedVoiceExamples = nil
         recap = Recap()
         previousRecap = nil
         previousRecapTitle = nil
@@ -458,18 +469,26 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         if !utterances.isEmpty || !recap.isEmpty { previousTranscript = revision }
     }
 
+    public var canUndoRegroup: Bool { previousTranscript?.regroup != nil }
+
+    public mutating func saveBeforeRegroup() {
+        previousTranscript = revision
+        previousTranscript?.regroup = .init(checks: voiceChecks, split: splitSuggestion)
+    }
+
     public mutating func restoreTranscript() {
         guard let old = previousTranscript else { return }
-        voiceChecks = nil
+        voiceChecks = old.regroup?.checks
         previousTranscript = revision
         previousTranscript?.speakerBreakdown = old.speakerBreakdown
         speakers = old.speakers
         utterances = old.utterances
+        confirmedVoiceExamples = old.confirmedVoiceExamples
         recap = old.recap
         previousRecap = old.previousRecap
         previousRecapTitle = old.previousRecapTitle
         transcriptComplete = old.complete
-        splitSuggestion = nil
+        splitSuggestion = old.regroup?.split
         if var edit = recordingEdit, let missing = old.missingPieces, missing.count == edit.pieces.count {
             for index in edit.pieces.indices { edit.pieces[index].needsText = missing[index] }
             recordingEdit = edit
@@ -479,7 +498,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     private var revision: TranscriptRevision {
         TranscriptRevision(speakers: speakers, utterances: utterances, recap: recap,
                            previousRecap: previousRecap, complete: transcriptComplete, previousRecapTitle: previousRecapTitle,
-                           missingPieces: recordingEdit?.pieces.map(\.needsText))
+                           missingPieces: recordingEdit?.pieces.map(\.needsText), confirmedVoiceExamples: confirmedVoiceExamples)
     }
 
     public mutating func warn(_ warning: String) {

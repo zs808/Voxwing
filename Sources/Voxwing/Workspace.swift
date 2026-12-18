@@ -40,7 +40,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 enum Presentation: Identifiable {
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
-    case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID)
+    case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID), regroupVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }

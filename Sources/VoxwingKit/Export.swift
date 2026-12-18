@@ -71,6 +71,7 @@ extension Meeting {
             copy.invitees = []
             copy.voiceContactIDs = nil
             copy.voiceChecks = nil
+            copy.confirmedVoiceExamples = nil
             for i in copy.utterances.indices { copy.utterances[i].reviewedSpeaker = nil }
             copy.calendarTitle = nil
             copy.warnings = []

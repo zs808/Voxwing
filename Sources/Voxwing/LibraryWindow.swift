@@ -278,6 +278,9 @@ struct MeetingMenu: View {
                         app.rematchVoices(note.id)
                     }.disabled(!app.preferences.matchVoices || !app.installed.contains(.speakers) ||
                                app.knownVoices.isEmpty || app.demo)
+                    Button(String(localized: "Regroup by voice…"), systemImage: "arrow.triangle.branch") {
+                        app.sheet = .regroupVoices(note.id)
+                    }.disabled(app.demo || app.screenLocked || app.voiceStorageError)
                 }
             }
             if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) {
@@ -291,7 +294,8 @@ struct MeetingMenu: View {
                 }
             }
             if note.previousTranscript != nil {
-                Button(String(localized: "Restore Previous Transcript and Summary"), systemImage: "clock.arrow.circlepath") {
+                Button(note.canUndoRegroup ? String(localized: "Restore version before regrouping") :
+                       String(localized: "Restore Previous Transcript and Summary"), systemImage: "clock.arrow.circlepath") {
                     app.restoreTranscript(note.id)
                 }
             }

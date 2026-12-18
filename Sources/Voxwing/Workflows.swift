@@ -461,6 +461,16 @@ extension Workspace {
 
     func restoreTranscript(_ id: UUID) {
         guard jobs[id] == nil, session?.id != id else { return }
+        if let current = meeting(id), current.canUndoRegroup {
+            var restored = current
+            restored.restoreTranscript()
+            do {
+                try commitGrouping(restored, replacing: current)
+                if destination == .meeting(id) { findText = "" }
+                notify(String(localized: "Restored the version before regrouping"))
+            } catch { report(error) }
+            return
+        }
         change(id) { $0.restoreTranscript() }
         resetTranscriptView(for: id)
         vectors[id] = nil

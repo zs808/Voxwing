@@ -96,7 +96,9 @@ struct TranscriptView: View {
                             Text(String(format: String(localized: "%@ labels remain (was %@) · Turns reassigned %@"),
                                         note.speakers.count.formatted(), changes.before.formatted(), changes.changed.formatted()))
                                 .fontWeight(.medium)
-                            if let counts = note.speakerBreakdown {
+                            if note.canUndoRegroup {
+                                Text(String(localized: "Regrouped locally using voice contacts.")).foregroundStyle(.secondary)
+                            } else if let counts = note.speakerBreakdown {
                                 Text(String(format: String(localized: "Voice groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
                                             counts.groups.formatted(), counts.uncertain.formatted(),
                                             counts.conflicts.formatted(), counts.skipped.formatted()))
@@ -111,6 +113,11 @@ struct TranscriptView: View {
                             app.findText = ""
                             app.revealLine = changes.first.id
                         }.buttonStyle(.link).fixedSize()
+                        if note.canUndoRegroup {
+                            Button(String(localized: "Restore previous version")) { app.restoreTranscript(note.id) }
+                                .disabled(app.busy[note.id] != nil || note.state == .recording)
+                                .help(String(localized: "Restore version before regrouping"))
+                        }
                     }.font(.callout).padding(.bottom, 9)
                 }
                 transcript(lines)

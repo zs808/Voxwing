@@ -41,7 +41,8 @@ public struct TurnReview: Sendable {
         var previous = 0.0
         for (i, line) in rows.enumerated() {
             defer { previous = max(previous, line.end) }
-            guard people.contains(line.speaker), !line.overlap, !line.edited, line.reviewedSpeaker != line.speaker else { continue }
+            guard people.contains(line.speaker), !line.overlap, !line.edited, note.confirmedVoiceExamples?.contains(line.id) != true,
+                  line.reviewedSpeaker != line.speaker else { continue }
             let start = max(previous, line.start)
             let end = min(line.end, i+1 < rows.count ? rows[i+1].start : line.end)
             let pad = min(0.08, (end - start) * 0.07)
@@ -114,6 +115,55 @@ public struct TurnReview: Sendable {
         }
         guard let hit = best(grouped), hit.score >= 0.38, hit.gap >= 0.08 else { return nil }
         return hit
+    }
+
+    /// Unlike a review, regrouping does not need a known identity for the old
+    /// group. Verify each proposed assignment against the selected roster.
+    @concurrent public static func regroup(_ note: Meeting, vault: NotebookVault, directory: [KnownVoice],
+                                           selected: Set<UUID>, enhanced: Bool,
+                                           timelines: [UUID: RecordingEdit] = [:],
+                                           progress: NotebookIntelligence.Progress) async throws -> VoiceRegrouping {
+        let roster = directory.filter { selected.contains($0.id) }
+        guard roster.count >= 2, roster.count == selected.count, Set(roster.map(\.id)) == selected,
+              roster.allSatisfy({ $0.hasReviewAudio && !$0.name.trimmed.isEmpty }),
+              Set(roster.map(\.displayName)).count == roster.count else { throw VoiceRegrouping.Failure.participants }
+        try Task.checkCancellation()
+        let primary = try TurnExtractor()
+        let verifier = try TurnExtractor(verify: true)
+        let bank = try profiles(roster, primary: primary, verifier: verifier)
+        guard bank.count == roster.count else { throw VoiceRegrouping.Failure.audio }
+        let protected = VoiceRegrouping.protectedLines(note, directory: directory, timelines: timelines)
+        let probes = note.tracks.flatMap { Self.probes(note, track: $0) }
+            .filter { $0.length >= 1.5 && !protected.contains($0.line.id) }
+        var verified: [UUID: UUID] = [:]
+        var index = 0
+        for track in note.tracks {
+            let items = probes.filter { $0.line.track == track }
+            guard !items.isEmpty else { continue }
+            try Task.checkCancellation()
+            let file = try await AudioFiles.resolved(note, track: track, vault: vault, enhanced: enhanced)
+            defer { file.cleanUp() }
+            let reader = try TurnAudio(file.url)
+            for probe in items {
+                try Task.checkCancellation()
+                index += 1
+                if index == 1 || index % 16 == 0 || index == probes.count {
+                    await progress(String(format: String(localized: "Regrouping turns · %@/%@"), "\(index)", "\(probes.count)"))
+                }
+                let pcm = try reader.read(probe.range)
+                guard let vector = primary.embedding(pcm) else { continue }
+                let first = scores(vector, against: bank, verify: false)
+                guard first.count == roster.count, let hit = best(first),
+                      challenge(hit, duration: probe.length, against: nil),
+                      let second = verifier.embedding(pcm) else { continue }
+                let verifiedScores = scores(second, against: bank, verify: true)
+                guard verifiedScores.count == roster.count, agrees(hit, best(verifiedScores)) else { continue }
+                verified[probe.line.id] = hit.id
+            }
+        }
+        try Task.checkCancellation()
+        return VoiceRegrouping.apply(to: note, directory: directory, selected: selected,
+                                     verified: verified, protected: protected)
     }
 
     @concurrent static func analyze(_ note: Meeting, vault: NotebookVault, contacts: [KnownVoice],
