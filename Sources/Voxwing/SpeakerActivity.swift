@@ -160,6 +160,10 @@ extension Workspace {
               current.state != .recording, current.speakers == note.speakers, current.utterances == note.utterances
         else { return }
         change(note.id) { meeting in
+            if value, meeting.meetingVoiceSamples != nil {
+                let removed = Set(meeting.utterances.filter { ids.contains($0.speaker) }.map(\.id))
+                meeting.replaceMeetingSamples([], replacing: removed)
+            }
             for index in meeting.speakers.indices where ids.contains(meeting.speakers[index].id) {
                 if !value && !meeting.tracks.isEmpty {
                     meeting.speakers[index].restoreFromNoise()

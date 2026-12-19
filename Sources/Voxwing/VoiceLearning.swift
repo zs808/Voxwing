@@ -69,10 +69,14 @@ extension Workspace {
     /// Save the human edit first. A missing, weak, or cancelled voice sample
     /// must never undo that edit or change an existing reference recording.
     func confirmSpeaker(_ speaker: Speaker, in note: Meeting, name: String, selected: UUID? = nil,
-                        learn contact: KnownVoice?, mergingInto target: Speaker? = nil) throws {
+                        learn contact: KnownVoice? = nil, mergingInto target: Speaker? = nil,
+                        preview: UUID? = nil, meetingOnly: Bool = false) throws {
         try validateSpeaker(speaker, in: note, name: name, mergingInto: target)
         let examples = note.speakerExamples
-        let example = examples[speaker.id]?.id
+        let example = preview ?? examples[speaker.id]?.id
+        if let preview, !note.utterances.contains(where: { $0.id == preview && $0.speaker == speaker.id }) {
+            throw WorkflowError.edited
+        }
         let lines = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
         let survivor = target?.id ?? speaker.id
         change(note.id) { meeting in
@@ -100,6 +104,7 @@ extension Workspace {
             vectors[note.id]?[speaker.id] = nil
             vectors[note.id]?[target.id] = nil
         }
+        if meetingOnly { return }
         retireLearning(in: saved.id, lines: lines, keeping: selected ?? contact?.id, name: name.trimmed)
         guard let contact, contact.name == name.trimmed, canLearnVoice(in: saved), let vault,
               saved.matchingContacts(knownVoices).contains(contact),
@@ -109,7 +114,7 @@ extension Workspace {
             do {
                 // The merged speaker may have a longer sample. Learn only
                 // the original excerpt the user actually had in this sheet.
-                guard let example = EnrollmentClip.example(in: note, speaker: speaker.id) else { return }
+                guard let example = EnrollmentClip.example(in: note, speaker: speaker.id, preview: preview) else { return }
                 let samples = try await FileTranscriber(voices: voices).samples(for: saved, vault: vault,
                     excerpts: [example], enhanced: enhanced)
                 let evidence = try await EnrollmentClip.evidence([example], note: saved, vault: vault,

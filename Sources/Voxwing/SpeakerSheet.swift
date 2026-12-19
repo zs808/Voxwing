@@ -46,6 +46,14 @@ struct SpeakerSheet: View {
     @State private var remember = false
     @State private var selectedPerson: UUID?
     @State private var learn = false
+    private let meetingOptions: [Utterance]
+    private let savedSamples: Set<UUID>
+    @State private var useMeetingVoice: Bool
+    @State private var selectedSamples: Set<UUID>
+    @State private var listening: UUID?
+    private var showMeetingVoice: Bool {
+        !meetingOptions.isEmpty && !remember && !learn && !preparing && app.canUseMeetingVoices(note)
+    }
     private var roster: [KnownVoice] { note.matchingContacts(app.knownVoices) }
     private var learningTarget: KnownVoice? {
         guard !remember, !preparing, app.canLearnVoice(in: note), example != nil,
@@ -82,6 +90,7 @@ struct SpeakerSheet: View {
     private var action: String {
         if speaker.isNoise { return String(localized: "Restore as speaker") }
         if merge != nil { return String(localized: "Merge…") }
+        if useMeetingVoice { return sameNameTarget == nil ? String(localized: "Save and match") : String(localized: "Merge and match") }
         return sameNameTarget == nil ? String(localized: "Save") : String(localized: "Save and merge")
     }
     @State private var preview = Playback()
@@ -92,18 +101,29 @@ struct SpeakerSheet: View {
     private let sample: Utterance?
     private let mergeLabels: [String: String]
     @State private var evidence: KnownVoice.Evidence?
-    private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id) }
+    private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id, preview: sample?.id) }
     private var vector: [Float]? { prepared }
     private var canPrepare: Bool {
         !app.demo && !app.voiceStorageError && app.installed.contains(.speakers) && !note.tracks.isEmpty && example != nil
     }
 
-    init(app: Workspace, note: Meeting, speaker: Speaker) {
+    init(app: Workspace, note: Meeting, speaker: Speaker, line: UUID? = nil) {
         self.app = app
         self.note = note
         self.speaker = speaker
         let examples = note.speakerExamples
-        sample = examples[speaker.id]
+        let focused = line.flatMap { id in note.utterances.first { $0.id == id && $0.speaker == speaker.id } }
+        sample = focused ?? examples[speaker.id]
+        var options = note.meetingVoiceChoices[speaker.id] ?? []
+        if let id = sample?.id, let index = options.firstIndex(where: { $0.id == id }) {
+            options.insert(options.remove(at: index), at: 0)
+        }
+        meetingOptions = options
+        let selected = Set(options.filter { note.meetingVoiceSamples?.contains($0.id) == true }.map(\.id))
+        savedSamples = selected
+        _useMeetingVoice = State(initialValue: !selected.isEmpty && app.canUseMeetingVoices(note))
+        let primary = options.first?.id == sample?.id ? options.first?.id : nil
+        _selectedSamples = State(initialValue: selected.isEmpty ? Set([primary].compactMap { $0 }) : selected)
         let candidates = note.speakers.filter { $0.id != speaker.id && !$0.isNoise }
         let groups = Dictionary(grouping: candidates, by: \.label)
         var labels: [String: String] = [:]
@@ -120,12 +140,13 @@ struct SpeakerSheet: View {
     var body: some View {
         EditorSheet(title: speaker.label, icon: speaker.isNoise ? "speaker.slash" : "person.crop.circle",
                     action: action,
-                    enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty), commit: submit) {
+                    enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty) &&
+                        (!useMeetingVoice || !selectedSamples.isEmpty && showMeetingVoice), commit: submit) {
             if let sample {
                 HStack(alignment: .top, spacing: 10) {
                     if !note.tracks.isEmpty {
                         Button {
-                            if preview.playing { preview.pause(); return }
+                            if preview.playing && listening == sample.id { preview.pause(); return }
                             guard !app.screenLocked, let vault = app.vault else { return }
                             app.player.pause()
                             app.referencePlayer.stop()
@@ -133,12 +154,14 @@ struct SpeakerSheet: View {
                             source.tracks = [sample.track]
                             do {
                                 preview.close()
+                                listening = sample.id
                                 try preview.load(source, from: vault, preferEnhanced: app.preferences.workflow.voicesEnhanced)
                                 preview.play(from: sample.start, for: min(10, sample.end - sample.start))
                             } catch { app.report(error) }
                         } label: {
-                            Label(preview.playing ? String(localized: "Pause") : String(localized: "Listen"),
-                                  systemImage: preview.playing ? "pause.fill" : "play.fill")
+                            let active = preview.playing && listening == sample.id
+                            Label(active ? String(localized: "Pause") : String(localized: "Listen"),
+                                  systemImage: active ? "pause.fill" : "play.fill")
                                 .labelStyle(.iconOnly).foregroundStyle(.white).frame(width: 30, height: 30)
                                 .background(Circle().fill(Color.indigo)).contentShape(Circle())
                         }.buttonStyle(.plain)
@@ -185,62 +208,16 @@ struct SpeakerSheet: View {
                         }
                     }.fixedSize()
                 }
-                if let target = learningTarget {
-                    Toggle(String(format: String(localized: "Improve %@’s local voiceprint with this speech"), target.displayName),
-                           isOn: $learn).toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+                if showMeetingVoice {
+                    Toggle(String(localized: "Use this voice to find other turns in this meeting"), isOn: $useMeetingVoice)
+                        .toggleStyle(.checkbox)
                 }
-                VStack(alignment: .leading, spacing: 5) {
-                    if learningTarget != nil && learn {
-                        Text(String(localized: "Only this preview is learned. Other turns stay out of your contacts."))
-                    } else if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
-                        Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
-                    } else if vector != nil && !app.voiceStorageError {
-                        Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
-                            .onChange(of: remember) { _, enabled in if !enabled { contact = nil; saveReference = true } }
-                        if remember {
-                            Picker(String(localized: "Save sample to"), selection: $contact) {
-                                Text(String(localized: "New contact")).tag(UUID?.none)
-                                ForEach(app.knownVoices) { person in
-                                    Text(person.displayName).tag(Optional(person.id))
-                                }
-                            }
-                            .onChange(of: contact) { _, id in
-                                replacing = nil
-                                saveReference = true
-                                if let person = app.knownVoices.first(where: { $0.id == id }) { choose(person.name, person: person.id) }
-                            }
-                            if contact == nil {
-                                TextField(String(localized: "Department (optional)"), text: $department)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            if canSaveReference {
-                                if let existingReference {
-                                    Toggle(String(localized: "Replace the existing voice reference"), isOn: Binding(
-                                        get: { replacing == existingReference },
-                                        set: { replacing = $0 ? existingReference : nil }
-                                    )).toggleStyle(.checkbox)
-                                } else {
-                                    Toggle(String(localized: "Save a voice reference (up to 6 seconds)"), isOn: $saveReference)
-                                        .toggleStyle(.checkbox)
-                                }
-                            }
-                        }
-                        Text(String(localized: "With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings."))
-                    } else if preparing {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text(String(localized: "Checking saved audio on this Mac…"))
-                            Button(String(localized: "Stop")) { app.cancel(note.id) }.buttonStyle(.link)
-                        }
-                    } else if !preparationMessage.isEmpty {
-                        Text(preparationMessage)
-                    } else if canPrepare {
-                        Button(String(localized: "Prepare voice from saved audio")) { prepare() }.buttonStyle(.link)
-                        Text(String(localized: "Check for a single voice in these lines. Nothing is saved until you choose to remember it."))
-                    } else {
-                        Text(String(localized: "To save a voice, install speaker recognition and choose a recording with at least three seconds of solo speech."))
-                    }
-                }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if useMeetingVoice {
+                    MeetingSamplePicker(app: app, note: note, options: meetingOptions, current: sample?.id,
+                                        samples: $selectedSamples, playback: preview, listening: $listening)
+                } else {
+                    directoryOptions
+                }
             }
             if !speaker.isNoise && note.speakers.contains(where: { $0.id != speaker.id && !$0.isNoise }) {
                 Divider()
@@ -268,20 +245,90 @@ struct SpeakerSheet: View {
             if preparing { app.cancel(note.id) }
         }
         .confirmationDialog(String(localized: "Combine these speakers throughout this meeting?"), isPresented: $confirming, titleVisibility: .visible) {
-            if let merge {
-                Button(String(format: String(localized: "Merge into %@"), mergeLabels[merge] ?? note.label(merge)), role: .destructive) {
-                    let affected = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
-                    app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
-                    if app.meeting(note.id)?.speaker(speaker.id) == nil {
+            mergeActions
+        }
+    }
+
+    @ViewBuilder private var directoryOptions: some View {
+        if let target = learningTarget {
+            Toggle(String(format: String(localized: "Improve %@’s local voiceprint with this speech"), target.displayName),
+                   isOn: $learn).toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
+        }
+        VStack(alignment: .leading, spacing: 5) {
+            if learningTarget != nil && learn {
+                Text(String(localized: "Only this preview is learned. Other turns stay out of your contacts."))
+            } else if let vector, let saved = app.knownVoices.first(where: { $0.samples.contains(vector) }) {
+                Text(String(format: String(localized: "This sample is already saved as %@. Edits here apply to this meeting only."), "\(saved.name)"))
+            } else if vector != nil && !app.voiceStorageError {
+                Toggle(String(localized: "Remember this voice on this Mac"), isOn: $remember).toggleStyle(.checkbox)
+                    .onChange(of: remember) { _, enabled in if !enabled { contact = nil; saveReference = true } }
+                if remember {
+                    Picker(String(localized: "Save sample to"), selection: $contact) {
+                        Text(String(localized: "New contact")).tag(UUID?.none)
+                        ForEach(app.knownVoices) { person in
+                            Text(person.displayName).tag(Optional(person.id))
+                        }
+                    }
+                    .onChange(of: contact) { _, id in
+                        replacing = nil
+                        saveReference = true
+                        if let person = app.knownVoices.first(where: { $0.id == id }) { choose(person.name, person: person.id) }
+                    }
+                    if contact == nil {
+                        TextField(String(localized: "Department (optional)"), text: $department)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    if canSaveReference {
+                        if let existingReference {
+                            Toggle(String(localized: "Replace the existing voice reference"), isOn: Binding(
+                                get: { replacing == existingReference },
+                                set: { replacing = $0 ? existingReference : nil }
+                            )).toggleStyle(.checkbox)
+                        } else {
+                            Toggle(String(localized: "Save a voice reference (up to 6 seconds)"), isOn: $saveReference)
+                                .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+                Text(String(localized: "With permission, save a voice profile to suggest this name in future meetings. You can forget it in Settings."))
+            } else if preparing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(String(localized: "Checking saved audio on this Mac…"))
+                    Button(String(localized: "Stop")) { app.cancel(note.id) }.buttonStyle(.link)
+                }
+            } else if !preparationMessage.isEmpty {
+                Text(preparationMessage)
+            } else if canPrepare {
+                Button(String(localized: "Prepare voice from saved audio")) { prepare() }.buttonStyle(.link)
+                Text(String(localized: "Check for a single voice in these lines. Nothing is saved until you choose to remember it."))
+            } else {
+                Text(String(localized: "To save a voice, install speaker recognition and choose a recording with at least three seconds of solo speech."))
+            }
+        }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var mergeActions: some View {
+        if let merge {
+            Button(String(format: String(localized: "Merge into %@"), mergeLabels[merge] ?? note.label(merge)), role: .destructive) {
+                let affected = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
+                app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
+                if app.meeting(note.id)?.speaker(speaker.id) == nil {
+                    if useMeetingVoice {
+                        app.selectMeetingVoices(note.id, samples: selectedSamples, replacing: savedSamples, targets: [merge])
+                    } else {
+                        if !savedSamples.isEmpty && showMeetingVoice {
+                            app.selectMeetingVoices(note.id, samples: [], replacing: savedSamples, targets: [])
+                        }
                         app.retireLearning(in: note.id, lines: affected, name: note.speaker(merge)?.name)
                     }
-                    app.vectors[note.id]?[speaker.id] = nil
-                    app.vectors[note.id]?[merge] = nil
-                    app.sheet = nil
                 }
+                app.vectors[note.id]?[speaker.id] = nil
+                app.vectors[note.id]?[merge] = nil
+                app.sheet = nil
             }
-            Button(String(localized: "Cancel"), role: .cancel) {}
         }
+        Button(String(localized: "Cancel"), role: .cancel) {}
     }
 
     private func submit() {
@@ -337,8 +384,19 @@ struct SpeakerSheet: View {
             catch { app.report(error); return }
         }
         do {
-            try app.confirmSpeaker(speaker, in: note, name: name, selected: remember ? contact : selectedPerson,
-                                   learn: learn ? learningTarget : nil, mergingInto: target)
+            if useMeetingVoice || !savedSamples.isEmpty && showMeetingVoice {
+                try app.validateSpeaker(speaker, in: note, name: name, mergingInto: target)
+                if name.trimmed != speaker.name || target != nil {
+                    let selected = meetingOptions.first { selectedSamples.contains($0.id) }
+                    try app.confirmSpeaker(speaker, in: note, name: name, mergingInto: target,
+                                           preview: selected?.id ?? sample?.id, meetingOnly: true)
+                }
+                app.selectMeetingVoices(note.id, samples: useMeetingVoice ? selectedSamples : [],
+                    replacing: savedSamples, targets: useMeetingVoice ? [target?.id ?? speaker.id] : [])
+            } else {
+                try app.confirmSpeaker(speaker, in: note, name: name, selected: remember ? contact : selectedPerson,
+                                       learn: learn ? learningTarget : nil, mergingInto: target, preview: sample?.id)
+            }
         }
         catch { app.report(error); return }
         app.sheet = nil
@@ -352,6 +410,11 @@ struct LineSheet: View {
     @State private var text: String
     @State private var speaker: String
     @State private var newName = ""
+    @State private var matchVoice: Bool
+    private let eligible: Bool
+    private var canMatch: Bool {
+        eligible && (speaker.isEmpty || note.speaker(speaker).map { !$0.isNoise && !$0.isMe } == true)
+    }
 
     init(app: Workspace, note: Meeting, phrase: Utterance) {
         self.app = app
@@ -359,6 +422,9 @@ struct LineSheet: View {
         self.phrase = phrase
         _text = State(initialValue: phrase.text)
         _speaker = State(initialValue: phrase.speaker)
+        eligible = app.canUseMeetingVoices(note) &&
+            note.meetingVoiceChoices[phrase.speaker]?.contains(where: { $0.id == phrase.id }) == true
+        _matchVoice = State(initialValue: note.meetingVoiceSamples?.contains(phrase.id) == true)
     }
 
     var body: some View {
@@ -371,12 +437,17 @@ struct LineSheet: View {
             }
             if speaker.isEmpty { TextField(String(localized: "Name (optional)"), text: $newName).textFieldStyle(.roundedBorder) }
             EditorBox(text: $text, hint: String(localized: "What was said?"), height: 134)
+            if canMatch {
+                Toggle(String(localized: "Use this turn to match the selected speaker in this meeting"), isOn: $matchVoice)
+                    .toggleStyle(.checkbox)
+            }
             Text(String(localized: "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func save() {
+        guard app.meeting(note.id) == note, !app.screenLocked, app.busy[note.id] == nil else { return }
         app.change(note.id) { note in
             guard let index = note.utterances.firstIndex(where: { $0.id == phrase.id }) else { return }
             if speaker != phrase.speaker {
@@ -388,9 +459,15 @@ struct LineSheet: View {
             note.voiceChecks?.removeAll { $0.id == phrase.id }
         }
         if speaker != phrase.speaker {
-            app.retireLearning(in: note.id, lines: [phrase.id])
+            if !(canMatch && matchVoice) { app.retireLearning(in: note.id, lines: [phrase.id]) }
             app.vectors[note.id]?[phrase.speaker] = nil
             app.vectors[note.id]?[speaker] = nil
+        }
+        if canMatch, let saved = app.meeting(note.id)?.utterances.first(where: { $0.id == phrase.id }) {
+            if matchVoice || note.meetingVoiceSamples?.contains(phrase.id) == true {
+                app.selectMeetingVoices(note.id, samples: matchVoice ? [phrase.id] : [],
+                    replacing: [phrase.id], targets: matchVoice ? [saved.speaker] : [])
+            }
         }
         app.sheet = nil
     }

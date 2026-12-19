@@ -236,6 +236,91 @@ import Testing
         #expect(try vault.load().meetings.first?.utterances == saved.utterances)
     }
 
+    @Test func confirmingAClickedTurnUsesThatExcerptNotTheLongestOne() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var note = Meeting(title: "Test", origin: .room)
+        note.tracks = [.microphone]
+        let p = note.addSpeaker()
+        let clicked = Utterance(speaker: p, start: 0, end: 4, text: "Clicked", track: .microphone)
+        note.utterances = [clicked, Utterance(speaker: p, start: 9, end: 19, text: "Long", track: .microphone)]
+        try #require(app.insert(note))
+        #expect(EnrollmentClip.example(in: note, speaker: p, preview: clicked.id)?.range == 0..<4)
+        try app.confirmSpeaker(note.speakers[0], in: note, name: "A", preview: clicked.id, meetingOnly: true)
+        let saved = try #require(app.meeting(note.id))
+        #expect(saved.confirmedVoiceExamples == [clicked.id])
+        #expect(saved.meetingVoiceSamples == nil)
+        #expect(app.knownVoices.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
+                      ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
+    func oneMeetingSampleWorksAloneCachesAndNeverTeachesTheDirectory() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.installed = [.turnReview]
+        app.preferences.matchVoices = false
+        var note = Meeting(title: "Test", origin: .imported)
+        note.localOnly = true
+        note.tracks = [.imported]
+        let a = note.addSpeaker(name: "A"), other = note.addSpeaker(name: "A")
+        let unknown = note.addSpeaker(), noise = note.addSpeaker()
+        note.speakers[3].isNoise = true
+        for (i, speaker) in [a,unknown,unknown,unknown,other,noise,unknown,unknown].enumerated() {
+            let start = Double(i * 4)
+            note.utterances.append(Utterance(speaker: speaker, start: start, end: start + 4,
+                                              text: "Sample", track: .imported))
+        }
+        note.duration = 32
+        note.utterances[2].edited = true
+        note.utterances[3].overlap = true
+        note.confirmedVoiceExamples = [note.utterances[6].id]
+        note.utterances[7].reviewedSpeaker = unknown
+        note.recap.items = [RecapItem(kind: .action, body: "Test", owner: unknown, citation: note.utterances[1].id)]
+        try #require(app.insert(note))
+        app.destination = .meeting(note.id)
+        let audio = vault.audio(.imported, for: note.id)
+        let url = vault.root.appending(path: "sample.caf")
+        try await Self.synthesize("Today we will discuss the project budget, the next meeting date and the delivery schedule.", to: url)
+        let input = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        let file = try AudioFiles.writableFile(audio)
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384))
+        for _ in 0..<8 {
+            input.framePosition = 0
+            var remaining: AVAudioFrameCount = 64_000
+            while remaining > 0 {
+                try input.read(into: pcm, frameCount: min(remaining, pcm.frameCapacity))
+                try #require(pcm.frameLength > 0)
+                try file.write(from: pcm)
+                remaining -= pcm.frameLength
+            }
+        }
+        file.close()
+        let hash = SHA256.hash(data: try Data(contentsOf: audio))
+        let selected: Set<UUID> = [note.utterances[0].id]
+        app.selectMeetingVoices(note.id, samples: selected, replacing: [], targets: [a])
+        await app.jobs[note.id]?.value
+        let result = try #require(try vault.load().meetings.first)
+        #expect(result.utterances.map(\.speaker) == [a,a,unknown,unknown,other,noise,unknown,unknown])
+        #expect(result.recap.items.first?.owner == a)
+        #expect(result.meetingVoiceSamples == selected && result.canUndoRegroup)
+        #expect(app.meetingVoiceCache?.extracted == 2)
+        #expect(try vault.loadVoices().isEmpty)
+        app.restoreTranscript(note.id)
+        let restored = try #require(app.meeting(note.id))
+        #expect(restored.utterances == note.utterances && restored.recap == note.recap)
+        #expect(restored.meetingVoiceSamples == selected)
+        app.selectMeetingVoices(note.id, samples: selected, replacing: selected, targets: [a])
+        await app.jobs[note.id]?.value
+        #expect(app.meetingVoiceCache?.extracted == 0)
+        #expect(app.meeting(note.id)?.utterances == result.utterances)
+        app.destination = .library
+        #expect(app.meetingVoiceCache == nil)
+        #expect(try SHA256.hash(data: Data(contentsOf: audio)) == hash)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
                       ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
     func regroupTwoSyntheticVoicesAndUndoFromDisk() async throws {

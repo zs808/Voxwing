@@ -24,9 +24,9 @@ struct SheetView: View {
         case .joinRecordings(let ids): JoinSheet(app: app, ids: ids)
         case .splitRecording(let id, let time):
             if let note = app.meeting(id) { SplitSheet(app: app, note: note, time: time) } else { missing }
-        case .speaker(let id, let who):
+        case .speaker(let id, let who, let line):
             if let note = app.meeting(id), let speaker = note.speaker(who) {
-                SpeakerSheet(app: app, note: note, speaker: speaker)
+                SpeakerSheet(app: app, note: note, speaker: speaker, line: line)
             } else { missing }
         case .editLine(let id, let line):
             if let note = app.meeting(id), let phrase = note.utterances.first(where: { $0.id == line }) {

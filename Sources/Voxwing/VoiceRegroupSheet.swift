@@ -30,70 +30,55 @@ struct VoiceRegroupSheet: View {
     let note: Meeting
     @State private var roster: RegroupParticipants
     @State private var query = ""
+    @State private var thisMeeting: Bool
+    @State private var localSelection: Set<String>
+    @State private var playback = Playback()
+    @State private var listening: UUID?
+    private let choices: [String: [Utterance]]
+    private let localSpeakers: [Speaker]
 
     init(app: Workspace, note: Meeting) {
         self.app = app
         self.note = note
-        _roster = State(initialValue: RegroupParticipants(note: note, directory: app.knownVoices))
+        let directory = RegroupParticipants(note: note, directory: app.knownVoices)
+        _roster = State(initialValue: directory)
+        let samples = note.meetingVoiceChoices
+        choices = samples
+        let selected = Set(note.utterances.filter { note.meetingVoiceSamples?.contains($0.id) == true }.map(\.speaker))
+        _localSelection = State(initialValue: selected.intersection(samples.keys))
+        _thisMeeting = State(initialValue: !selected.isEmpty || directory.available.count < 2)
+        localSpeakers = note.speakers.filter { samples[$0.id] != nil }.sorted {
+            if selected.contains($0.id) != selected.contains($1.id) { return selected.contains($0.id) }
+            return !$0.name.isEmpty && $1.name.isEmpty
+        }
     }
 
     private var ready: Bool {
-        app.canRegroupVoices && roster.valid && app.busy[note.id] == nil && note.state != .recording
+        if thisMeeting {
+            return app.canUseMeetingVoices(note) && (!localSelection.isEmpty || note.meetingVoiceSamples != nil)
+        }
+        return app.canRegroupVoices && roster.valid && app.busy[note.id] == nil && note.state != .recording
     }
 
     var body: some View {
         EditorSheet(title: String(localized: "Regroup by voice"), icon: "arrow.triangle.branch",
-                    action: String(localized: "Regroup locally"), enabled: ready, width: 524, commit: submit) {
+                    action: thisMeeting && localSelection.isEmpty && note.meetingVoiceSamples != nil
+                        ? String(localized: "Clear meeting samples") : String(localized: "Regroup locally"),
+                    enabled: ready, width: 524, commit: submit) {
+            Picker(String(localized: "Voice samples"), selection: $thisMeeting) {
+                Text(String(localized: "This meeting")).tag(true)
+                Text(String(localized: "Voice contacts")).tag(false)
+            }.pickerStyle(.segmented).labelsHidden()
             VStack(alignment: .leading, spacing: 5) {
                 Text(note.title).font(.headline).lineLimit(1)
-                Hint(String(localized: "Choose who was there. Only these voices will be compared on this Mac for this run."))
+                Hint(thisMeeting
+                    ? String(localized: "Listen and select one or more speakers. Only checked samples from this meeting are used.")
+                    : String(localized: "Choose who was there. Only these voices will be compared on this Mac for this run."))
             }
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text(String(format: String(localized: "Participants · %@ selected"), roster.selected.count.formatted()))
-                        .fontWeight(.medium)
-                    Spacer()
-                    Button(String(localized: "Select all available")) { roster.selected = roster.available }
-                        .disabled(roster.available.isEmpty || roster.available == roster.selected)
-                    Button(String(localized: "Clear")) { roster.selected.removeAll() }
-                        .disabled(roster.selected.isEmpty)
-                }.buttonStyle(.link)
-                if roster.contacts.count > 8 {
-                    TextField(String(localized: "Search by name or department"), text: $query).textFieldStyle(.roundedBorder)
-                }
-                let visible = roster.contacts.filter { query.trimmed.isEmpty || $0.displayName.localizedStandardContains(query.trimmed) }
-                if !roster.contacts.isEmpty {
-                    SheetList(horizontal: 10, vertical: 6) {
-                        ForEach(visible) { person in
-                            let usable = roster.available.contains(person.id)
-                            Toggle(isOn: $roster.selected[includes: person.id]) {
-                                HStack(spacing: 8) {
-                                    Text(person.displayName).lineLimit(1).help(person.displayName)
-                                    Spacer()
-                                    if usable {
-                                        Image(systemName: "waveform").foregroundStyle(.secondary)
-                                    } else {
-                                        Text(String(localized: "Needs voice samples")).foregroundStyle(.secondary).font(.callout)
-                                    }
-                                }.contentShape(.rect)
-                            }.toggleStyle(.checkbox).disabled(!usable)
-                        }
-                        if visible.isEmpty { Text(String(localized: "No results")).foregroundStyle(.secondary) }
-                    }.id(query.trimmed)
-                        .frame(height: min(222, CGFloat(roster.contacts.count * 36)))
-                        .background(.background.secondary, in: .rect(cornerRadius: 12))
-                }
-                if !app.canRegroupVoices || roster.available.count < 2 {
-                    HStack {
-                        Hint(String(localized: "Enable voice matching and local turn review, then confirm samples for at least two people."))
-                        Button(String(localized: "Voice settings")) { app.sheet = .settings(.voices) }.fixedSize()
-                    }
-                } else if !roster.valid {
-                    Hint(String(localized: "Choose at least two distinct participants with usable voice samples."))
-                }
-            }
+            if thisMeeting { meetingPicker } else { directoryPicker }
             VStack(alignment: .leading, spacing: 5) {
-                Hint(String(localized: "Split mixed speakers and combine matching turns. Confirmed examples, uncertain turns, text and timestamps stay in place."))
+                Hint(thisMeeting ? String(localized: "Only clear matches from unnamed groups move. Unchecking removes local samples, not previous matches.")
+                     : String(localized: "Split mixed speakers and combine matching turns. Confirmed examples, uncertain turns, text and timestamps stay in place."))
                 Hint(note.previousTranscript == nil
                      ? String(localized: "Undo from the transcript or More. Your voice contacts stay unchanged.")
                      : String(localized: "If turns move, this will replace the previous undo copy. Your voice contacts stay unchanged."))
@@ -104,13 +89,102 @@ struct VoiceRegroupSheet: View {
             roster = RegroupParticipants(note: note, directory: app.knownVoices)
             roster.selected = selected.intersection(roster.available)
         }
-        .onChange(of: app.screenLocked) { if app.screenLocked { app.sheet = nil } }
+        .onChange(of: thisMeeting) { query = ""; playback.close() }
+        .onDisappear { playback.close() }
+        .onChange(of: app.screenLocked) { if app.screenLocked { playback.close(); app.sheet = nil } }
+    }
+
+    @ViewBuilder private var meetingPicker: some View {
+        if !app.installed.contains(.turnReview) {
+            Hint(String(localized: "Install CAM++ and ERes2NetV2 in Voices to match this meeting locally."))
+            Button(String(localized: "Voice settings")) { app.sheet = .settings(.voices) }
+        } else if localSpeakers.isEmpty {
+            Hint(String(localized: "Choose clear solo speech of at least 1.5 seconds for each speaker. No turns were moved."))
+        } else {
+            HStack {
+                Text(String(format: String(localized: "Participants · %@ selected"), localSelection.count.formatted())).fontWeight(.medium)
+                Spacer()
+                Button(String(localized: "Clear")) { localSelection.removeAll() }.buttonStyle(.link)
+            }
+            if localSpeakers.count > 8 {
+                TextField(String(localized: "Search speakers"), text: $query).textFieldStyle(.roundedBorder)
+            }
+            let visible = localSpeakers.filter { query.trimmed.isEmpty || $0.label.localizedStandardContains(query.trimmed) }
+            SheetList(horizontal: 8, vertical: 4) {
+                ForEach(visible) { speaker in
+                    if let sample = choices[speaker.id]?.first {
+                        MeetingSampleRow(app: app, note: note, line: sample, label: speaker.label,
+                            selected: $localSelection[includes: speaker.id], playback: playback, listening: $listening)
+                    }
+                }
+                if visible.isEmpty { Text(String(localized: "No results")) }
+            }.id(query.trimmed)
+                .frame(height: min(222, CGFloat(localSpeakers.count * 36 + 6)))
+                .background(.background.secondary, in: .rect(cornerRadius: 12))
+        }
+    }
+
+    private var directoryPicker: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(String(format: String(localized: "Participants · %@ selected"), roster.selected.count.formatted()))
+                    .fontWeight(.medium)
+                Spacer()
+                Button(String(localized: "Select all available")) { roster.selected = roster.available }
+                    .disabled(roster.available.isEmpty || roster.available == roster.selected)
+                Button(String(localized: "Clear")) { roster.selected.removeAll() }
+                    .disabled(roster.selected.isEmpty)
+            }.buttonStyle(.link)
+            if roster.contacts.count > 8 {
+                TextField(String(localized: "Search by name or department"), text: $query).textFieldStyle(.roundedBorder)
+            }
+            let visible = roster.contacts.filter { query.trimmed.isEmpty || $0.displayName.localizedStandardContains(query.trimmed) }
+            if !roster.contacts.isEmpty {
+                SheetList(horizontal: 10, vertical: 6) {
+                    ForEach(visible) { person in
+                        let usable = roster.available.contains(person.id)
+                        Toggle(isOn: $roster.selected[includes: person.id]) {
+                            HStack(spacing: 8) {
+                                Text(person.displayName).lineLimit(1).help(person.displayName)
+                                Spacer()
+                                if usable {
+                                    Image(systemName: "waveform").foregroundStyle(.secondary)
+                                } else {
+                                    Text(String(localized: "Needs voice samples")).foregroundStyle(.secondary).font(.callout)
+                                }
+                            }.contentShape(.rect)
+                        }.toggleStyle(.checkbox).disabled(!usable)
+                    }
+                    if visible.isEmpty { Text(String(localized: "No results")).foregroundStyle(.secondary) }
+                }.id(query.trimmed)
+                    .frame(height: min(222, CGFloat(roster.contacts.count * 36)))
+                    .background(.background.secondary, in: .rect(cornerRadius: 12))
+            }
+            if !app.canRegroupVoices || roster.available.count < 2 {
+                HStack {
+                    Hint(String(localized: "Enable voice matching and local turn review, then confirm samples for at least two people."))
+                    Button(String(localized: "Voice settings")) { app.sheet = .settings(.voices) }.fixedSize()
+                }
+            } else if !roster.valid {
+                Hint(String(localized: "Choose at least two distinct participants with usable voice samples."))
+            }
+        }
     }
 
     private func submit() {
         guard ready, case .regroupVoices(let id) = app.sheet, id == note.id, app.meeting(id) == note else { return }
         app.sheet = nil
-        app.regroupVoices(id, selected: roster.selected)
+        if thisMeeting {
+            let old = note.meetingVoiceSamples ?? []
+            let samples = Set(localSelection.flatMap { speaker -> [UUID] in
+                guard let rows = choices[speaker], let first = rows.first else { return [] }
+                let kept = rows.map(\.id).filter(old.contains)
+                return kept.isEmpty ? [first.id] : kept
+            })
+            app.selectMeetingVoices(id, samples: samples, replacing: old, targets: localSelection)
+        } else {
+            app.regroupVoices(id, selected: roster.selected)
+        }
     }
 }
 

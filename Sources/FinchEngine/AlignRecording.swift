@@ -3,6 +3,7 @@ import Foundation
 extension Meeting {
     /// The first recording's origin doesn't describe every piece in a join.
     func canCompareVoice(_ line: Utterance) -> Bool {
+        guard meetingVoiceSamples?.contains(line.id) != true else { return false }
         guard line.track == .microphone else { return true }
         guard let edit = recordingEdit else { return origin != .call }
         guard let piece = edit.pieces.first(where: { $0.start <= line.start && line.start < $0.end }),

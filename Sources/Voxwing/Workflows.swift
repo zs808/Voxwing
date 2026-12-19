@@ -492,6 +492,7 @@ extension Workspace {
 
     func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true,
                           savePrevious: Bool = false, createExcerpt: Bool = true) {
+        if meetingVoiceCache?.meetingID == id { meetingVoiceCache = nil }
         previews[id] = nil
         vectors[id] = draft.enrollmentVectors
         change(id) { note in

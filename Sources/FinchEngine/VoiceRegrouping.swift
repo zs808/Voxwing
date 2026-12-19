@@ -79,6 +79,7 @@ public struct VoiceRegrouping: Sendable {
         let examples = note.speakerExamples
         let reviewed = Set(note.utterances.compactMap { note.confirmedVoiceExamples?.contains($0.id) == true ? $0.speaker : nil })
         ids.formUnion(note.confirmedVoiceExamples ?? [])
+        ids.formUnion(note.meetingVoiceSamples ?? [])
         // Older confirmations didn't store the preview ID. Keep the same
         // representative the naming popover would play for those groups.
         for person in note.speakers where !person.name.isEmpty && !reviewed.contains(person.id) {
@@ -138,11 +139,21 @@ public struct VoiceRegrouping: Sendable {
             }
         }
 
+        return finish(source, prepared: note, targets: hits.compactMapValues { destinations[$0] },
+                      protected: protected, directory: directory, used: used, destinations: destinations)
+    }
+
+    /// A meeting sample already names its exact destination, even for namesakes.
+    static func finish(_ source: Meeting, prepared: Meeting, targets: [UUID: String], protected: Set<UUID>,
+                       directory: [KnownVoice] = [], used: Set<UUID> = [], destinations: [UUID: String] = [:],
+                       meetingOnly: Bool = false) -> Self {
+        var note = prepared
+        let index = VoiceIdentityIndex(directory)
         var moves: [UUID: (from: String, to: String)] = [:]
         var replacements: [String: Set<String>] = [:]
         for i in note.utterances.indices {
             let line = note.utterances[i]
-            guard let contact = hits[line.id], let next = destinations[contact], next != line.speaker else { continue }
+            guard let next = targets[line.id], !protected.contains(line.id), next != line.speaker else { continue }
             note.utterances[i].speaker = next
             moves[line.id] = (line.speaker, next)
             replacements[line.speaker, default: []].insert(next)
@@ -152,18 +163,20 @@ public struct VoiceRegrouping: Sendable {
         // the destination's old name on those residual groups.
         for i in note.speakers.indices {
             let speaker = note.speakers[i]
-            guard replacements[speaker.id] != nil, let contact = index.suggested(speaker), used.contains(contact.id),
-                  destinations[contact.id] != speaker.id else { continue }
+            guard replacements[speaker.id] != nil, speaker.needsName, speaker.voiceSuggestion == true else { continue }
+            if !meetingOnly {
+                guard let contact = index.suggested(speaker), used.contains(contact.id),
+                      destinations[contact.id] != speaker.id else { continue }
+            }
             note.speakers[i].suggestedName = nil
             note.speakers[i].suggestionReason = nil
             note.speakers[i].voiceSuggestion = nil
         }
         guard !moves.isEmpty else {
-            guard note.speakers != source.speakers else { return unchanged }
             // A label-only refresh must not consume the previous undo copy.
             var updated = source
             updated.speakers = note.speakers
-            return Self(meeting: updated, changed: 0, protectedCount: protected.count, matched: hits.count)
+            return Self(meeting: updated, changed: 0, protectedCount: protected.count, matched: targets.count)
         }
         let remaining = Set(note.utterances.map(\.speaker))
         let emptied = replacements.filter { !remaining.contains($0.key) }
@@ -189,8 +202,8 @@ public struct VoiceRegrouping: Sendable {
         if var previous = note.previousRecap { repair(&previous); note.previousRecap = previous }
         note.speakers.removeAll { emptied[$0.id] != nil }
         let affected = Set(replacements.keys).union(moves.values.map(\.to))
-        note.voiceChecks?.removeAll { affected.contains($0.speaker) }
+        note.voiceChecks?.removeAll { meetingOnly ? moves[$0.id] != nil : affected.contains($0.speaker) }
         if note.voiceChecks?.isEmpty == true { note.voiceChecks = nil }
-        return Self(meeting: note, changed: moves.count, protectedCount: protected.count, matched: hits.count)
+        return Self(meeting: note, changed: moves.count, protectedCount: protected.count, matched: targets.count)
     }
 }

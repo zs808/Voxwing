@@ -16,8 +16,9 @@ extension Meeting {
 extension EnrollmentClip {
     /// Match the exact excerpt offered by the rename sheet, never the other
     /// turns that happen to share its provisional speaker number.
-    public static func example(in note: Meeting, speaker: String) -> Self? {
-        guard let line = note.speakerExamples[speaker] else { return nil }
+    public static func example(in note: Meeting, speaker: String, preview: UUID? = nil) -> Self? {
+        let selected = preview.map { id in note.utterances.first { $0.id == id && $0.speaker == speaker } }
+        guard let line = selected ?? note.speakerExamples[speaker], !line.overlap else { return nil }
         let end = min(line.end, line.start + 10)
         guard end - line.start >= 3, !note.utterances.contains(where: {
             $0.id != line.id && $0.track == line.track && $0.start < end && $0.end > line.start

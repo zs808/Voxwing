@@ -42,7 +42,7 @@ enum Presentation: Identifiable {
     case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
     case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID), regroupVoices(UUID)
-    case capture, settings(SettingsPage), speaker(UUID, String), editLine(UUID, UUID)
+    case capture, settings(SettingsPage), speaker(UUID, String, line: UUID? = nil), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }
 }
@@ -112,6 +112,7 @@ final class Workspace {
     var destination: Destination? = .library {
         didSet {
             if oldValue != destination {
+                meetingVoiceCache = nil
                 player.close()
                 tab = .summary
                 speakerGroup = .voices
@@ -158,6 +159,7 @@ final class Workspace {
         for id in referenceJobs { cancel(id) }
     }
     var voiceStorageError = false
+    @ObservationIgnored var meetingVoiceCache: MeetingVoiceIndex?
     var busy: [UUID: String] = [:]
     var voiceComparisonStarted: [UUID: Date] = [:]
     var previews: [UUID: TranscriptPreview] = [:]
@@ -518,8 +520,12 @@ final class Workspace {
         guard !isRecordingSource(id), meeting(id)?.recordingEdit == nil else { throw RecordingEdit.Failure.inUse }
         if player.meetingID == id { player.close() }
         try vault?.removeAudio(id)
+        if meetingVoiceCache?.meetingID == id { meetingVoiceCache = nil }
         vectors[id] = nil
-        change(id) { $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil; $0.voiceChecks = nil }
+        change(id) {
+            $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil; $0.voiceChecks = nil
+            $0.meetingVoiceSamples = nil
+        }
     }
 
     func applyRetention() {
@@ -587,6 +593,7 @@ final class Workspace {
     }
 
     func shutdown() {
+        meetingVoiceCache = nil
         session?.revoke()
         for live in pendingVoiceSessions.values { live.revoke() }
         installJob?.cancel()

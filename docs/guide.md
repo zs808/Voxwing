@@ -70,6 +70,14 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 - Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
 - To let the selected Codex model compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
 
+### Find a speaker within one recording
+
+Open a speaker above the transcript or next to a turn. Check **Use this voice to find other turns in this meeting**. Listen to the excerpts, select the ones you recognize, then save. You can also edit a single turn, choose the right speaker and check **Use this turn to match the selected speaker in this meeting**. One participant is enough. The local CAM++ and ERes2NetV2 models must be installed under **Settings → Voices**.
+
+**More → Regroup by voice → This meeting** lets you check several speakers or remove their samples. Each checked speaker uses the excerpts you picked, or the displayed excerpt for a new selection. The app skips overlapping speech and needs at least 1.5 seconds of solo audio. It moves only clear matches in unnamed groups, leaving names, manual edits, confirmed examples and noise alone. Use **Restore version before regrouping** to undo the automatic moves. Unchecking a speaker removes their sample selection and keeps previous matches.
+
+Only selected turn IDs are saved with the meeting. The feature cache is local to the open meeting and cleared on navigation or lock. Automatically matched turns do not become samples. This mode does not add anything to voice contacts or send audio to a provider.
+
 ### Filter quiet background noise
 
 **Settings → Workflow → After recording** and **On import** each have a **Mark quiet background noise** switch, enabled by default. Run **More → Detect background noise** on an existing recording to scan locally without sending audio or transcribing again.

@@ -102,13 +102,14 @@ struct SpeakerButton: View {
     let id: String
     let app: Workspace
     var compact = false
+    var line: UUID?
     var detail: String?
 
     var body: some View {
         if let speaker = note.speaker(id) {
             let color = speaker.isNoise ? Color.secondary : Wing.color(speaker)
             Button {
-                app.sheet = .speaker(note.id, speaker.id)
+                app.sheet = .speaker(note.id, speaker.id, line: line)
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: speaker.isNoise ? "speaker.slash.fill" : speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")

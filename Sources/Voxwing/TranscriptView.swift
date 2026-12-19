@@ -270,7 +270,7 @@ private struct TranscriptLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 9) {
-                SpeakerButton(note: note, id: line.speaker, app: app, compact: true)
+                SpeakerButton(note: note, id: line.speaker, app: app, compact: true, line: line.id)
                 if note.tracks.isEmpty {
                     if note.duration > 0 || note.transcriptClockStart != nil {
                         Text(note.transcriptTime(line.start)).foregroundStyle(.secondary).font(.caption.monospacedDigit())

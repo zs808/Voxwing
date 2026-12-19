@@ -6,6 +6,75 @@ struct VoiceRegroupingTests {
     let a = KnownVoice(name: "A", vector: [1,0])
     let b = KnownVoice(name: "B", vector: [0,1])
 
+    @Test func meetingOnlyScoresRejectUnknownTiesAndModelDisagreement() {
+        typealias Pair = MeetingVoiceIndex.Pair
+        let x = Pair(first: [1,0], second: [1,0])
+        let y = Pair(first: [0,1], second: [0,1])
+        let one = ["p1": [x]]
+        let both = ["p1": [x], "p2": [y]]
+        #expect(MeetingVoiceIndex.match(x, bank: one) == "p1")
+        #expect(MeetingVoiceIndex.match(y, bank: one) == nil)
+        #expect(MeetingVoiceIndex.match(Pair(first: [0.5,0.86], second: [1,0]), bank: one) == nil)
+        #expect(MeetingVoiceIndex.match(Pair(first: [1,0], second: [0,1]), bank: both) == nil)
+        #expect(MeetingVoiceIndex.match(Pair(first: [1,1], second: [1,1]), bank: both) == nil)
+        #expect(MeetingVoiceIndex.match(x, bank: ["p1":[x], "p2":[x]]) == nil)
+        #expect(MeetingVoiceIndex.match(y, bank: both) == "p2")
+    }
+
+    @Test func meetingSamplesAreExplicitLocalAndRestoredWithTheirTranscript() throws {
+        var note = fixture(["",""], count: 6)
+        let chosen = note.utterances[2].id
+        note.replaceMeetingSamples([chosen], replacing: [])
+        #expect(note.meetingVoiceChoices["p1"]?.first?.id == chosen)
+        #expect(VoiceRegrouping.protectedLines(note, directory: []).contains(chosen))
+        #expect(note.comparisonTracks.isEmpty)
+        note.applySpeakerMerges(["p1":"p2"])
+        note.applySpeakerMerges(["p2":"p1"])
+        #expect(note.speakers.count == 2 && note.previousTranscript == nil)
+        #expect(!TurnReview.probes(note, track: .microphone).contains { $0.line.id == chosen })
+        let saved = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(note))
+        #expect(saved.meetingVoiceSamples == [chosen])
+        #expect(!saved.export(.json).contains("meetingVoiceSamples"))
+        note.prepareForNewTranscript()
+        #expect(note.meetingVoiceSamples == nil)
+        note.restoreTranscript()
+        #expect(note.meetingVoiceSamples == [chosen])
+        note.reassign(chosen, to: "p2")
+        #expect(note.meetingVoiceSamples == nil)
+        note.utterances[0].end = 1
+        note.utterances[1].overlap = true
+        note.utterances[4].end = note.utterances[5].start+1
+        let usable = note.meetingVoiceChoices.values.flatMap { $0 }.map(\.id)
+        #expect(!usable.contains(note.utterances[0].id) && !usable.contains(note.utterances[1].id))
+        let last = note.meetingVoiceChoices["p2"]?.first { $0.id == note.utterances[5].id }
+        #expect(last?.start == note.utterances[4].end)
+        #expect(note.utterances[5].start == 50)
+    }
+
+    @Test func localRegroupClearsOnlyResidualHintsAndHonorsLaterSampleChanges() throws {
+        var note = fixture(["A","","B"], count: 6)
+        note.speakers[1].suggestVoice(a, similarity: 0.7)
+        let first = note.utterances[0].id, moved = note.utterances[1].id, second = note.utterances[2].id
+        note.meetingVoiceSamples = [first]
+        note.voiceChecks = [VoiceCheck(line: note.utterances[4], contact: b.id, primary: 0.74, verifier: 0.68)]
+        var prepared = note
+        prepared.saveBeforeRegroup()
+        let result = VoiceRegrouping.finish(note, prepared: prepared, targets: [moved:"p1"],
+                                             protected: [first], meetingOnly: true)
+        #expect(result.meeting.speakers[1].suggestedVoiceID == nil)
+        #expect(result.meeting.speakers[1].suggestedName == nil)
+        #expect(result.meeting.voiceChecks == note.voiceChecks)
+        var revised = result.meeting
+        revised.replaceMeetingSamples([second,moved], replacing: [first])
+        revised.restoreTranscript()
+        #expect(revised.meetingVoiceSamples == [second])
+        #expect(revised.speakers == note.speakers)
+        var cleared = result.meeting
+        cleared.replaceMeetingSamples([], replacing: [first])
+        cleared.restoreTranscript()
+        #expect(cleared.meetingVoiceSamples == nil)
+    }
+
     private func fixture(_ labels: [String], count: Int) -> Meeting {
         var note = Meeting(title: "Project", origin: .room)
         let speakers = labels.map { note.addSpeaker(name: $0) }
