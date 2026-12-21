@@ -297,6 +297,7 @@ private struct TranscriptLine: View {
             Button(String(localized: "Edit…")) { app.sheet = .editLine(note.id, line.id) }
                 .disabled(app.busy[note.id] != nil || note.state == .recording)
             if let person = note.speaker(line.speaker) {
+                MixedAction(app: app, note: note, speaker: person)
                 NoiseAction(app: app, note: note, speaker: person)
             }
             if line.start > 0 && line.start < note.duration && !note.tracks.isEmpty && note.state != .recording {

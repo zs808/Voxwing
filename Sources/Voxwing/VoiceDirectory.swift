@@ -104,7 +104,7 @@ struct VoiceDirectory: View {
     private var enrollmentMenu: some View {
         Menu(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
             let available = app.meetings.filter { !$0.tracks.isEmpty && $0.state != .recording &&
-                $0.speakers.contains(where: { !$0.isNoise && !$0.name.trimmed.isEmpty }) }
+                $0.speakers.contains(where: { $0.isIndividual && !$0.name.trimmed.isEmpty }) }
             if available.isEmpty { Text(String(localized: "Name a speaker in this meeting first.")) }
             ForEach(available) { note in
                 Button(note.title + " · " + note.startedAt.formatted(date: .abbreviated, time: .shortened)) {

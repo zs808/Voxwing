@@ -3,6 +3,63 @@ import Testing
 @testable import FinchEngine
 
 struct RecapEvidenceTests {
+    @Test func aLongMixedTurnRetainsItsSpeakerAndCitationOnEachFragment() {
+        let prefix = "17 p3 04:39 [mixed] "
+        let body = String(repeating: "很长的一句发言", count: 3000)
+        let rows = RecapText.Row(line: 17, prefix: prefix, body: body).audioRows(limit: 9000)
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { $0.0 == 17 && $0.1.hasPrefix(prefix) && $0.1.count <= 9000 })
+        #expect(rows.map { String($0.1.dropFirst(prefix.count)) }.joined() == body)
+    }
+
+    @Test func mixedTurnsKeepTheirContextAndTheModelsOwnerChoice() async throws {
+        var note = Meeting(title: "Test", origin: .room)
+        let host = note.addSpeaker(name: "Host")
+        let mixed = note.addSpeaker(name: "Unreliable name")
+        let noise = note.addSpeaker()
+        note.speakers[1].isMixed = true
+        note.speakers[2].isNoise = true
+        note.utterances = [
+            Utterance(speaker: host, start: 0, end: 1, text: "我来发清单。", track: .microphone),
+            Utterance(speaker: noise, start: 1, end: 2, text: "背景杂音", track: .microphone),
+            Utterance(speaker: mixed, start: 2, end: 4, text: "好，周五之前发。", track: .microphone),
+            Utterance(speaker: mixed, start: 4, end: 6, text: "我来做复核。", track: .microphone)
+        ]
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, audio in
+            #expect(audio == nil && rules.contains("each marked turn independently"))
+            #expect(!input.contains("Unreliable name") && !input.contains("背景杂音"))
+            #expect(input == "1 p1 00:00 我来发清单。\n2 p2 00:02 [mixed] 好，周五之前发。\n3 p2 00:04 [mixed] 我来做复核。")
+            return #"{"overview":"清单","items":[{"kind":"action","body":"发清单","owner":"p1","line":2},{"kind":"action","body":"复核","owner":"p2","line":3}]}"#
+        }
+        let recap = try await engine.summarize(note, options: .init(mode: .transcript))
+        #expect(recap.items.map(\.owner) == [host, mixed])
+        #expect(recap.items.map(\.citation) == [note.utterances[2].id, note.utterances[3].id])
+        #expect(LocalExtract.recap(for: note).items.contains { $0.citation == note.utterances[3].id })
+    }
+
+    @Test func mixedRulesReachSectionsAndFinalSynthesis() async throws {
+        var note = Meeting(title: "Test", origin: .room)
+        let group = note.addSpeaker()
+        note.speakers[0].isMixed = true
+        for i in 0..<180 {
+            note.utterances.append(Utterance(speaker: group, start: Double(i), end: Double(i + 1),
+                text: "The project needs review and another round of discussion.", track: .microphone))
+        }
+        let engine = NotebookIntelligence(config: .init(provider: .ollama, model: "fixture", contextWindow: 4096)) {
+            rules, input, _ in
+            #expect(rules.contains("each marked turn independently"))
+            if rules.contains("Combine all sections") {
+                #expect(rules.contains("Mixed group codes in this meeting: p1"))
+                #expect(input.contains("[mixed] source=p1"))
+                return #"{"overview":"Combined","items":[]}"#
+            }
+            #expect(input.contains("[mixed]") && rules.contains("one section"))
+            return #"{"overview":"Details","items":[{"kind":"topic","body":"Review","line":1}]}"#
+        }
+        let result = try await engine.summarize(note, options: .init(mode: .device, template: .automatic))
+        #expect(result.overview == "Combined")
+    }
+
     @Test(arguments: NoteTemplate.allCases)
     func everyStyleUsesTheSameEvidenceRules(_ style: NoteTemplate) async throws {
         var note = Meeting(title: "Example", origin: .room)
@@ -14,6 +71,7 @@ struct RecapEvidenceTests {
         ]
         let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, _ in
             #expect(rules.contains(style.focus))
+            #expect(!rules.contains("[mixed]") && !input.contains("[mixed]"))
             #expect(!input.contains("林一") && !rules.contains("林一"))
             for phrase in ["decision:", "action:", "question:", "topic:", "risk:", "strongest supporting line",
                            "explicit deadline", "@[[pN]]", "later reversals"] {

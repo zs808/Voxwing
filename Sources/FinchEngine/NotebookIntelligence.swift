@@ -192,6 +192,15 @@ public struct NotebookIntelligence: Sendable {
     Distinguish commitments from suggestions. Later explicit corrections supersede earlier proposals.
     """
 
+    private static let mixedSpeakerRules = """
+
+    [mixed] marks a turn from a group containing multiple people. Its speaker code identifies a group.
+    Assess each marked turn independently using nearby dialogue, direct address, replies, explicit handoffs
+    and later corrections. Never assume two turns with that code are the same person. Keep substantive
+    contributions even when the speaker is unclear. Distinguish who spoke from who accepted a task.
+    Avoid guessing from topic or proximity alone. Leave uncertain attribution or ownership unspecified.
+    """
+
     public func summarize(_ source: Meeting, options: RecapOptions, audio: [URL] = [],
                           progress: Progress = { _ in }) async throws -> Recap {
         try authorize([source], mode: options.mode)
@@ -199,9 +208,13 @@ public struct NotebookIntelligence: Sendable {
         let notes = options.includeNotes && !meeting.notes.trimmed.isEmpty
             ? [RecapText.Row(line: nil, prefix: "User notes:\n", body: meeting.notes)] : []
         let freeform = options.template == .automatic
-        var instructions = options.prompt(rules: Self.rules, title: options.generateTitle)
+        let mixed = meeting.mixedIDs
+        let rules = mixed.isEmpty ? Self.rules : Self.rules + Self.mixedSpeakerRules
+            + "\nMixed group codes in this meeting: " + mixed.sorted().joined(separator: ", ")
+        var instructions = options.prompt(rules: rules, title: options.generateTitle)
         let sources = meeting.utterances.enumerated().map { n, segment in
-            RecapText.Row(line: n + 1, prefix: "\(n + 1) \(segment.speaker) \(ClockText.time(segment.start)) ", body: segment.text)
+            let marker = mixed.contains(segment.speaker) ? "[mixed] " : ""
+            return RecapText.Row(line: n + 1, prefix: "\(n + 1) \(segment.speaker) \(ClockText.time(segment.start)) \(marker)", body: segment.text)
         }
         let sectionRule = """
 
@@ -209,7 +222,7 @@ public struct NotebookIntelligence: Sendable {
             and original evidence numbers for later synthesis. Note changes of plan, completed work and answers
             to earlier questions in the overview, even if the earlier discussion is outside this section.
             """
-        var sectionPrompt = options.prompt(rules: Self.rules, title: false) + sectionRule
+        var sectionPrompt = options.prompt(rules: rules, title: false) + sectionRule
         if options.mode != .audio {
             guard !sources.isEmpty || !notes.isEmpty else { throw IntelligenceFailure.noContent }
             var engine = self
@@ -220,8 +233,8 @@ public struct NotebookIntelligence: Sendable {
             let window = client?.textContextWindow ?? config.contextWindow
             if (try? RecapText.budget(window: window, instructions: instructions, section: sectionPrompt)) == nil {
                 // Preserve the selected focus even on smaller local models.
-                instructions = options.prompt(rules: Self.rules, title: options.generateTitle, compact: true)
-                sectionPrompt = options.prompt(rules: Self.rules, title: false, compact: true) + sectionRule
+                instructions = options.prompt(rules: rules, title: options.generateTitle, compact: true)
+                sectionPrompt = options.prompt(rules: rules, title: false, compact: true) + sectionRule
             }
             var recap = try await engine.summarizeText(sources + notes, meeting: meeting, instructions: instructions,
                                                       section: sectionPrompt, window: window,
@@ -234,7 +247,14 @@ public struct NotebookIntelligence: Sendable {
         guard !audio.isEmpty else { throw IntelligenceFailure.noAudio }
         let length = try audio.map(AudioFiles.duration).max() ?? 0
         let ranges = AudioFiles.ranges(duration: length, maximum: config.provider == .ollama ? 30 : options.clipSize)
-        let partCount = text.count + ranges.count
+        let contexts = ranges.map { range in
+            let lines = meeting.utterances.indices.filter { range.contains(meeting.utterances[$0].start) }
+            let rows = lines.flatMap { sources[$0].audioRows(limit: limit) }
+            return Self.recapChunks(rows, maxCharacters: limit)
+        }
+        // Keep overflow from dense mixed conversations in chronological order
+        // without sending the same audio a second time.
+        let partCount = text.count + contexts.reduce(0) { $0 + (mixed.isEmpty ? 1 : max(1, $1.count)) }
         do {
             let scratch = FileManager.default.temporaryDirectory.appending(path: "Voxwing-" + UUID().uuidString)
             try NotebookVault.makePrivate(scratch)
@@ -245,8 +265,7 @@ public struct NotebookIntelligence: Sendable {
                 let clip = scratch.appending(path: "part-\(i).wav")
                 defer { try? FileManager.default.removeItem(at: clip) }
                 try AudioFiles.mix(audio, start: range.lowerBound, duration: range.upperBound - range.lowerBound, to: clip)
-                let lines = meeting.utterances.indices.filter { range.contains(meeting.utterances[$0].start) }
-                let context = Self.recapChunks(lines.map { ($0 + 1, sources[$0].text) }, maxCharacters: limit).first
+                let context = contexts[i].first
                 let prompt = """
                 Use this audio clip starting at \(ClockText.time(range.lowerBound)). The transcript may have errors.
                 \(context?.text ?? "")
@@ -254,6 +273,13 @@ public struct NotebookIntelligence: Sendable {
                 pieces.append(try await part(instructions: partCount > 1 ? sectionPrompt : instructions, input: prompt,
                                              audio: clip, meeting: meeting, lines: context?.lines ?? [],
                                              title: options.generateTitle && partCount == 1))
+                if !mixed.isEmpty {
+                    for remaining in contexts[i].dropFirst() {
+                        try Task.checkCancellation()
+                        pieces.append(try await part(instructions: sectionPrompt, input: remaining.text,
+                                                     audio: nil, meeting: meeting, lines: remaining.lines, title: false))
+                    }
+                }
             }
         }
         for (index, chunk) in text.enumerated() {
@@ -320,11 +346,15 @@ public struct NotebookIntelligence: Sendable {
     private func combine(_ parts: [Recap], meeting: Meeting, instructions: String, freeform: Bool, title: Bool,
                          textBudget: Int? = nil) async throws -> Recap {
         let indices = Dictionary(uniqueKeysWithValues: meeting.utterances.enumerated().map { ($1.id, $0 + 1) })
+        let mixed = meeting.mixedIDs
         let rows = parts.enumerated().map { index, part in
             var lines = ["Section \(index + 1). \(part.overview)"]
             for item in part.items {
-                let line = item.citation.flatMap { indices[$0] }.map(String.init) ?? "?"
-                lines.append("line=\(line) owner=\(item.owner ?? "?") kind=\(item.kind.rawValue) due=\(item.due.nonEmpty ?? "?") | \(item.body)")
+                let number = item.citation.flatMap { indices[$0] }
+                let line = number.map(String.init) ?? "?"
+                let source = number.map { meeting.utterances[$0 - 1].speaker }
+                let marker = source.flatMap { mixed.contains($0) ? " [mixed] source=\($0)" : nil } ?? ""
+                lines.append("line=\(line) owner=\(item.owner ?? "?") kind=\(item.kind.rawValue) due=\(item.due.nonEmpty ?? "?")\(marker) | \(item.body)")
             }
             return lines.joined(separator: "\n")
         }
@@ -409,13 +439,17 @@ public struct NotebookIntelligence: Sendable {
             let title = includeNotes || meeting.titleIncludesNotes != true ? ": \(meeting.title)" : ""
             let header = "Meeting \(n + 1)\(title) (\(meeting.startedAt.formatted()))"
             let summary = includeNotes || meeting.recap.includesNotes != true ? meeting.summaryText : ""
+            let mixed = meeting.mixedIDs
             return [header, summary, includeNotes ? meeting.notes : ""].filter { !$0.isEmpty }
-                + meeting.utterances.map { "[M\(n + 1) \(meeting.transcriptTime($0.start))] \(meeting.label($0.speaker)): \($0.text)" }
+                + meeting.utterances.map { line in
+                    let label = mixed.contains(line.speaker) ? "[mixed]" : meeting.label(line.speaker)
+                    return "[M\(n + 1) \(meeting.transcriptTime(line.start))] \(label): \(line.text)"
+                }
         }
         var chunks = Self.split(lines, maxCharacters: limit - question.count)
         guard !chunks.isEmpty else { throw IntelligenceFailure.noContent }
         let instructions = """
-        \(Self.rules)
+        \(Self.rules)\(meetings.contains { !$0.mixedIDs.isEmpty } ? Self.mixedSpeakerRules : "")
         Answer the user's question using these meeting records. Be concise, name any uncertainty and cite
         relevant timestamps with the provided meeting numbers, e.g. [M1 12:34]. Never invent a citation.
         """

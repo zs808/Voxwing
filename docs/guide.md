@@ -80,6 +80,12 @@ Confirmed examples and manually edited turns stay in place. Voxwing skips noise,
 
 Only selected turn IDs are saved with the meeting. The feature cache is local to the open meeting and cleared on navigation or lock. Automatically matched turns do not become samples. This mode does not add anything to voice contacts or send audio to a provider.
 
+### Keep turns from several people in one group
+
+If the same speaker label covers several voices, click the label and choose **Mark as mixed group**. You can also right-click a transcript turn to mark its group. Select **Mixed** to review these turns, use the pencil to identify a single speaker, or choose **Unmark mixed group** to restore the original label.
+
+Mixed turns remain in the transcript. The next AI recap uses the surrounding discussion to infer speakers and task owners. Review important assignments against their citations. These inferences never rename a speaker or train a voice profile. Saved voice samples for that group are paused until you restore the label. **Mark as noise** excludes the group's words from text recaps instead.
+
 ### Filter quiet background noise
 
 **Settings → Workflow → After recording** and **On import** each have a **Mark quiet background noise** switch, enabled by default. Run **More → Detect background noise** on an existing recording to scan locally without sending audio or transcribing again.

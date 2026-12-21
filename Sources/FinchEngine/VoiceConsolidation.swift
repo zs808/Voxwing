@@ -31,7 +31,7 @@ extension Meeting {
         var seen = Set<String>()
         var hints = Set<String>()
         var identities = Set<UUID>()
-        for person in speakers where !person.isMe && !person.isNoise {
+        for person in speakers where !person.isMe && person.isIndividual {
             if let name = person.name.nonEmpty { seen.insert(name) }
         }
         for person in speakers where person.needsName && person.voiceSuggestion == true {
@@ -49,7 +49,7 @@ extension Meeting {
                                    timelines: [UUID: RecordingEdit] = [:]) -> [String: String] {
         let index = VoiceIdentityIndex(directory)
         let disputed = Set((voiceChecks ?? []).map(\.speaker))
-        let named = Dictionary(grouping: speakers.filter { !$0.isNoise && !$0.name.trimmed.isEmpty },
+        let named = Dictionary(grouping: speakers.filter { $0.isIndividual && !$0.name.trimmed.isEmpty },
                                by: { $0.name.trimmed })
         var candidates: [UUID: [String]] = [:]
         var targets: [UUID: String] = [:]

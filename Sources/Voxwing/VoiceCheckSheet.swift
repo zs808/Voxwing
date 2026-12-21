@@ -8,7 +8,7 @@ extension Meeting {
             guard person.id == check.contact, !person.name.trimmed.isEmpty,
                   let line = utterances.first(where: { $0.id == check.id }),
                   line.speaker == check.speaker, !line.edited, speaker(line.speaker)?.isNoise == false else { return }
-            let matches = speakers.filter { !$0.isNoise && $0.name == person.name }
+            let matches = speakers.filter { $0.isIndividual && $0.name == person.name }
             let destination = !ambiguous && matches.count == 1 ? matches[0].id :
                 addSpeaker(name: ambiguous ? person.displayName : person.name)
             reassign(check.id, to: destination)

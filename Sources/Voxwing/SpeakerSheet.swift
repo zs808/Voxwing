@@ -10,8 +10,8 @@ struct SpeakerMergeSelection {
     var id: String? { manual ?? automatic?.id }
 
     static func match(_ name: String, for source: Speaker, in note: Meeting, directory: [KnownVoice]) -> Speaker? {
-        guard let key = name.nonEmpty, key != source.name.trimmed, !source.isNoise, !source.isMe else { return nil }
-        let matches = note.speakers.filter { $0.id != source.id && !$0.isNoise && $0.name.trimmed == key }
+        guard let key = name.nonEmpty, key != source.name.trimmed, source.isIndividual, !source.isMe else { return nil }
+        let matches = note.speakers.filter { $0.id != source.id && $0.isIndividual && $0.name.trimmed == key }
         guard matches.count == 1, !matches[0].isMe,
               directory.lazy.filter({ $0.name.trimmed == key }).prefix(2).count < 2 else { return nil }
         return matches[0]
@@ -90,6 +90,7 @@ struct SpeakerSheet: View {
         selection.target(creatingContact: remember && contact == nil, directory: app.knownVoices)
     }
     private var action: String {
+        if speaker.isMixed { return String(localized: "Unmark mixed group") }
         if speaker.isNoise { return String(localized: "Restore as speaker") }
         if merge != nil { return String(localized: "Merge…") }
         if useMeetingVoice { return String(localized: "Save and match") }
@@ -126,7 +127,7 @@ struct SpeakerSheet: View {
         _useMeetingVoice = State(initialValue: !selected.isEmpty && app.canUseMeetingVoices(note))
         let primary = options.first?.id == sample?.id ? options.first?.id : nil
         _selectedSamples = State(initialValue: selected.isEmpty ? Set([primary].compactMap { $0 }) : selected)
-        let candidates = note.speakers.filter { $0.id != speaker.id && !$0.isNoise }
+        let candidates = note.speakers.filter { $0.id != speaker.id && $0.isIndividual }
         let groups = Dictionary(grouping: candidates, by: \.label)
         var labels: [String: String] = [:]
         for person in candidates where (groups[person.label]?.count ?? 0) > 1 {
@@ -140,7 +141,7 @@ struct SpeakerSheet: View {
     }
 
     var body: some View {
-        EditorSheet(title: speaker.label, icon: speaker.isNoise ? "speaker.slash" : "person.crop.circle",
+        EditorSheet(title: speaker.label, icon: speaker.isMixed ? "person.2.fill" : speaker.isNoise ? "speaker.slash" : "person.crop.circle",
                     action: action,
                     enabled: !preparing && (merge != nil || !remember || !name.trimmed.isEmpty) &&
                         (!useMeetingVoice || !selectedSamples.isEmpty && showMeetingVoice), commit: submit) {
@@ -175,7 +176,9 @@ struct SpeakerSheet: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     .background(Wing.color(speaker).opacity(0.09), in: .rect(cornerRadius: 12))
             }
-            if speaker.isNoise {
+            if speaker.isMixed {
+                Hint(String(localized: "This group contains several voices. Recaps keep the words and use context for attribution. Edit a turn to assign it to a person."))
+            } else if speaker.isNoise {
                 if let gap = speaker.automaticNoiseGapDB {
                     Hint(String(format: String(localized: "Auto-marked · Brief speech at least %@ dB quieter than typical speech on this track."), gap.formatted()))
                 }
@@ -221,7 +224,7 @@ struct SpeakerSheet: View {
                     directoryOptions
                 }
             }
-            if !speaker.isNoise && note.speakers.contains(where: { $0.id != speaker.id && !$0.isNoise }) {
+            if speaker.isIndividual && note.speakers.contains(where: { $0.id != speaker.id && $0.isIndividual }) {
                 Divider()
                 Picker(useMeetingVoice ? String(localized: "Assign selected samples to") :
                         sameNameTarget == nil ? String(localized: "Same person as") : String(localized: "Matching speaker"),
@@ -234,20 +237,25 @@ struct SpeakerSheet: View {
                            }
                        })) {
                     Text(useMeetingVoice ? String(localized: "Current speaker") : String(localized: "Keep separate")).tag(String?.none)
-                    ForEach(note.speakers.filter { $0.id != speaker.id && !$0.isNoise && !(useMeetingVoice && $0.isMe) }) { person in
+                    ForEach(note.speakers.filter { $0.id != speaker.id && $0.isIndividual && !(useMeetingVoice && $0.isMe) }) { person in
                         Text(mergeLabels[person.id] ?? person.label).tag(Optional(person.id))
                     }
                 }
             }
-            if !speaker.isNoise && merge == nil {
-                HStack {
-                    NoiseAction(app: app, note: note, speaker: speaker, closeSheet: true)
-                        .buttonStyle(.link).disabled(remember || preparing || name != speaker.name)
-                    Spacer()
+            if merge == nil {
+                HStack(spacing: 14) {
+                    if !speaker.isMixed {
+                        MixedAction(app: app, note: note, speaker: speaker, closeSheet: true)
+                    }
+                    if !speaker.isNoise {
+                        NoiseAction(app: app, note: note, speaker: speaker, closeSheet: true)
+                    }
+                    Spacer(minLength: 0)
                     if let activityDetail {
                         Text(activityDetail).font(.callout).foregroundStyle(.secondary)
                     }
                 }
+                .buttonStyle(.link).disabled(remember || preparing || name != speaker.name)
             }
         }
         .onDisappear {
@@ -338,6 +346,11 @@ struct SpeakerSheet: View {
     }
 
     private func submit() {
+        if speaker.isMixed {
+            app.markMixed(false, speaker: speaker, in: note)
+            app.sheet = nil
+            return
+        }
         if speaker.isNoise {
             app.markNoise(false, speakers: [speaker.id], in: note)
             app.sheet = nil
@@ -426,7 +439,7 @@ struct LineSheet: View {
     @State private var matchVoice: Bool
     private let eligible: Bool
     private var canMatch: Bool {
-        eligible && (speaker.isEmpty || note.speaker(speaker).map { !$0.isNoise && !$0.isMe } == true)
+        eligible && (speaker.isEmpty || note.speaker(speaker).map { $0.isIndividual && !$0.isMe } == true)
     }
 
     init(app: Workspace, note: Meeting, phrase: Utterance) {

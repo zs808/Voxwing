@@ -18,9 +18,9 @@ public struct VoiceCheck: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension Meeting {
-    public mutating func resetVoiceMatches() {
+    public mutating func resetVoiceMatches(keepingMixedHints: Bool = false) {
         voiceChecks = nil
-        for i in speakers.indices where speakers[i].voiceSuggestion == true {
+        for i in speakers.indices where speakers[i].voiceSuggestion == true && !(keepingMixedHints && speakers[i].isMixed) {
             speakers[i].suggestedName = nil
             speakers[i].suggestionReason = nil
             speakers[i].voiceSuggestion = nil

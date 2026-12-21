@@ -112,7 +112,7 @@ public struct VoiceRegrouping: Sendable {
         note.saveBeforeRegroup()
         let groups = Dictionary(grouping: source.utterances, by: \.speaker)
         let index = VoiceIdentityIndex(directory)
-        let labelled = Dictionary(grouping: people, by: { $0.name.trimmed })
+        let labelled = Dictionary(grouping: people.filter(\.isIndividual), by: { $0.name.trimmed })
         var destinations: [UUID: String] = [:]
         for person in participants {
             guard index.unique(person.name)?.id == person.id, let matches = labelled[person.name.trimmed],

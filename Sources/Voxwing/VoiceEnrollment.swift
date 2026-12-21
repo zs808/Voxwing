@@ -13,7 +13,7 @@ struct EnrollmentRow: Identifiable, Sendable {
         let candidates = EnrollmentClip.candidates(in: note, limit: 10)
         let people = Dictionary(grouping: contacts, by: \.name)
         return note.speakers.compactMap { speaker in
-            guard !speaker.isNoise, !speaker.name.trimmed.isEmpty else { return nil }
+            guard speaker.isIndividual, !speaker.name.trimmed.isEmpty else { return nil }
             let clips = candidates[speaker.id] ?? []
             let matches = people[speaker.name] ?? []
             return Self(speaker: speaker, clips: clips, selected: select ? Set(clips.prefix(3).map(\.id)) : [],

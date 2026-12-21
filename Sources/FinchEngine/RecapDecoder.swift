@@ -81,7 +81,9 @@ enum RecapDecoder {
             let people = meeting.speakers.filter { !$0.isNoise }
             let allowed = synthesisCodes ?? Set(spoken.map(\.speaker))
             codes = Set(people.map(\.id)).intersection(allowed)
-            let groups = Dictionary(grouping: people.filter { !$0.name.trimmed.isEmpty }, by: { $0.name.trimmed })
+            // The old name is kept for undo only. Explicit model-provided
+            // codes still follow the same rules as every other speaker.
+            let groups = Dictionary(grouping: people.filter { !$0.isMixed && !$0.name.trimmed.isEmpty }, by: { $0.name.trimmed })
             names = groups.compactMapValues { $0.count == 1 ? $0[0].id : nil }
             allNames = Array(groups.keys)
             evidence = spoken.map(\.text)

@@ -112,7 +112,7 @@ struct SpeakerButton: View {
                 app.sheet = .speaker(note.id, speaker.id, line: line)
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: speaker.isNoise ? "speaker.slash.fill" : speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")
+                    Image(systemName: speaker.isMixed ? "person.2.fill" : speaker.isNoise ? "speaker.slash.fill" : speaker.needsName ? "person.crop.circle.badge.questionmark" : "person.fill")
                         .foregroundStyle(color)
                     Text(speaker.needsName ? speaker.suggestedName.map { String($0.prefix(14)) + " ?" } ?? speaker.label : speaker.label)
                         .lineLimit(1)
@@ -125,7 +125,8 @@ struct SpeakerButton: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: true, vertical: false)
-            .help([detail, speaker.isNoise ? String(localized: "Restore as speaker")
+            .help([detail, speaker.isMixed ? String(localized: "Keep these turns in recaps. The model considers each turn in context.")
+                   : speaker.isNoise ? String(localized: "Restore as speaker")
                    : speaker.suggestionReason ?? String(format: String(localized: "Name or merge %@"), "\(speaker.label)")]
                 .compactMap { $0 }.joined(separator: "\n"))
             .disabled(note.state == .recording || app.busy[note.id] != nil)

@@ -13,7 +13,7 @@ struct RegroupParticipants {
         if let roster = note.voiceContactIDs {
             selected = roster.intersection(available)
         } else {
-            let names = Set(note.invitees + note.speakers.map(\.name))
+            let names = Set(note.invitees + note.speakers.filter(\.isIndividual).map(\.name))
             let grouped = Dictionary(grouping: directory, by: \.name)
             selected = Set(ready.filter { names.contains($0.name) && grouped[$0.name]?.count == 1 }.map(\.id))
         }
@@ -35,6 +35,7 @@ struct VoiceRegroupSheet: View {
     @State private var playback = Playback()
     @State private var listening: UUID?
     private let choices: [String: [Utterance]]
+    private let activeSamples: Set<UUID>
     private let localSpeakers: [Speaker]
 
     init(app: Workspace, note: Meeting) {
@@ -44,7 +45,12 @@ struct VoiceRegroupSheet: View {
         _roster = State(initialValue: directory)
         let samples = note.meetingVoiceChoices
         choices = samples
-        let selected = Set(note.utterances.filter { note.meetingVoiceSamples?.contains($0.id) == true }.map(\.speaker))
+        // A mixed group can be restored later. Do not erase its dormant
+        // samples when saving changes to the displayed participants.
+        let saved = note.meetingVoiceSamples ?? []
+        let visibleSamples = samples.values.flatMap { $0.filter { saved.contains($0.id) } }
+        activeSamples = Set(visibleSamples.map(\.id))
+        let selected = Set(visibleSamples.map(\.speaker))
         _localSelection = State(initialValue: selected.intersection(samples.keys))
         _thisMeeting = State(initialValue: !selected.isEmpty || directory.available.count < 2)
         localSpeakers = note.speakers.filter { samples[$0.id] != nil }.sorted {
@@ -55,14 +61,14 @@ struct VoiceRegroupSheet: View {
 
     private var ready: Bool {
         if thisMeeting {
-            return app.canUseMeetingVoices(note) && (!localSelection.isEmpty || note.meetingVoiceSamples != nil)
+            return app.canUseMeetingVoices(note) && (!localSelection.isEmpty || !activeSamples.isEmpty)
         }
         return app.canRegroupVoices && roster.valid && app.busy[note.id] == nil && note.state != .recording
     }
 
     var body: some View {
         EditorSheet(title: String(localized: "Regroup by voice"), icon: "arrow.triangle.branch",
-                    action: thisMeeting && localSelection.isEmpty && note.meetingVoiceSamples != nil
+                    action: thisMeeting && localSelection.isEmpty && !activeSamples.isEmpty
                         ? String(localized: "Clear meeting samples") : String(localized: "Regroup locally"),
                     enabled: ready, width: 524, commit: submit) {
             Picker(String(localized: "Voice samples"), selection: $thisMeeting) {
@@ -175,7 +181,7 @@ struct VoiceRegroupSheet: View {
         guard ready, case .regroupVoices(let id) = app.sheet, id == note.id, app.meeting(id) == note else { return }
         app.sheet = nil
         if thisMeeting {
-            let old = note.meetingVoiceSamples ?? []
+            let old = activeSamples
             let samples = Set(localSelection.flatMap { speaker -> [UUID] in
                 guard let rows = choices[speaker], let first = rows.first else { return [] }
                 let kept = rows.map(\.id).filter(old.contains)

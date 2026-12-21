@@ -1122,6 +1122,13 @@
 "Main" = "主要";
 "Occasional" = "零星";
 "Noise" = "杂音";
+"Mixed" = "混乱";
+"Mixed group %@" = "混乱分组 %@";
+"Mark as mixed group" = "标记为混乱分组";
+"Unmark mixed group" = "取消混乱分组标记";
+"Marked as mixed. The next recap will use each turn in context." = "已标记为混乱分组。下次生成纪要时，模型会结合上下文逐句判断。";
+"Keep these turns in recaps. The model considers each turn in context." = "纪要保留混乱分组的发言，模型会结合上下文逐句判断归属。";
+"This group contains several voices. Recaps keep the words and use context for attribution. Edit a turn to assign it to a person." = "这个分组包含多人的发言。生成纪要时会保留内容，由模型结合上下文判断归属。要指定某句话的发言人，请在转写稿中编辑该句。";
 "All" = "全部";
 "Mark as noise" = "标记为杂音";
 "Restore as speaker" = "恢复为发言人";
@@ -1129,7 +1136,7 @@
 "Restored to speakers" = "已恢复为发言人";
 "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved." = "已从发言人列表和新生成的文字纪要中排除。原录音和转写稿均保留。";
 "The transcript skips marked noise. The original audio still includes it." = "转写稿会排除已标记的杂音。原录音中仍包含这些声音。";
-"The recap includes main and occasional speakers. Marked noise is excluded." = "纪要包含主要和零星发言，排除已标记为杂音的内容。";
+"Marked noise is excluded from the text recap." = "文字纪要会排除已标记为杂音的发言。";
 "Mark %@ occasional speakers as noise?" = "将 %@ 个零星发言人标记为杂音？";
 "Restore %@ speakers?" = "恢复 %@ 个发言人？";
 "Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise." = "零星发言指最多 2 段、合计不足 15 秒。可在「杂音」中试听并恢复发言人。";

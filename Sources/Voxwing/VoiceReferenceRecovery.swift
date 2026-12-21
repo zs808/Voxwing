@@ -22,7 +22,7 @@ struct VoiceReferenceRecovery: Sendable {
         guard item.source == note.id, note.tracks.contains(item.track), item.start.isFinite,
               item.start >= 0, (3...10.001).contains(item.seconds),
               let line = note.utterances.first(where: { $0.id == item.line && $0.track == item.track }),
-              !line.overlap, let speaker = note.speaker(line.speaker), !speaker.isNoise,
+              !line.overlap, let speaker = note.speaker(line.speaker), speaker.isIndividual,
               speaker.name == person.name || (speaker.name.isEmpty && !line.edited),
               line.start <= item.start + 0.001, line.end > item.start else { return false }
         if directory.contains(where: { other in
@@ -49,7 +49,7 @@ struct VoiceReferenceRecovery: Sendable {
         for note in meetings {
             if !tryLegacy || legacy.isEmpty { break }
             try Task.checkCancellation()
-            let speakers = note.speakers.filter { !$0.isNoise && $0.name == person.name }
+            let speakers = note.speakers.filter { $0.isIndividual && $0.name == person.name }
             guard !speakers.isEmpty, eligible(note, lookup: { byID[$0] }) else { continue }
             let sources = note.recordingEdit?.pieces.map(\.source) ?? [note.id]
             let hasEnhanced = sources.contains { id in

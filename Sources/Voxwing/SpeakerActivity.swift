@@ -2,13 +2,14 @@ import FinchEngine
 import SwiftUI
 
 enum SpeakerGroup: Hashable {
-    case voices, main, brief, noise, all
+    case voices, main, brief, mixed, noise, all
 
     var title: String {
         switch self {
         case .voices: String(localized: "Speakers")
         case .main: String(localized: "Main")
         case .brief: String(localized: "Occasional")
+        case .mixed: String(localized: "Mixed")
         case .noise: String(localized: "Noise")
         case .all: String(localized: "All")
         }
@@ -59,7 +60,10 @@ struct SpeakerActivity {
             stats[line.speaker, default: Stats()].add(line, clockOnly: clockOnly)
         }
         for person in speakers {
-            let group: SpeakerGroup = person.isNoise ? .noise : (stats[person.id] ?? Stats()).isBrief ? .brief : .main
+            let group: SpeakerGroup
+            if person.isNoise { group = .noise }
+            else if person.isMixed { group = .mixed }
+            else { group = (stats[person.id] ?? Stats()).isBrief ? .brief : .main }
             categories[person.id] = group
             counts[group, default: 0] += 1
         }
@@ -72,10 +76,9 @@ struct SpeakerActivity {
     var groups: [SpeakerGroup] {
         guard active else { return [.voices] }
         var result: [SpeakerGroup] = [.voices]
-        if count(.brief) > 0 && count(.voices) > 1 {
-            if count(.main) > 0 { result.append(.main) }
-            result.append(.brief)
-        }
+        if count(.main) > 0 && (count(.brief) > 0 || count(.mixed) > 0) { result.append(.main) }
+        if count(.brief) > 0 && count(.voices) > 1 { result.append(.brief) }
+        if count(.mixed) > 0 { result.append(.mixed) }
         if count(.noise) > 0 {
             result.append(.noise)
             if count(.voices) > 0 { result.append(.all) }
@@ -181,6 +184,38 @@ extension Workspace {
             notify(value ? String(localized: "Marked as noise. Restore from Noise at any time.")
                    : String(localized: "Restored to speakers"))
         }
+    }
+
+    func markMixed(_ value: Bool, speaker: Speaker, in note: Meeting) {
+        guard !screenLocked, busy[note.id] == nil, let current = meeting(note.id),
+              current.state != .recording, current.speaker(speaker.id) == speaker,
+              current.utterances == note.utterances, speaker.isMixed != value,
+              let i = current.speakers.firstIndex(where: { $0.id == speaker.id }) else { return }
+        change(note.id) { meeting in
+            meeting.speakers[i].isMixed = value
+        }
+        if !dirty.contains(note.id) {
+            if value && selectedID == note.id { speakerGroup = .voices }
+            notify(value ? String(localized: "Marked as mixed. The next recap will use each turn in context.")
+                         : String(localized: "Restored to speakers"))
+        }
+    }
+}
+
+struct MixedAction: View {
+    let app: Workspace
+    let note: Meeting
+    let speaker: Speaker
+    var closeSheet = false
+
+    var body: some View {
+        Button(speaker.isMixed ? String(localized: "Unmark mixed group") : String(localized: "Mark as mixed group"),
+               systemImage: speaker.isMixed ? "arrow.uturn.backward" : "person.2") {
+            app.markMixed(!speaker.isMixed, speaker: speaker, in: note)
+            if closeSheet { app.sheet = nil }
+        }
+        .disabled(note.state == .recording || app.busy[note.id] != nil)
+        .help(String(localized: "Keep these turns in recaps. The model considers each turn in context."))
     }
 }
 

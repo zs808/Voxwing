@@ -442,7 +442,7 @@ final class Workspace {
 
     /// Reuse a spelling by hand. Prior labels alone never identify a voice.
     func nameOptions(for note: Meeting, excluding speakerID: String? = nil) -> [String] {
-        let named = note.speakers.filter { $0.id != speakerID && !$0.isMe && !$0.isNoise }.compactMap { $0.name.nonEmpty }
+        let named = note.speakers.filter { $0.id != speakerID && !$0.isMe && $0.isIndividual }.compactMap { $0.name.nonEmpty }
         if note.voiceContactIDs != nil {
             let names = named + note.invitees + note.matchingContacts(knownVoices).map(\.name)
             return Set(names.compactMap(\.nonEmpty)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }

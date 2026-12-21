@@ -197,8 +197,8 @@ extension Meeting {
     public mutating func appendTranscript(_ other: Meeting, at offset: Double) {
         var mapping: [String: String] = [:]
         for person in other.speakers {
-            if person.isMe, !person.isNoise, let me = speakers.first(where: {
-                $0.isMe && !$0.isNoise && $0.name == person.name
+            if person.isMe, person.isIndividual, let me = speakers.first(where: {
+                $0.isMe && $0.isIndividual && $0.name == person.name
             }) {
                 mapping[person.id] = me.id
                 continue
@@ -206,7 +206,7 @@ extension Meeting {
             let id = addSpeaker(name: person.name, isMe: person.isMe)
             mapping[person.id] = id
             let index = speakers.count - 1
-            speakers[index].copyNoiseDecision(from: person)
+            speakers[index].copyClassification(from: person)
             speakers[index].suggestedName = person.suggestedName
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion

@@ -27,14 +27,28 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     public var isMe: Bool
     // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
     private var markedNoise: Bool?
+    private var markedMixed: Bool?
     public private(set) var automaticNoiseGapDB: Int?
     public var isNoise: Bool {
         get { markedNoise == true }
         set {
             automaticNoiseGapDB = nil
             markedNoise = newValue ? true : nil
+            if newValue { markedMixed = nil }
         }
     }
+
+    /// Preserve the previous name and hints for a reversible classification.
+    /// Individual turns can still be identified by their own audio.
+    public var isMixed: Bool {
+        get { markedMixed == true }
+        set {
+            if newValue { restoreFromNoise() }
+            markedMixed = newValue ? true : nil
+        }
+    }
+
+    public var isIndividual: Bool { !isNoise && !isMixed }
 
     public var canDetectNoise: Bool {
         needsName && suggestedName == nil && voiceSuggestion != true && markedNoise == nil
@@ -53,16 +67,18 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
         automaticNoiseGapDB = gapDB
     }
 
-    mutating func copyNoiseDecision(from source: Speaker) {
+    mutating func copyClassification(from source: Speaker) {
         markedNoise = source.markedNoise
+        markedMixed = source.markedMixed
         automaticNoiseGapDB = source.automaticNoiseGapDB
     }
 
     public var label: String {
+        if isMixed { return String(format: String(localized: "Mixed group %@"), "\(color + 1)") }
         if !name.isEmpty { return name }
         return isMe ? String(localized: "You") : String(format: String(localized: "Speaker %@"), "\(color + 1)")
     }
-    public var needsName: Bool { name.isEmpty && !isMe && !isNoise }
+    public var needsName: Bool { name.isEmpty && !isMe && isIndividual }
     /// A provisional voice match is still an anonymous label. Keep manually
     /// reviewed names and non-voice participant hints out of audio comparisons.
     public var canAlignByVoice: Bool { needsName && (suggestedName == nil || voiceSuggestion == true) }
@@ -321,6 +337,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public func speaker(_ id: String) -> Speaker? { speakers.first { $0.id == id } }
     public var noiseIDs: Set<String> { Set(speakers.lazy.filter(\.isNoise).map(\.id)) }
+    public var mixedIDs: Set<String> { Set(speakers.lazy.filter(\.isMixed).map(\.id)) }
 
     /// Keep the same speaker codes, timestamps and utterance IDs for citations.
     /// Only a saved noise mark affects recaps, never a temporary view filter.
@@ -360,7 +377,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func applySpeakerMerges(_ merges: [String: String], breakdown: SpeakerMergeBreakdown? = nil,
                                            savePrevious: Bool = true) {
-        let protected = Set(utterances.compactMap { meetingVoiceSamples?.contains($0.id) == true ? $0.speaker : nil })
+        let protected = mixedIDs.union(utterances.compactMap { meetingVoiceSamples?.contains($0.id) == true ? $0.speaker : nil })
         let merges = protected.isEmpty ? merges : merges.filter { !protected.contains($0.key) && !protected.contains($0.value) }
         guard !merges.isEmpty else { return }
         if savePrevious { saveTranscriptRevision() }
@@ -409,7 +426,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func mergeSpeaker(_ source: String, into destination: String) {
         guard source != destination, let old = speaker(source), let new = speaker(destination),
-              !old.isNoise, !new.isNoise else { return }
+              old.isIndividual, new.isIndividual else { return }
         func replace(_ recap: inout Recap) {
             recap.overview = recap.overview.replacingOccurrences(of: old.token, with: new.token)
             for index in recap.items.indices {

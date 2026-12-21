@@ -131,7 +131,10 @@ struct AnalysisSheet: View {
             if !transcribe && !note.noiseIDs.isEmpty {
                 Hint(choice.mode == .audio
                      ? String(localized: "The transcript skips marked noise. The original audio still includes it.")
-                     : String(localized: "The recap includes main and occasional speakers. Marked noise is excluded."))
+                     : String(localized: "Marked noise is excluded from the text recap."))
+            }
+            if !transcribe && !note.mixedIDs.isEmpty {
+                Hint(String(localized: "Keep these turns in recaps. The model considers each turn in context."))
             }
             if needsReplacement {
                 Toggle(String(localized: "Replace the transcript, speakers and summary. Keep one previous version."), isOn: $replace)

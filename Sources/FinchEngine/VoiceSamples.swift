@@ -23,7 +23,7 @@ public struct EnrollmentClip: Identifiable, Hashable, Sendable {
     public var duration: Double { range.upperBound - range.lowerBound }
 
     public static func candidates(in note: Meeting, limit: Int = 6) -> [String: [EnrollmentClip]] {
-        let valid = Set(note.speakers.filter { !$0.isNoise }.map(\.id))
+        let valid = Set(note.speakers.filter { $0.isIndividual }.map(\.id))
         var groups: [String: [EnrollmentClip]] = [:]
         for track in note.tracks {
             let rows = note.utterances.filter { $0.track == track && $0.start >= 0 && $0.end > $0.start }
@@ -80,7 +80,7 @@ public struct VoiceProbe: Sendable {
 
     public static func candidates(in note: Meeting, for ids: Set<String>) -> [Self] {
         let regular = EnrollmentClip.candidates(in: note, limit: 3)
-        let valid = Set(note.speakers.filter { ids.contains($0.id) && !$0.isNoise }.map(\.id))
+        let valid = Set(note.speakers.filter { ids.contains($0.id) && $0.isIndividual }.map(\.id))
         var result = valid.sorted().flatMap { id in
             (regular[id] ?? []).map { Self(speaker: id, track: $0.track, ranges: [$0.range]) }
         }

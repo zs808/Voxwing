@@ -1122,6 +1122,13 @@
 "Main" = "Main";
 "Occasional" = "Occasional";
 "Noise" = "Noise";
+"Mixed" = "Mixed";
+"Mixed group %@" = "Mixed group %@";
+"Mark as mixed group" = "Mark as mixed group";
+"Unmark mixed group" = "Unmark mixed group";
+"Marked as mixed. The next recap will use each turn in context." = "Marked as mixed. The next recap will use each turn in context.";
+"Keep these turns in recaps. The model considers each turn in context." = "Keep these turns in recaps. The model considers each turn in context.";
+"This group contains several voices. Recaps keep the words and use context for attribution. Edit a turn to assign it to a person." = "This group contains several voices. Recaps keep the words and use context for attribution. Edit a turn to assign it to a person.";
 "All" = "All";
 "Mark as noise" = "Mark as noise";
 "Restore as speaker" = "Restore as speaker";
@@ -1129,7 +1136,7 @@
 "Restored to speakers" = "Restored to speakers";
 "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved." = "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved.";
 "The transcript skips marked noise. The original audio still includes it." = "The transcript skips marked noise. The original audio still includes it.";
-"The recap includes main and occasional speakers. Marked noise is excluded." = "The recap includes main and occasional speakers. Marked noise is excluded.";
+"Marked noise is excluded from the text recap." = "Marked noise is excluded from the text recap.";
 "Mark %@ occasional speakers as noise?" = "Mark %@ occasional speakers as noise?";
 "Restore %@ speakers?" = "Restore %@ speakers?";
 "Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise." = "Occasional speakers have at most two turns totaling under 15 seconds. You can listen to and restore speakers from Noise.";

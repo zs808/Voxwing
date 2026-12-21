@@ -7,6 +7,21 @@ struct RecapText {
         let prefix: String
         let body: String
         var text: String { prefix + body }
+
+        /// Repeat the citation and speaker marker when a single turn
+        /// exceeds the character limit of an audio request.
+        func audioRows(limit: Int) -> [(Int?, String)] {
+            let width = limit - prefix.count
+            guard width > 0, body.count > width else { return [(line, text)] }
+            var rows: [(Int?, String)] = []
+            var rest = body[...]
+            while !rest.isEmpty {
+                let part = rest.prefix(width)
+                rows.append((line, prefix + part))
+                rest = rest[part.endIndex...]
+            }
+            return rows
+        }
     }
 
     let rows: [Row]

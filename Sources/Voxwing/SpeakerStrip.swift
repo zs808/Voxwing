@@ -38,6 +38,7 @@ struct SpeakerStrip: View {
                     ForEach(people) { person in
                         SpeakerButton(note: note, id: person.id, app: app, detail: activity.stats[person.id]?.detail)
                             .contextMenu {
+                                MixedAction(app: app, note: note, speaker: person)
                                 NoiseAction(app: app, note: note, speaker: person)
                             }
                     }

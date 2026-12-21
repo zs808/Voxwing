@@ -228,6 +228,97 @@ struct SpeakerActivityTests {
         #expect(app.meeting(note.id) == named)
     }
 
+    @Test func mixedGroupsKeepTurnsAndSamplesWithoutRepresentingOnePerson() throws {
+        let path = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let app = Workspace(demo: false)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: path) }
+        let vault = try NotebookVault(directory: path, key: SymmetricKey(size: .bits256))
+        app.vault = vault
+        app.sessionGate = SessionGate(consoleReady: { true })
+        var note = Meeting(title: "Test", origin: .imported)
+        note.tracks = [.imported]
+        let id = note.addSpeaker(name: "Existing")
+        let other = note.addSpeaker()
+        note.utterances = [line(id, 4, "Review"), Utterance(speaker: id, start: 5, end: 9, text: "Different", track: .imported),
+                           Utterance(speaker: other, start: 10, end: 11, text: "Yes", track: .imported)]
+        note.meetingVoiceSamples = [note.utterances[0].id]
+        note.confirmedVoiceExamples = note.meetingVoiceSamples
+        note.recap.overview = "Saved recap"
+        try #require(app.insert(note))
+        app.markMixed(true, speaker: note.speakers[0], in: note)
+        var marked = try #require(try vault.load().meetings.first)
+        let activity = SpeakerActivity(marked)
+        #expect(activity.groups.contains(.mixed) && activity.members(.mixed).map(\.id) == [id])
+        #expect(activity.count(.voices) == 2 && activity.count(.noise) == 0)
+        #expect(marked.transcriptLines(matching: "", speaker: nil) == note.utterances)
+        #expect(marked.transcriptLines(matching: "", speaker: nil, activity: activity, group: .mixed).count == 2)
+        #expect(marked.recapSource.utterances == note.utterances && marked.recap == note.recap)
+        #expect(!marked.speakers[0].canDetectNoise && !marked.speakers[0].canAlignByVoice)
+        #expect(marked.meetingVoiceChoices[id] == nil && EnrollmentClip.candidates(in: marked)[id] == nil)
+        #expect(TurnReview.probes(marked, track: .imported).contains { $0.line.id == note.utterances[1].id })
+        var copy = Meeting(title: "Edit", origin: .imported)
+        copy.appendTranscript(marked, at: 0)
+        #expect(copy.speakers[0].isMixed)
+        marked.mergeSpeaker(id, into: other)
+        #expect(marked.utterances == note.utterances)
+        app.markMixed(false, speaker: marked.speakers[0], in: marked)
+        #expect(app.meeting(note.id) == note)
+    }
+
+    @Test func mixedAndNoiseAreExclusiveAndOldRecordsStillDecode() throws {
+        var speaker = Speaker(id: "p1", name: "", color: 0)
+        let data = try JSONEncoder().encode(speaker)
+        #expect(!String(decoding: data, as: UTF8.self).contains("markedMixed"))
+        speaker = try JSONDecoder().decode(Speaker.self, from: data)
+        #expect(!speaker.isMixed)
+        speaker.markBackgroundNoise(gapDB: 20)
+        speaker.isMixed = true
+        #expect(speaker.isMixed && !speaker.isNoise && speaker.automaticNoiseGapDB == nil)
+        #expect(!speaker.needsName && !speaker.canDetectNoise)
+        speaker.isNoise = true
+        #expect(speaker.isNoise && !speaker.isMixed)
+    }
+
+    @Test func refreshingOtherSpeakersKeepsMixedHintsUntilAnExplicitReset() {
+        var note = Meeting(title: "Test", origin: .room)
+        for i in 0..<2 {
+            note.addSpeaker()
+            note.speakers[i].suggestVoice(KnownVoice(name: "Person \(i)", vector: [1,0]), similarity: 0.8)
+        }
+        note.speakers[0].isMixed = true
+        note.resetVoiceMatches(keepingMixedHints: true)
+        #expect(note.speakers[0].suggestedName == "Person 0" && note.speakers[1].suggestedName == nil)
+        note.resetVoiceMatches()
+        #expect(note.speakers[0].suggestedName == nil)
+    }
+
+    @Test func denseAudioRecapKeepsLaterMixedCitationsWithoutResendingAudio() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeLevels([5000, 5000], to: url)
+        var note = Meeting(title: "Test", origin: .imported)
+        let group = note.addSpeaker()
+        note.speakers[0].isMixed = true
+        note.utterances = [line(group, 1, String(repeating: "a", count: 8970)),
+            Utterance(speaker: group, start: 1, end: 2, text: "Last assignment", track: .imported)]
+        let engine = NotebookIntelligence(config: .init(provider: .localCompatible, model: "fixture")) { rules, input, audio in
+            #expect(rules.contains("Mixed group codes in this meeting: p1"))
+            if audio != nil {
+                #expect(input.contains("1 p1 00:00 [mixed]") && !input.contains("Last assignment"))
+                return #"{"overview":"Start","items":[]}"#
+            }
+            if rules.contains("Combine all sections") {
+                #expect(input.contains("line=2 owner=p1") && input.contains("[mixed] source=p1"))
+            } else {
+                #expect(input.contains("2 p1 00:01 [mixed] Last assignment"))
+            }
+            return #"{"overview":"End","items":[{"kind":"action","line":2,"owner":"p1","body":"Send"}]}"#
+        }
+        let recap = try await engine.summarize(note, options: .init(mode: .audio), audio: [url])
+        #expect(recap.items.first?.citation == note.utterances.last?.id)
+        #expect(recap.items.first?.owner == group)
+    }
+
     @Test func modelAndLocalRecapsIgnoreNoiseAndKeepOriginalCitations() async throws {
         var note = Meeting(title: "Test", origin: .room)
         let noise = note.addSpeaker()

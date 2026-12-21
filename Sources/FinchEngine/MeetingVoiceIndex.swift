@@ -5,7 +5,7 @@ extension Meeting {
     /// overlapping edges on the playback copy, never on the transcript.
     public var meetingVoiceChoices: [String: [Utterance]] {
         var result: [String: [Utterance]] = [:]
-        let valid = Set(speakers.filter { !$0.isMe && !$0.isNoise }.map(\.id))
+        let valid = Set(speakers.filter { !$0.isMe && $0.isIndividual }.map(\.id))
         for track in tracks {
             let rows = utterances.filter { $0.track == track }.sorted { $0.start < $1.start }
             var previous = 0.0

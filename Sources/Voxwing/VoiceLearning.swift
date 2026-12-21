@@ -59,7 +59,7 @@ extension Workspace {
         guard !screenLocked, let current = meeting(note.id), current.speaker(speaker.id) == speaker,
               current.utterances == note.utterances, current.tracks == note.tracks,
               current.recordingEdit == note.recordingEdit, current.voiceContactIDs == note.voiceContactIDs,
-              current.localOnly == note.localOnly, !speaker.isNoise else { throw WorkflowError.edited }
+              current.localOnly == note.localOnly, speaker.isIndividual else { throw WorkflowError.edited }
         if let target {
             let match = SpeakerMergeSelection.match(name, for: speaker, in: current, directory: knownVoices)
             guard match == target else { throw WorkflowError.edited }

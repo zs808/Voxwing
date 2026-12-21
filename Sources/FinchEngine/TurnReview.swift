@@ -257,6 +257,16 @@ public struct TurnReview: Sendable {
         for i in result.speakers.indices {
             let speaker = result.speakers[i]
             guard let rows = observations[speaker.id] else { continue }
+            if speaker.isMixed {
+                // There is no single identity to confirm for this group.
+                // Verify each candidate independently against the full roster.
+                for row in rows where row.scores.count == roster.count {
+                    guard let hit = best(row.scores),
+                          challenge(hit, duration: row.probe.length, against: nil) else { continue }
+                    conflicts.append((row.probe, hit, false))
+                }
+                continue
+            }
             let name = speaker.name.nonEmpty ?? speaker.suggestedName
             var id: UUID?
             if speaker.voiceSuggestion == true, let contact = speaker.suggestedVoiceID {
@@ -309,7 +319,7 @@ extension FileTranscriber {
                              backend: TurnBackend = .sherpa,
                              progress: NotebookIntelligence.Progress) async throws -> TurnReview {
         var note = source
-        if refreshing { note.resetVoiceMatches() }
+        if refreshing { note.resetVoiceMatches(keepingMixedHints: true) }
         let roster = note.matchingContacts(contacts)
         guard !roster.isEmpty else { return TurnReview(speakers: source.speakers, checks: source.voiceChecks ?? [], profiles: 0) }
         // Keep established suggestions on initial processing. Incomplete old libraries

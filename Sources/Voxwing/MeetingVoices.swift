@@ -61,7 +61,7 @@ extension Meeting {
         let allowed = meetingVoiceChoices
         if let origin {
             guard targets.count == 1, let target = targets.first, target != origin,
-                  let person = speaker(target), !person.isMe, !person.isNoise, !samples.isEmpty,
+                  let person = speaker(target), !person.isMe, person.isIndividual, !samples.isEmpty,
                   samples.isSubset(of: Set(allowed[origin]?.map(\.id) ?? [])) else {
                 throw MeetingVoiceIndex.Failure.invalidSample
             }
