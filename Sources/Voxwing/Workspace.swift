@@ -39,6 +39,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum Presentation: Identifiable {
+    case organizeLibrary, classifyMeeting(UUID)
     case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
     case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID), regroupVoices(UUID)
@@ -137,6 +138,9 @@ final class Workspace {
     }
 
     var filter = CollectionFilter.recent
+    var organization = LibraryOrganization()
+    var organizationStorageError = false
+    let organizationJob = UUID()
     var selectedTag: String?
     var revealLine: UUID?
     var sheet: Presentation?
@@ -246,7 +250,7 @@ final class Workspace {
             case .archive: return note.archived
             }
         }
-        if query.trimmed.isEmpty { return eligible }
+        if query.trimmed.isEmpty { return eligible.sorted { $0.startedAt > $1.startedAt } }
         if let result = searchIndex(query) {
             let lookup = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, $0) })
             return result.compactMap { lookup[$0] }
@@ -282,6 +286,13 @@ final class Workspace {
             let read = try storage.load()
             vault = storage
             meetings = demo ? Example.library() : read.meetings
+            if !demo {
+                do { organization = try storage.loadOrganization(LibraryOrganization.self) ?? LibraryOrganization() }
+                catch {
+                    organizationStorageError = true
+                    notice = Notice(message: String(localized: "Could not load meeting groups. Showing meetings by date."))
+                }
+            }
             if !read.unreadable.isEmpty {
                 notice = Notice(message: String(format: String(localized: "%@ saved meeting(s) could not be decrypted. The original files have been preserved."), "\(read.unreadable.count)"))
             }
@@ -344,6 +355,7 @@ final class Workspace {
             }
             cancel(id)
             cancel(libraryChat)
+            cancel(organizationJob)
         }
         if revoking { server.disconnectClients() }
         meetings[index].localOnly = local
@@ -480,6 +492,7 @@ final class Workspace {
             case .note(let id):
                 guard session?.id != id, jobs[id] == nil else { return }
                 cancel(libraryChat)
+                cancel(organizationJob)
                 if player.meetingID == id { player.close() }
                 guard !isRecordingSource(id) else { throw RecordingEdit.Failure.inUse }
                 try vault.erase(id)
@@ -489,6 +502,7 @@ final class Workspace {
                 try? index?.delete(id)
                 if selectedID == id { destination = .library }
                 meetings.removeAll { $0.id == id }
+                removeClassification(id)
                 vectors[id] = nil
                 answers[id] = nil
                 answers[libraryChat] = nil

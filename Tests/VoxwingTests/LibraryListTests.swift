@@ -52,13 +52,19 @@ struct LibraryListTests {
         #expect(done.flatMap(\.items).map(\.id) == [first.id, meetings[40].recap.items[0].id])
     }
 
-    @Test func selectingAnotherMeetingClearsMeetingSpecificState() async throws {
+    @Test(arguments: LibraryOrganization.Mode.allCases)
+    func selectingAnotherMeetingClearsMeetingSpecificState(_ mode: LibraryOrganization.Mode) async throws {
         _ = NSApplication.shared
         let app = Workspace(demo: true)
         let short = Meeting(title: "Short", origin: .call)
-        var long = Meeting(title: "Long", origin: .imported)
+        var long = Meeting(title: "Long", origin: .imported, startedAt: short.startedAt.addingTimeInterval(-3600))
         long.tracks = [.imported]
         app.meetings = [short, long]
+        if mode != .date {
+            let group = MeetingClassification(project: "Project", kind: .planning)
+            app.organization.apply([short.id: group, long.id: group])
+            app.organization.current.mode = mode
+        }
         app.show(short.id, tab: .transcript)
         let host = NSHostingView(rootView: LibrarySidebar(app: app))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 268, height: 790),
@@ -77,6 +83,10 @@ struct LibraryListTests {
         #expect(app.findText.isEmpty && app.revealLine == nil && app.speakerGroup == .voices)
         #expect(NSImage(systemSymbolName: long.symbol, accessibilityDescription: nil) != nil)
         sidebar.selectRowIndexes([first], byExtendingSelection: false)
+        await Task.yield()
+        #expect(app.selectedID == short.id)
+        app.organization.current.mode = .date
+        host.layoutSubtreeIfNeeded()
         await Task.yield()
         #expect(app.selectedID == short.id)
     }

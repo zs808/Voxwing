@@ -67,7 +67,7 @@ public struct NotebookIntelligence: Sendable {
     typealias Generate = @Sendable (String, String, URL?) async throws -> String
     let config: ModelConfiguration
     private(set) var generate: Generate
-    private let textClient: ModelClient?
+    let textClient: ModelClient?
     let references: [KnownVoice]
     typealias AudioRequest = @Sendable (String, String, URL, Bool, ModelClient.AnswerDelta?) async throws -> String
     private let audioRequest: AudioRequest

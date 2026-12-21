@@ -129,6 +129,34 @@ struct LibrarySidebar: View {
     @Bindable var app: Workspace
     @FocusState private var searching: Bool
     @State private var multiple: Set<Destination> = []
+    @State private var collapsed: Set<String> = []
+
+    private var mode: LibraryOrganization.Mode { app.organization.current.mode }
+
+    @ViewBuilder private func rows(_ notes: [Meeting]) -> some View {
+        ForEach(notes) { note in
+            MeetingRow(note: note, busy: app.busy[note.id] != nil)
+                .tag(Destination.meeting(note.id))
+        }
+    }
+
+    private var organizer: some View {
+        Button {
+            app.sheet = .organizeLibrary
+        } label: {
+            Label(String(localized: "AI organize"), systemImage: "sparkles")
+                .font(.callout.weight(.medium)).fixedSize()
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+        .disabled(app.busy[app.organizationJob] != nil || app.demo || app.organizationStorageError)
+        .help(String(localized: "Organize meetings with AI"))
+    }
+
+    private func expanded(_ id: String) -> Binding<Bool> {
+        Binding(get: { !collapsed.contains(id) }, set: { value in
+            if value { collapsed.remove(id) } else { collapsed.insert(id) }
+        })
+    }
 
     private var selection: Binding<Set<Destination>> {
         Binding(get: {
@@ -144,12 +172,16 @@ struct LibrarySidebar: View {
 
     var body: some View {
         let visible = app.visible
+        let groups = app.organization.groups(visible)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(String(localized: "Search meetings"), text: $app.query).textFieldStyle(.plain)
                     .focused($searching).onSubmit {
-                        if let first = app.visible.first { app.show(first.id) }
+                        if let first = groups.first?.meetings.first ?? visible.first {
+                            if let group = groups.first { collapsed.remove(group.id) }
+                            app.show(first.id)
+                        }
                     }
                 if !app.query.isEmpty {
                     Button(String(localized: "Clear"), systemImage: "xmark.circle.fill") { app.query = "" }
@@ -173,14 +205,28 @@ struct LibrarySidebar: View {
                     Label(String(localized: "Ask Voxwing"), systemImage: "sparkles").tag(Destination.ask)
                 }.font(.body.weight(.medium))
                 Section {
+                    if let status = app.busy[app.organizationJob] {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(status).lineLimit(1).font(.callout)
+                            Spacer(minLength: 0)
+                            Button(String(localized: "Cancel")) { app.cancel(app.organizationJob) }
+                                .buttonStyle(.link)
+                        }
+                    }
+                    if !app.organization.current.labels.isEmpty {
+                        Picker(String(localized: "Group meetings by"), selection: Binding(
+                            get: { mode }, set: { app.setGrouping($0) })) {
+                            ForEach(LibraryOrganization.Mode.allCases, id: \.self) { value in
+                                Text(value.title).tag(value)
+                            }
+                        }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
+                    }
                     if let tag = app.selectedTag {
                         Button(tag, systemImage: "xmark.circle.fill") { app.selectedTag = nil }
                             .buttonStyle(.plain).foregroundStyle(.tint)
                     }
-                    ForEach(visible) { note in
-                        MeetingRow(note: note, busy: app.busy[note.id] != nil)
-                            .tag(Destination.meeting(note.id))
-                    }
+                    if mode == .date { rows(visible) }
                     if visible.isEmpty {
                         Text(app.query.isEmpty ? String(localized: "No meetings here") : String(localized: "No results"))
                             .font(.callout).foregroundStyle(.secondary)
@@ -189,6 +235,7 @@ struct LibrarySidebar: View {
                     HStack {
                         Text(app.filter == .recent ? String(localized: "Meetings") : NSLocalizedString(app.filter.rawValue, comment: ""))
                         Spacer()
+                        organizer
                         Menu(String(localized: "Filter"), systemImage: app.filter == .recent && app.selectedTag == nil
                              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill") {
                             Picker(String(localized: "Collection"), selection: $app.filter) {
@@ -201,10 +248,29 @@ struct LibrarySidebar: View {
                                     ForEach(app.tags, id: \.self) { Text($0).tag(Optional($0)) }
                                 }
                             }
+                            if app.organization.previous != nil {
+                                Divider()
+                                Button(String(localized: "Undo AI organization"), systemImage: "arrow.uturn.backward") {
+                                    app.undoOrganization()
+                                }.disabled(app.busy[app.organizationJob] != nil)
+                            }
                         }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(String(localized: "Filter by collection or tag"))
                     }
                 }
+                ForEach(groups) { group in
+                    Section(isExpanded: expanded(group.id)) {
+                        rows(group.meetings)
+                    } header: {
+                        HStack(spacing: 6) {
+                            Image(systemName: mode == .project ? "folder" : "square.grid.2x2")
+                            Text(group.title).lineLimit(1).help(group.title)
+                            Text(group.meetings.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }.listStyle(.sidebar)
+            .onChange(of: app.query) { _, _ in collapsed.removeAll() }
+            .onChange(of: app.organization.current.labels) { _, _ in collapsed.removeAll() }
             .contextMenu(forSelectionType: Destination.self) { targets in
                 let ids = visible.compactMap { targets.contains(.meeting($0.id)) ? $0.id : nil }
                 if ids.count > 1 {
@@ -255,6 +321,9 @@ struct MeetingMenu: View {
     let note: Meeting
     var body: some View {
         Button(String(localized: "Meeting Details…"), systemImage: "pencil") { app.sheet = .organize(note.id) }
+        Button(String(localized: "Edit meeting groups"), systemImage: "folder") {
+            app.sheet = .classifyMeeting(note.id)
+        }.disabled(app.busy[app.organizationJob] != nil || app.organizationStorageError || note.state == .recording)
         Button(String(localized: "AI request details…"), systemImage: "chart.bar.xaxis") {
             app.sheet = .requestDetails(note.id)
         }

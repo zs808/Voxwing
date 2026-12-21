@@ -10,6 +10,14 @@ Start with **Help → Show Example Meeting**. It contains a fictional review you
 
 Open **Summary** and click **00:12** beside Maya's task. The transcript opens at her line. A text import has no recording to play.
 
+## Organize the meeting list
+
+Use **AI organize** beside the meeting filter. Select a provider and choose **Organize now**. Search or filter first to limit the scope. The model assigns both a business project and a meeting type in one run. Switch between **Date**, **Project** and **Type** without another request. Each group shows the newest meetings first. New meetings appear under **Unclassified** until organized.
+
+The request uses titles and short summary overviews. Private meetings, local excerpts and edited overviews stay off cloud providers. Voxwing excludes personal notes and fields generated using them, skips busy meetings and keeps manual classifications. Long lists may require multiple requests. Results are saved together in the encrypted library only when the run succeeds.
+
+Right-click a meeting and choose **Edit meeting groups** to correct its project or type. **Clear classification** makes it eligible for AI organization again. Choose **Undo AI organization** in the sidebar filter menu to restore the previous layout. Your recordings, transcripts, titles and tags stay intact.
+
 ## Import a transcript without audio
 
 Choose **Import transcript** on the home page or press **Command-Shift-V**. Paste the text or choose a UTF-8 text, Markdown, SRT or WebVTT file. Check the title, meeting date, turn count and speaker labels. The date defaults to today. Turn off **Generate a summary on this Mac** to open the transcript directly. You can use **Summarize** later to choose a model.

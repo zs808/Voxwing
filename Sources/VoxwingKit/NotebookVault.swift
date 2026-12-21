@@ -148,6 +148,18 @@ public struct NotebookVault: Sendable {
         try seal(settings, at: root.appending(path: "Settings.v1"), context: "settings1")
     }
 
+    /// Store the layout and its undo snapshot together, separately from the
+    /// source meetings, agent exports, user preferences and voice directory.
+    public func loadOrganization<T: Decodable>(_ type: T.Type) throws -> T? {
+        let url = root.appending(path: "Organization.v1")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try open(url, context: "organization1")
+    }
+
+    public func saveOrganization<T: Encodable>(_ value: T) throws {
+        try seal(value, at: root.appending(path: "Organization.v1"), context: "organization1")
+    }
+
     private func seal<T: Encodable>(_ value: T, at url: URL, context: String) throws {
         let data = try JSONEncoder().encode(value)
         let box = try AES.GCM.seal(data, using: key, authenticating: Data(context.utf8))
