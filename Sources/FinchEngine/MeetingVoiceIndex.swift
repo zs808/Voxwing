@@ -77,7 +77,8 @@ public struct MeetingVoiceIndex: Sendable {
 
     /// A sole reference has no runner-up. Require higher absolute similarity
     /// than a multi-person ranking, and reject disagreement on either model.
-    static func match(_ query: Pair, bank: [String: [Pair]]) -> String? {
+    static func match(_ query: Pair, bank: [String: [Pair]], duration: Double = 1.5) -> String? {
+        guard duration >= 0.8 else { return nil }
         func rank(_ select: (Pair) -> [Float]) -> (id: String, score: Float, gap: Float)? {
             let scores = bank.compactMap { id, samples -> (String, Float)? in
                 let top = samples.compactMap { VoiceQuality.cosine(select($0), select(query)) }.sorted(by: >).prefix(3)
@@ -89,6 +90,12 @@ public struct MeetingVoiceIndex: Sendable {
         }
         guard let primary = rank({ $0.first }), let verifier = rank({ $0.second }),
               primary.id == verifier.id else { return nil }
+        // Very short turns need strong independent evidence. The old group
+        // must never decide which reference wins, even for a named speaker.
+        if duration < 1.5 {
+            return TurnReview.strongShortPrimary(primary.score, gap: primary.gap) &&
+                TurnReview.strongShortVerifier(verifier.score, gap: verifier.gap) ? primary.id : nil
+        }
         if bank.count == 1 {
             return primary.score >= 0.55 && verifier.score >= 0.48 ? primary.id : nil
         }
@@ -96,13 +103,15 @@ public struct MeetingVoiceIndex: Sendable {
             verifier.score >= 0.40 && verifier.gap >= 0.10 ? primary.id : nil
     }
 
-    @concurrent public func classify(_ note: Meeting, targets: Set<String>, vault: NotebookVault, enhanced: Bool,
+    @concurrent public func classify(_ note: Meeting, vault: NotebookVault, enhanced: Bool,
                                      directory: [KnownVoice], timelines: [UUID: RecordingEdit] = [:],
                                      progress: NotebookIntelligence.Progress) async throws -> (VoiceRegrouping, Self) {
-        guard note.id == meetingID, !targets.isEmpty, let ids = note.meetingVoiceSamples, !ids.isEmpty,
+        guard note.id == meetingID, let ids = note.meetingVoiceSamples, !ids.isEmpty,
               note.state != .recording, !note.tracks.isEmpty else { throw Failure.invalidSample }
         let selections = note.meetingVoiceChoices.mapValues { $0.filter { ids.contains($0.id) } }.filter { !$0.value.isEmpty }
-        guard targets.isSubset(of: Set(selections.keys)) else { throw Failure.invalidSample }
+        // A legacy sample may now belong to noise or the dedicated local
+        // track. Only eligible speakers participate in the current ranking.
+        guard !selections.isEmpty else { throw Failure.invalidSample }
         try Task.checkCancellation()
         var next = Self(meetingID: meetingID, backend: backend)
         var readers: [URL: TurnAudio] = [:]
@@ -122,7 +131,7 @@ public struct MeetingVoiceIndex: Sendable {
                 source = piece.source
                 start = piece.offset + (start - piece.start)
             }
-            guard start.isFinite, start >= 0, start <= 86_400 * 365, length >= 1.5 else { return nil }
+            guard start.isFinite, start >= 0, start <= 86_400 * 365, length >= 0.8 else { return nil }
             let url = files[source]?[track] ?? vault.audio(track, for: source, enhanced: enhanced)
             files[source, default: [:]][track] = url
             if assets[url] == nil {
@@ -157,18 +166,18 @@ public struct MeetingVoiceIndex: Sendable {
             }
         }
         let locked = VoiceRegrouping.protectedLines(note, directory: directory, timelines: timelines)
-        let disputed = Set((note.voiceChecks ?? []).map(\.id))
-        let anonymous = Set(note.speakers.filter { $0.canAlignByVoice && bank[$0.id] == nil }.map(\.id))
+        // A reference identifies only its own excerpt. Recheck the rest of
+        // its group and all other groups against the entire saved roster.
         let probes = note.tracks.flatMap { TurnReview.probes(note, track: $0) }
-            .filter { $0.length >= 1.5 && anonymous.contains($0.line.speaker) &&
-                !locked.contains($0.line.id) && !disputed.contains($0.line.id) }
+            .filter { $0.length >= 0.8 && !locked.contains($0.line.id) }
         var moves: [UUID: String] = [:]
         for (i, probe) in probes.enumerated() {
             if i % 32 == 0 || i + 1 == probes.count {
-                await progress(String(format: String(localized: "Matching voices in this meeting · %@/%@"), "\(i+1)", "\(probes.count)"))
+                await progress(String(format: String(localized: "Checking all speakers · %@/%@"), "\(i+1)", "\(probes.count)"))
             }
             guard let feature = try pair(probe.line.track, probe.range),
-                  let winner = Self.match(feature, bank: bank), targets.contains(winner) else { continue }
+                  let winner = Self.match(feature, bank: bank, duration: probe.length),
+                  winner != probe.line.speaker else { continue }
             moves[probe.line.id] = winner
         }
         try Task.checkCancellation()

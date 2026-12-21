@@ -5,9 +5,56 @@ import Testing
 @testable import Voxwing
 
 @MainActor @Suite struct SameNameMergeTests {
-    @Test(arguments: [false,true]) func matchingOneVoiceMergesIDsAndAllowsUndo(manualName: Bool) throws {
+    private func demoWorkspace() -> Workspace {
         let app = Workspace(demo: true)
+        app.sessionGate = SessionGate(consoleReady: { true })
         app.bootstrap()
+        return app
+    }
+
+    @Test func assigningTheLastSampleKeepsOtherChecksAndTheManualDecision() throws {
+        var note = Meeting(title: "Test", origin: .imported)
+        note.tracks = [.imported]
+        let a = note.addSpeaker(name: "A"), b = note.addSpeaker()
+        let existing = Utterance(speaker: a, start: 0, end: 4, text: "Existing", track: .imported)
+        let sample = Utterance(speaker: b, start: 5, end: 9, text: "Sample", track: .imported)
+        let check = VoiceCheck(line: existing, contact: UUID(), primary: 0.8, verifier: 0.7)
+        note.utterances = [existing, sample]
+        note.voiceChecks = [check]
+        note.recap.overview = "[[\(b)]]"
+        try note.selectVoiceSamples([sample.id], replacing: [], targets: [a], assigningFrom: b)
+        note.replaceMeetingSamples([], replacing: [sample.id])
+        #expect(note.speaker(b) == nil && note.recap.overview == "[[\(a)]]")
+        #expect(note.voiceChecks == [check] && note.utterances[0] == existing)
+        #expect(note.utterances[1].speaker == a && note.utterances[1].edited)
+        #expect(note.meetingVoiceSamples == nil)
+    }
+
+    @Test func matchingAnExistingNameAssignsOnlyChosenSamples() throws {
+        var note = Meeting(title: "Test", origin: .imported)
+        note.tracks = [.imported]
+        let a = note.addSpeaker(name: "A"), b = note.addSpeaker(name: "B")
+        for (i, speaker) in [a,b,b,b,b].enumerated() {
+            let start = Double(i * 5)
+            note.utterances.append(Utterance(speaker: speaker, start: start, end: start + 4,
+                                              text: "Sample", track: .imported))
+        }
+        let lines = note.utterances
+        note.meetingVoiceSamples = [lines[0].id]
+        note.confirmedVoiceExamples = [lines[2].id]
+        note.utterances[3].edited = true
+        try note.selectVoiceSamples([lines[1].id], replacing: [], targets: [a], assigningFrom: b)
+        #expect(note.utterances.map(\.speaker) == [a,a,b,b,b])
+        #expect(note.meetingVoiceSamples == [lines[0].id, lines[1].id])
+        #expect(note.utterances[1].edited && note.confirmedVoiceExamples == [lines[2].id])
+        #expect(note.utterances[3].edited && !note.utterances[4].edited)
+        let me = note.addSpeaker(isMe: true)
+        note.mergeSpeaker(a, into: me)
+        #expect(note.meetingVoiceSamples == nil)
+    }
+
+    @Test(arguments: [false,true]) func matchingOneVoiceMergesIDsAndAllowsUndo(manualName: Bool) throws {
+        let app = demoWorkspace()
         defer { app.shutdown() }
         let person = KnownVoice(name: "Casey", vector: [1,0])
         app.knownVoices = [person]
@@ -36,7 +83,7 @@ import Testing
         #expect(after.recap.items.first?.owner == a && after.recap.items.first?.body == "[[\(a)]]")
         #expect(after.previousRecap == after.recap && after.recap.overview == "[[\(a)]]")
         #expect(after.canUndoRegroup && !after.hasRepeatedVoiceHints)
-        if manualName { #expect(after.confirmedVoiceExamples == [note.utterances[0].id]) }
+        #expect(after.confirmedVoiceExamples == note.confirmedVoiceExamples)
         #expect(!after.export(.json).contains(person.id.uuidString))
         #expect(app.knownVoices == [person])
         app.restoreTranscript(note.id)
@@ -65,8 +112,7 @@ import Testing
     }
 
     @Test func incompleteReviewProtectsDisputedGroupAndWorkflowKeepsExistingUndo() throws {
-        let app = Workspace(demo: true)
-        app.bootstrap()
+        let app = demoWorkspace()
         defer { app.shutdown() }
         let contact = KnownVoice(name: "New", vector: [1,0])
         let alternative = KnownVoice(name: "Alternative", vector: [0,1])
@@ -176,8 +222,7 @@ import Testing
 
     @Test(arguments: [false, true])
     func shortTurnMergesOnSaveAndKeepsReferences(hasExplicitAnchor: Bool) throws {
-        let app = Workspace(demo: true)
-        app.bootstrap()
+        let app = demoWorkspace()
         defer { app.shutdown() }
         var note = Meeting(title: "Review", origin: .room)
         note.tracks = [.microphone]
@@ -212,7 +257,8 @@ import Testing
         #expect(saved.utterances.map(\.speaker) == [target, target])
         #expect(saved.utterances.map(\.id) == [short.id, long.id])
         #expect(saved.utterances.map(\.text) == ["Short", "Long"])
-        #expect(saved.confirmedVoiceExamples == [long.id, short.id])
+        let expected: Set<UUID> = hasExplicitAnchor ? [long.id, short.id] : [short.id]
+        #expect(saved.confirmedVoiceExamples == expected)
         #expect(saved.recap.items.first?.owner == target && saved.previousRecap?.items.first?.owner == target)
         #expect(saved.recap.items.first?.citation == short.id)
         #expect(saved.render(saved.recap.overview) == "Owner 林一")
@@ -222,8 +268,7 @@ import Testing
     }
 
     @Test func staleTargetIsRejectedAndKeepingSeparatePersists() throws {
-        let app = Workspace(demo: true)
-        app.bootstrap()
+        let app = demoWorkspace()
         defer { app.shutdown() }
         var note = Meeting(title: "Review", origin: .room)
         note.addSpeaker()

@@ -50,6 +50,7 @@ struct SpeakerSheet: View {
     private let savedSamples: Set<UUID>
     @State private var useMeetingVoice: Bool
     @State private var selectedSamples: Set<UUID>
+    @State private var sampleTarget: String?
     @State private var listening: UUID?
     private var showMeetingVoice: Bool {
         !meetingOptions.isEmpty && !remember && !learn && !preparing && app.canUseMeetingVoices(note)
@@ -64,6 +65,7 @@ struct SpeakerSheet: View {
     }
 
     private func choose(_ label: String, person: UUID? = nil) {
+        sampleTarget = nil
         name = label
         selectedPerson = person
         selection.update(label, for: speaker, in: note, directory: app.knownVoices)
@@ -90,7 +92,7 @@ struct SpeakerSheet: View {
     private var action: String {
         if speaker.isNoise { return String(localized: "Restore as speaker") }
         if merge != nil { return String(localized: "Merge…") }
-        if useMeetingVoice { return sameNameTarget == nil ? String(localized: "Save and match") : String(localized: "Merge and match") }
+        if useMeetingVoice { return String(localized: "Save and match") }
         return sameNameTarget == nil ? String(localized: "Save") : String(localized: "Save and merge")
     }
     @State private var preview = Playback()
@@ -209,7 +211,7 @@ struct SpeakerSheet: View {
                     }.fixedSize()
                 }
                 if showMeetingVoice {
-                    Toggle(String(localized: "Use this voice to find other turns in this meeting"), isOn: $useMeetingVoice)
+                    Toggle(String(localized: "Check the entire meeting with all selected voices"), isOn: $useMeetingVoice)
                         .toggleStyle(.checkbox)
                 }
                 if useMeetingVoice {
@@ -221,10 +223,18 @@ struct SpeakerSheet: View {
             }
             if !speaker.isNoise && note.speakers.contains(where: { $0.id != speaker.id && !$0.isNoise }) {
                 Divider()
-                Picker(sameNameTarget == nil ? String(localized: "Same person as") : String(localized: "Matching speaker"),
-                       selection: Binding(get: { merge ?? sameNameTarget?.id }, set: { selection.select($0, for: name) })) {
-                    Text(String(localized: "Keep separate")).tag(String?.none)
-                    ForEach(note.speakers.filter { $0.id != speaker.id && !$0.isNoise }) { person in
+                Picker(useMeetingVoice ? String(localized: "Assign selected samples to") :
+                        sameNameTarget == nil ? String(localized: "Same person as") : String(localized: "Matching speaker"),
+                       selection: Binding(get: { (useMeetingVoice ? sampleTarget : merge) ?? sameNameTarget?.id }, set: { id in
+                           if useMeetingVoice {
+                               sampleTarget = id
+                               selection.select(nil, for: name)
+                           } else {
+                               selection.select(id, for: name)
+                           }
+                       })) {
+                    Text(useMeetingVoice ? String(localized: "Current speaker") : String(localized: "Keep separate")).tag(String?.none)
+                    ForEach(note.speakers.filter { $0.id != speaker.id && !$0.isNoise && !(useMeetingVoice && $0.isMe) }) { person in
                         Text(mergeLabels[person.id] ?? person.label).tag(Optional(person.id))
                     }
                 }
@@ -314,14 +324,10 @@ struct SpeakerSheet: View {
                 let affected = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
                 app.change(note.id) { $0.mergeSpeaker(speaker.id, into: merge) }
                 if app.meeting(note.id)?.speaker(speaker.id) == nil {
-                    if useMeetingVoice {
-                        app.selectMeetingVoices(note.id, samples: selectedSamples, replacing: savedSamples, targets: [merge])
-                    } else {
-                        if !savedSamples.isEmpty && showMeetingVoice {
-                            app.selectMeetingVoices(note.id, samples: [], replacing: savedSamples, targets: [])
-                        }
-                        app.retireLearning(in: note.id, lines: affected, name: note.speaker(merge)?.name)
+                    if !savedSamples.isEmpty && showMeetingVoice {
+                        app.selectMeetingVoices(note.id, samples: [], replacing: savedSamples, targets: [])
                     }
+                    app.retireLearning(in: note.id, lines: affected, name: note.speaker(merge)?.name)
                 }
                 app.vectors[note.id]?[speaker.id] = nil
                 app.vectors[note.id]?[merge] = nil
@@ -386,6 +392,13 @@ struct SpeakerSheet: View {
         do {
             if useMeetingVoice || !savedSamples.isEmpty && showMeetingVoice {
                 try app.validateSpeaker(speaker, in: note, name: name, mergingInto: target)
+                if useMeetingVoice, let owner = sampleTarget ?? target?.id {
+                    guard app.meeting(note.id) == note else { throw Workspace.WorkflowError.edited }
+                    app.selectMeetingVoices(note.id, samples: selectedSamples, replacing: savedSamples,
+                                            targets: [owner], assigningFrom: speaker.id)
+                    app.sheet = nil
+                    return
+                }
                 if name.trimmed != speaker.name || target != nil {
                     let selected = meetingOptions.first { selectedSamples.contains($0.id) }
                     try app.confirmSpeaker(speaker, in: note, name: name, mergingInto: target,

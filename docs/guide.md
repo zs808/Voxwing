@@ -72,9 +72,11 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 ### Find a speaker within one recording
 
-Open a speaker above the transcript or next to a turn. Check **Use this voice to find other turns in this meeting**. Listen to the excerpts, select the ones you recognize, then save. You can also edit a single turn, choose the right speaker and check **Use this turn to match the selected speaker in this meeting**. One participant is enough. The local CAM++ and ERes2NetV2 models must be installed under **Settings → Voices**.
+Open a speaker above the transcript or next to a turn. Enable **Check the entire meeting with all selected voices**. Listen to the excerpts and save only those you recognize. Use **Assign selected samples to** to identify the voice as an existing speaker. Only the checked excerpts get that assignment immediately. You can also edit a single turn, choose the right speaker and enable **Add this sample and check all speakers in this meeting**. One participant is enough. Install the local CAM++ and ERes2NetV2 models under **Settings → Voices**.
 
-**More → Regroup by voice → This meeting** lets you check several speakers or remove their samples. Each checked speaker uses the excerpts you picked, or the displayed excerpt for a new selection. The app skips overlapping speech and needs at least 1.5 seconds of solo audio. It moves only clear matches in unnamed groups, leaving names, manual edits, confirmed examples and noise alone. Use **Restore version before regrouping** to undo the automatic moves. Unchecking a speaker removes their sample selection and keeps previous matches.
+**More → Regroup by voice → This meeting** lets you select several speakers or remove their samples. Pick at least 1.5 seconds of solo speech per sample. Each time you add a voice, Voxwing compares eligible turns throughout the recording against everyone selected for this meeting. This includes named groups and the groups that supplied the samples. A turn can move in either direction when both models confidently agree.
+
+Confirmed examples and manually edited turns stay in place. Voxwing skips noise, overlapping speech, the dedicated local speaker and turns with less than 0.8 seconds of usable solo audio. Short turns under 1.5 seconds need stronger evidence. Use **Restore previous version** in the transcript to undo the last automatic changes and keep your selected samples. Removing a sample alone keeps previous matches.
 
 Only selected turn IDs are saved with the meeting. The feature cache is local to the open meeting and cleared on navigation or lock. Automatically matched turns do not become samples. This mode does not add anything to voice contacts or send audio to a provider.
 

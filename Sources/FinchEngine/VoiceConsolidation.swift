@@ -83,23 +83,16 @@ extension Meeting {
         return merges
     }
 
-    /// A real merge keeps phrase IDs, time, citations and text intact. Keep
-    /// the implicit example of a previously named speaker before its longest
-    /// turn can change. The caller controls the single transcript undo slot.
+    /// Merging a suggestion never creates an artificial confirmation.
     public mutating func consolidateVoices(_ merges: [String: String], directory: [KnownVoice]) {
         guard !merges.isEmpty else { return }
         let targets = Set(merges.values)
-        let examples = speakerExamples
-        let protected = Set(utterances.compactMap { confirmedVoiceExamples?.contains($0.id) == true ? $0.speaker : nil })
         let index = VoiceIdentityIndex(directory)
         for i in speakers.indices where targets.contains(speakers[i].id) {
             let speaker = speakers[i]
             if let contact = index.suggested(speaker) {
                 speakers[i].suggestedVoiceID = contact.id
                 speakers[i].suggestedName = index.unique(contact.name) == nil ? contact.displayName : contact.name
-            } else if !speaker.name.isEmpty, !protected.contains(speaker.id), let anchor = examples[speaker.id] {
-                if confirmedVoiceExamples == nil { confirmedVoiceExamples = [] }
-                confirmedVoiceExamples?.insert(anchor.id)
             }
         }
         // mergeSpeaker updates both current and previous recaps and owners.

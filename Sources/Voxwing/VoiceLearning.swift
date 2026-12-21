@@ -72,8 +72,7 @@ extension Workspace {
                         learn contact: KnownVoice? = nil, mergingInto target: Speaker? = nil,
                         preview: UUID? = nil, meetingOnly: Bool = false) throws {
         try validateSpeaker(speaker, in: note, name: name, mergingInto: target)
-        let examples = note.speakerExamples
-        let example = preview ?? examples[speaker.id]?.id
+        let example = preview ?? note.speakerExamples[speaker.id]?.id
         if let preview, !note.utterances.contains(where: { $0.id == preview && $0.speaker == speaker.id }) {
             throw WorkflowError.edited
         }
@@ -81,15 +80,6 @@ extension Workspace {
         let survivor = target?.id ?? speaker.id
         change(note.id) { meeting in
             if let target {
-                // Legacy named groups relied on their longest sample as an
-                // implicit anchor until the first explicit confirmation.
-                if !meeting.tracks.isEmpty, let prior = examples[target.id],
-                   !meeting.utterances.contains(where: {
-                       $0.speaker == target.id && meeting.confirmedVoiceExamples?.contains($0.id) == true
-                   }) {
-                    if meeting.confirmedVoiceExamples == nil { meeting.confirmedVoiceExamples = [] }
-                    meeting.confirmedVoiceExamples?.insert(prior.id)
-                }
                 meeting.mergeSpeaker(speaker.id, into: target.id)
             } else {
                 meeting.rename(speaker.id, to: name)

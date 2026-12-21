@@ -19,6 +19,11 @@ struct VoiceRegroupingTests {
         #expect(MeetingVoiceIndex.match(Pair(first: [1,1], second: [1,1]), bank: both) == nil)
         #expect(MeetingVoiceIndex.match(x, bank: ["p1":[x], "p2":[x]]) == nil)
         #expect(MeetingVoiceIndex.match(y, bank: both) == "p2")
+        #expect(MeetingVoiceIndex.match(y, bank: both, duration: 0.79) == nil)
+        #expect(MeetingVoiceIndex.match(y, bank: both, duration: 0.8) == "p2")
+        let marginal = Pair(first: [0.57,0.82], second: [1,0])
+        #expect(MeetingVoiceIndex.match(marginal, bank: one, duration: 1.49) == nil)
+        #expect(MeetingVoiceIndex.match(marginal, bank: one, duration: 1.5) == "p1")
     }
 
     @Test func meetingSamplesAreExplicitLocalAndRestoredWithTheirTranscript() throws {
@@ -67,12 +72,37 @@ struct VoiceRegroupingTests {
         var revised = result.meeting
         revised.replaceMeetingSamples([second,moved], replacing: [first])
         revised.restoreTranscript()
-        #expect(revised.meetingVoiceSamples == [second])
+        #expect(revised.meetingVoiceSamples == [second,moved])
+        #expect(revised.utterances[1].speaker == "p1")
         #expect(revised.speakers == note.speakers)
         var cleared = result.meeting
         cleared.replaceMeetingSamples([], replacing: [first])
         cleared.restoreTranscript()
         #expect(cleared.meetingVoiceSamples == nil)
+    }
+
+    @Test func undoKeepsLaterCorrectionsWithoutReusingAnEmptiedSpeakerID() throws {
+        var note = fixture(["A", "B"], count: 6)
+        let rows = note.utterances
+        note.recap.items = [RecapItem(kind: .action, body: "Task", owner: "p2", citation: rows[1].id)]
+        note.previousRecap = note.recap
+        var prepared = note
+        prepared.saveBeforeRegroup()
+        let result = VoiceRegrouping.finish(note, prepared: prepared,
+            targets: [rows[1].id:"p1", rows[3].id:"p1", rows[5].id:"p1"], protected: [], meetingOnly: true)
+        var revised = result.meeting
+        let added = revised.addSpeaker(name: "C")
+        #expect(added != "p2")
+        revised.reassign(rows[1].id, to: added)
+        revised.utterances[1].text = "Correction"
+        revised.utterances[3].reviewedSpeaker = "p1"
+        #expect(revised.speakerChanges != nil)
+        revised.restoreTranscript()
+        #expect(revised.utterances.map(\.speaker) == ["p1",added,"p1","p1","p1","p2"])
+        #expect(revised.speaker(added)?.name == "C" && revised.speaker("p2")?.name == "B")
+        #expect(revised.utterances[1].text == "Correction" && revised.utterances[1].edited)
+        #expect(revised.utterances[3].reviewedSpeaker == "p1")
+        #expect(revised.recap.items.first?.owner == added && revised.previousRecap == revised.recap)
     }
 
     private func fixture(_ labels: [String], count: Int) -> Meeting {
@@ -231,7 +261,8 @@ struct VoiceRegroupingTests {
         contact.corrections = [.init(source: note.id, lines: [lines[3].id], vector: [1,0])]
         note.utterances[1].reviewedSpeaker = "p1"
         let protected = VoiceRegrouping.protectedLines(note, directory: [contact])
-        #expect(protected == Set(lines.prefix(4).map(\.id)))
+        #expect(protected == [lines[0].id, lines[1].id, lines[3].id])
+        #expect(!protected.contains(lines[2].id)) // Longest in a named group, never confirmed.
         note.confirmedVoiceExamples = [lines[1].id]
         let prefix = fixture(["B"], count: 2)
         note.startedAt = prefix.startedAt.addingTimeInterval(40)

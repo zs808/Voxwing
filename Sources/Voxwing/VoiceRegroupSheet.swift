@@ -77,7 +77,7 @@ struct VoiceRegroupSheet: View {
             }
             if thisMeeting { meetingPicker } else { directoryPicker }
             VStack(alignment: .leading, spacing: 5) {
-                Hint(thisMeeting ? String(localized: "Only clear matches from unnamed groups move. Unchecking removes local samples, not previous matches.")
+                Hint(thisMeeting ? String(localized: "Check all groups, including named speakers. Move only confident matches and keep confirmed samples and manual edits in place.")
                      : String(localized: "Split mixed speakers and combine matching turns. Confirmed examples, uncertain turns, text and timestamps stay in place."))
                 Hint(note.previousTranscript == nil
                      ? String(localized: "Undo from the transcript or More. Your voice contacts stay unchanged.")

@@ -341,7 +341,9 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     /// Keep a stable token per voice so corrections never rewrite unrelated text.
     @discardableResult
     public mutating func addSpeaker(name: String = "", isMe: Bool = false) -> String {
-        let n = (speakers.map(\.color).max() ?? -1) + 1
+        // A removed group may come back on undo alongside a new manual speaker.
+        let reserved = canUndoRegroup ? previousTranscript?.speakers.map(\.color).max() : nil
+        let n = max(speakers.map(\.color).max() ?? -1, reserved ?? -1) + 1
         let id = "p\(n + 1)"
         speakers.append(Speaker(id: id, name: name.trimmed, color: n, isMe: isMe))
         return id
@@ -394,7 +396,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         var first: Utterance?
         var count = 0
         for (prior, current) in zip(old.utterances, utterances) {
-            guard prior.id == current.id, prior.text == current.text,
+            guard prior.id == current.id, prior.text == current.text || (canUndoRegroup && current.edited),
                   prior.start == current.start, prior.end == current.end else { return nil }
             if prior.speaker != current.speaker {
                 if first == nil { first = current }
@@ -417,6 +419,10 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         }
         replace(&recap)
         if previousRecap != nil { replace(&previousRecap!) }
+        if new.isMe, meetingVoiceSamples != nil {
+            let removed = Set(utterances.lazy.filter { $0.speaker == source }.map(\.id))
+            replaceMeetingSamples([], replacing: removed)
+        }
         for index in utterances.indices where utterances[index].speaker == source {
             if utterances[index].reviewedSpeaker == source { utterances[index].reviewedSpeaker = destination }
             utterances[index].speaker = destination
@@ -523,14 +529,6 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         ids.subtract(old)
         ids.formUnion(selected)
         meetingVoiceSamples = ids.isEmpty ? nil : ids
-        // Undo targets automatic moves only. Preserve later sample decisions
-        // when an utterance still belongs to the same speaker in both versions.
-        guard canUndoRegroup, let previous = previousTranscript else { return }
-        let owners = utterances.reduce(into: [UUID: String]()) { map, line in
-            if ids.contains(line.id) { map[line.id] = line.speaker }
-        }
-        let kept = Set(previous.utterances.compactMap { owners[$0.id] == $0.speaker ? $0.id : nil })
-        previousTranscript?.meetingVoiceSamples = kept.isEmpty ? nil : kept
     }
 
     public mutating func saveBeforeRegroup() {
@@ -541,7 +539,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public mutating func restoreTranscript() {
         guard let old = previousTranscript else { return }
         voiceChecks = old.regroup?.checks
-        previousTranscript = revision
+        let latest = revision
+        previousTranscript = latest
         previousTranscript?.speakerBreakdown = old.speakerBreakdown
         speakers = old.speakers
         utterances = old.utterances
@@ -552,10 +551,40 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         previousRecapTitle = old.previousRecapTitle
         transcriptComplete = old.complete
         splitSuggestion = old.regroup?.split
+        if old.regroup != nil { keepManualDecisions(from: latest) }
         if var edit = recordingEdit, let missing = old.missingPieces, missing.count == edit.pieces.count {
             for index in edit.pieces.indices { edit.pieces[index].needsText = missing[index] }
             recordingEdit = edit
         }
+    }
+
+    /// A second pass with no changes keeps the old undo slot. A user may
+    /// since have confirmed a moved turn, edited text or added a speaker.
+    /// Replay those decisions only for regrouping, never for retranscription.
+    private mutating func keepManualDecisions(from latest: TranscriptRevision) {
+        let samples = latest.meetingVoiceSamples ?? []
+        let confirmed = latest.confirmedVoiceExamples ?? []
+        let manual = latest.utterances.filter {
+            $0.edited || $0.reviewedSpeaker == $0.speaker || samples.contains($0.id) || confirmed.contains($0.id)
+        }
+        let owners = Set(manual.map(\.speaker))
+        for person in latest.speakers where owners.contains(person.id) {
+            if let i = speakers.firstIndex(where: { $0.id == person.id }) {
+                if speakers[i].name != person.name { speakers[i] = person }
+            } else {
+                speakers.append(person)
+            }
+        }
+        let byID = Dictionary(manual.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for i in utterances.indices {
+            let prior = utterances[i]
+            guard let line = byID[prior.id], line != prior else { continue }
+            if line.speaker != prior.speaker { reassign(line.id, to: line.speaker) }
+            utterances[i] = line
+            voiceChecks?.removeAll { $0.id == line.id }
+        }
+        confirmedVoiceExamples = latest.confirmedVoiceExamples
+        meetingVoiceSamples = latest.meetingVoiceSamples
     }
 
     private var revision: TranscriptRevision {

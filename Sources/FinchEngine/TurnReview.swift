@@ -34,6 +34,15 @@ public struct TurnReview: Sendable {
         return check.id == match.id && check.score >= 0.38 && check.gap >= 0.10
     }
 
+    // Both meeting and directory matching require a wider lead for short speech.
+    static func strongShortPrimary(_ score: Float, gap: Float) -> Bool {
+        score >= 0.60 && gap >= 0.16
+    }
+
+    static func strongShortVerifier(_ score: Float, gap: Float) -> Bool {
+        score >= 0.52 && gap >= 0.14
+    }
+
     /// Keep only a contiguous solo interval. Explicit overlaps, noise, manual
     /// single-line edits and locally isolated microphone self tracks stay untouched.
     static func probes(_ note: Meeting, track: AudioTrack) -> [Probe] {
@@ -163,14 +172,14 @@ public struct TurnReview: Sendable {
         let bank = try profiles(roster, primary: primary, verifier: verifier)
         guard bank.count == roster.count else { throw VoiceRegrouping.Failure.audio }
         let protected = VoiceRegrouping.protectedLines(note, directory: directory, timelines: timelines)
-        let available = note.tracks.flatMap { Self.probes(note, track: $0) }
+        let probes = note.tracks.flatMap { Self.probes(note, track: $0) }
             .filter { $0.length >= 0.8 && !protected.contains($0.line.id) }
-        let longCounts = available.reduce(into: [String: Int]()) { counts, probe in
+        let longCounts = probes.reduce(into: [String: Int]()) { counts, probe in
             if probe.length >= 1.5 { counts[probe.line.speaker, default: 0] += 1 }
         }
         let eligible = Set(note.speakers.filter { $0.canAlignByVoice && longCounts[$0.id, default: 0] >= 2 }.map(\.id))
-        let probes = available.filter { $0.length >= 1.5 || eligible.contains($0.line.speaker) }
         var verified: [UUID: UUID] = [:]
+        var shortMatches: [UUID: UUID] = [:]
         var candidates: [UUID: UUID] = [:]
         var index = 0
         for track in note.tracks {
@@ -191,19 +200,24 @@ public struct TurnReview: Sendable {
                 let first = scores(vector, against: bank, verify: false)
                 guard first.count == roster.count, let hit = best(first) else { continue }
                 let strict = challenge(hit, duration: probe.length, against: nil)
+                let short = probe.length < 1.5 && strongShortPrimary(hit.score, gap: hit.gap)
                 let supporting = eligible.contains(probe.line.speaker) && candidate(hit)
-                guard strict || supporting, let second = verifier.embedding(pcm) else { continue }
+                guard strict || short || supporting, let second = verifier.embedding(pcm) else { continue }
                 let verifiedScores = scores(second, against: bank, verify: true)
                 guard verifiedScores.count == roster.count, let check = best(verifiedScores) else { continue }
                 if strict && agrees(hit, check) {
                     verified[probe.line.id] = hit.id
+                } else if short && hit.id == check.id && strongShortVerifier(check.score, gap: check.gap) {
+                    shortMatches[probe.line.id] = hit.id
                 } else if supporting && corroborated(hit, check, length: probe.length) {
                     candidates[probe.line.id] = hit.id
                 }
             }
         }
         try Task.checkCancellation()
-        let matches = withGroupSupport(note, directory: directory, strict: verified, candidates: candidates)
+        // Short turns may match independently but never vote for other turns.
+        var matches = withGroupSupport(note, directory: directory, strict: verified, candidates: candidates)
+        matches.merge(shortMatches) { _, short in short }
         return VoiceRegrouping.apply(to: note, directory: directory, selected: selected,
                                      verified: matches, protected: protected)
     }

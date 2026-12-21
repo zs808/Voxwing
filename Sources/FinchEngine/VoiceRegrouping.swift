@@ -76,15 +76,10 @@ public struct VoiceRegrouping: Sendable {
                 if let item = correction.evidence { protect(item) }
             }
         }
-        let examples = note.speakerExamples
-        let reviewed = Set(note.utterances.compactMap { note.confirmedVoiceExamples?.contains($0.id) == true ? $0.speaker : nil })
+        // A display name or the longest turn alone is not evidence of a
+        // human decision about a specific utterance.
         ids.formUnion(note.confirmedVoiceExamples ?? [])
         ids.formUnion(note.meetingVoiceSamples ?? [])
-        // Older confirmations didn't store the preview ID. Keep the same
-        // representative the naming popover would play for those groups.
-        for person in note.speakers where !person.name.isEmpty && !reviewed.contains(person.id) {
-            if let example = examples[person.id] { ids.insert(example.id) }
-        }
         var locked = Set<UUID>()
         for line in note.utterances {
             if ids.contains(line.id) || line.edited || line.reviewedSpeaker == line.speaker ||

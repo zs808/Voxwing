@@ -278,6 +278,7 @@ import Testing
         note.utterances[3].overlap = true
         note.confirmedVoiceExamples = [note.utterances[6].id]
         note.utterances[7].reviewedSpeaker = unknown
+        note.voiceChecks = [VoiceCheck(line: note.utterances[4], contact: UUID(), primary: 0.8, verifier: 0.7)]
         note.recap.items = [RecapItem(kind: .action, body: "Test", owner: unknown, citation: note.utterances[1].id)]
         try #require(app.insert(note))
         app.destination = .meeting(note.id)
@@ -303,15 +304,17 @@ import Testing
         app.selectMeetingVoices(note.id, samples: selected, replacing: [], targets: [a])
         await app.jobs[note.id]?.value
         let result = try #require(try vault.load().meetings.first)
-        #expect(result.utterances.map(\.speaker) == [a,a,unknown,unknown,other,noise,unknown,unknown])
+        #expect(result.utterances.map(\.speaker) == [a,a,unknown,unknown,a,noise,unknown,unknown])
+        #expect(result.voiceChecks?.isEmpty != false)
         #expect(result.recap.items.first?.owner == a)
         #expect(result.meetingVoiceSamples == selected && result.canUndoRegroup)
-        #expect(app.meetingVoiceCache?.extracted == 2)
+        #expect(app.meetingVoiceCache?.extracted == 3)
         #expect(try vault.loadVoices().isEmpty)
         app.restoreTranscript(note.id)
         let restored = try #require(app.meeting(note.id))
         #expect(restored.utterances == note.utterances && restored.recap == note.recap)
         #expect(restored.meetingVoiceSamples == selected)
+        #expect(restored.voiceChecks == note.voiceChecks)
         app.selectMeetingVoices(note.id, samples: selected, replacing: selected, targets: [a])
         await app.jobs[note.id]?.value
         #expect(app.meetingVoiceCache?.extracted == 0)
@@ -319,6 +322,77 @@ import Testing
         app.destination = .library
         #expect(app.meetingVoiceCache == nil)
         #expect(try SHA256.hash(data: Data(contentsOf: audio)) == hash)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
+                      ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
+    func addingOneVoiceRechecksBothNamedGroupsAndKeepsTheLastUndo() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.installed = [.turnReview]
+        var note = Meeting(title: "Test", origin: .imported)
+        note.localOnly = true
+        note.tracks = [.imported]
+        note.duration = 24
+        let a = note.addSpeaker(name: "A"), b = note.addSpeaker(name: "B")
+        for (i, speaker) in [a,b,a,b,a,b].enumerated() {
+            let start = Double(i * 4)
+            note.utterances.append(Utterance(speaker: speaker, start: start, end: start + 4,
+                                              text: "Line \(i)", track: .imported))
+        }
+        let first = note.utterances[0].id, second = note.utterances[1].id
+        note.meetingVoiceSamples = [first]
+        note.utterances[4].edited = true
+        note.confirmedVoiceExamples = [note.utterances[5].id]
+        note.recap.items = [RecapItem(kind: .action, body: "First", owner: a, citation: note.utterances[2].id),
+                            RecapItem(kind: .action, body: "Second", owner: b, citation: note.utterances[3].id)]
+        note.previousRecap = note.recap
+        try #require(app.insert(note))
+        app.destination = .meeting(note.id)
+        let file = try AudioFiles.writableFile(vault.audio(.imported, for: note.id))
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384))
+        var inputs: [AVAudioFile] = []
+        for name in ["Samantha", "Daniel"] {
+            let url = vault.root.appending(path: "\(name).caf")
+            let text = "Today we will discuss the project budget, the next meeting date and the delivery schedule."
+            try await Self.synthesize(text + " " + text, to: url, voice: name)
+            let input = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+            try #require(input.length >= 64_000)
+            inputs.append(input)
+        }
+        for index in [0,1,1,0,1,0] {
+            let input = inputs[index]
+            input.framePosition = 0
+            var remaining: AVAudioFrameCount = 64_000
+            while remaining > 0 {
+                try input.read(into: pcm, frameCount: min(remaining, pcm.frameCapacity))
+                try #require(pcm.frameLength > 0)
+                try file.write(from: pcm)
+                remaining -= pcm.frameLength
+            }
+        }
+        file.close()
+        app.selectMeetingVoices(note.id, samples: [second], replacing: [], targets: [b])
+        await app.jobs[note.id]?.value
+        let result = try #require(try vault.load().meetings.first)
+        #expect(result.utterances.map(\.speaker) == [a,b,b,a,a,b])
+        #expect(result.utterances.map(\.text) == note.utterances.map(\.text))
+        #expect(result.recap.items.map(\.owner) == [b,a])
+        #expect(result.previousRecap == result.recap)
+        #expect(result.speakerChanges?.changed == 2 && result.canUndoRegroup)
+        #expect(result.meetingVoiceSamples == [first,second])
+        app.selectMeetingVoices(note.id, samples: [second], replacing: [second], targets: [b])
+        await app.jobs[note.id]?.value
+        #expect(app.meetingVoiceCache?.extracted == 0)
+        app.meetings = try vault.load().meetings
+        app.restoreTranscript(note.id)
+        let restored = try #require(try vault.load().meetings.first)
+        #expect(restored.utterances == note.utterances && restored.speakers == note.speakers)
+        #expect(restored.recap == note.recap && restored.previousRecap == note.previousRecap)
+        #expect(restored.meetingVoiceSamples == [first,second])
+        #expect(restored.confirmedVoiceExamples == note.confirmedVoiceExamples)
+        #expect(try vault.loadVoices().isEmpty)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&

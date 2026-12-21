@@ -97,7 +97,7 @@ struct TranscriptView: View {
                                         note.speakers.count.formatted(), changes.before.formatted(), changes.changed.formatted()))
                                 .fontWeight(.medium)
                             if note.canUndoRegroup {
-                                Text(String(localized: "Regrouped locally using voice contacts.")).foregroundStyle(.secondary)
+                                Text(String(localized: "Regrouped locally by voice.")).foregroundStyle(.secondary)
                             } else if let counts = note.speakerBreakdown {
                                 Text(String(format: String(localized: "Voice groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
                                             counts.groups.formatted(), counts.uncertain.formatted(),

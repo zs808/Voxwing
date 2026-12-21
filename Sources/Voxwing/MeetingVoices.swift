@@ -9,15 +9,13 @@ extension Workspace {
 
     /// Save the user's selections independently of inference. Cancellation or
     /// undo of the automatic part must keep the manual name and chosen audio.
-    func selectMeetingVoices(_ id: UUID, samples: Set<UUID>, replacing old: Set<UUID>, targets: Set<String>) {
+    func selectMeetingVoices(_ id: UUID, samples: Set<UUID>, replacing old: Set<UUID>, targets: Set<String>,
+                             assigningFrom origin: String? = nil) {
         guard let current = meeting(id), canUseMeetingVoices(current), !dirty.contains(id), let vault else { return }
-        let allowed = current.meetingVoiceChoices
-        let requested = Set(targets.flatMap { allowed[$0]?.map(\.id) ?? [] })
-        guard samples.isSubset(of: requested), targets.allSatisfy({ speaker in
-            allowed[speaker]?.contains(where: { samples.contains($0.id) }) == true
-        }) else { report(MeetingVoiceIndex.Failure.invalidSample); return }
         var source = current
-        source.replaceMeetingSamples(samples, replacing: old)
+        do {
+            try source.selectVoiceSamples(samples, replacing: old, targets: targets, assigningFrom: origin)
+        } catch { report(error); return }
         let enhanced = preferences.workflow.voicesEnhanced
         let backend = preferences.voiceBackend
         if source != current {
@@ -37,7 +35,7 @@ extension Workspace {
         let contacts = knownVoices
         let timelines = voiceSourceTimelines
         run(id, String(localized: "Matching voices in this meeting")) { [self, source] in
-            let (result, updated) = try await index.classify(source, targets: targets, vault: vault,
+            let (result, updated) = try await index.classify(source, vault: vault,
                 enhanced: enhanced, directory: contacts, timelines: timelines, progress: progress(id))
             try Task.checkCancellation()
             guard !screenLocked, !voiceStorageError, installed.contains(.turnReview), contacts == knownVoices,
@@ -52,6 +50,36 @@ extension Workspace {
             notify(String(format: String(localized: "Moved %@ matching turns in this meeting. Undo in Transcript."),
                           result.changed.formatted()))
         }
+    }
+}
+
+extension Meeting {
+    /// Choosing an existing name while matching confirms the selected clips
+    /// only. A whole-group merge remains a separate, explicit user action.
+    mutating func selectVoiceSamples(_ samples: Set<UUID>, replacing old: Set<UUID>, targets: Set<String>,
+                                     assigningFrom origin: String?) throws {
+        let allowed = meetingVoiceChoices
+        if let origin {
+            guard targets.count == 1, let target = targets.first, target != origin,
+                  let person = speaker(target), !person.isMe, !person.isNoise, !samples.isEmpty,
+                  samples.isSubset(of: Set(allowed[origin]?.map(\.id) ?? [])) else {
+                throw MeetingVoiceIndex.Failure.invalidSample
+            }
+            for id in samples { reassign(id, to: target) }
+            if !utterances.contains(where: { $0.speaker == origin }) {
+                // Retire the empty ID and its recap references. The target's
+                // other turns still need their own independent review.
+                let pending = voiceChecks
+                mergeSpeaker(origin, into: target)
+                voiceChecks = pending
+            }
+        } else {
+            let requested = Set(targets.flatMap { allowed[$0]?.map(\.id) ?? [] })
+            guard samples.isSubset(of: requested), targets.allSatisfy({ speaker in
+                allowed[speaker]?.contains(where: { samples.contains($0.id) }) == true
+            }) else { throw MeetingVoiceIndex.Failure.invalidSample }
+        }
+        replaceMeetingSamples(samples, replacing: old)
     }
 }
 
@@ -118,7 +146,7 @@ struct MeetingSamplePicker: View {
             }
             .frame(height: min(126, CGFloat(options.count * 32 + 6)))
             .background(.background.secondary, in: .rect(cornerRadius: 10))
-            Hint(String(format: String(localized: "%@ selected. Check only voices you recognize. Samples stay in this meeting."),
+            Hint(String(format: String(localized: "%@ selected. Named groups are checked too. Confirmed samples and manual edits stay in place."),
                         samples.count.formatted()))
         }
     }
