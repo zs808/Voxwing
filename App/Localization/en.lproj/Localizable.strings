@@ -65,6 +65,11 @@
 "Ask about the conversation" = "Ask about the conversation";
 "Ask" = "Ask";
 "Assigned to me" = "Assigned to me";
+"Me" = "Me";
+"Set as me" = "Set as me";
+"Unset" = "Unset";
+"Set one contact as yourself. Assigned to me uses saved voice matches and confirmed names, including in past meetings." = "Set one contact as yourself. Assigned to me uses saved voice matches and confirmed names, including in past meetings.";
+"Only the call microphone is recognized. Choose Set as me in Settings → Voices → Voice contacts." = "Only the call microphone is recognized. Choose Set as me in Settings → Voices → Voice contacts.";
 "Audio activity is unavailable. You can still start a recording manually." = "Audio activity is unavailable. You can still start a recording manually.";
 "Audio after recording" = "Audio after recording";
 "Audio and transcript" = "Audio and transcript";

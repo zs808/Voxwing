@@ -16,9 +16,18 @@ extension Meeting {
             guard person.id == check.contact, !person.name.trimmed.isEmpty,
                   let line = utterances.first(where: { $0.id == check.id }),
                   line.speaker == check.speaker, !line.edited, speaker(line.speaker)?.isNoise == false else { return }
-            let matches = speakers.filter { $0.isIndividual && $0.name == person.name }
-            let destination = !ambiguous && matches.count == 1 ? matches[0].id :
-                addSpeaker(name: ambiguous ? person.displayName : person.name)
+            let matches = speakers.filter {
+                guard $0.isIndividual else { return false }
+                if let id = $0.confirmedVoiceID { return id == person.id }
+                return !ambiguous && $0.name == person.name
+            }
+            let destination: String
+            if matches.count == 1 {
+                destination = matches[0].id
+            } else {
+                destination = addSpeaker(name: ambiguous ? person.displayName : person.name)
+                speakers[speakers.count - 1].confirmedVoiceID = person.id
+            }
             reassign(check.id, to: destination)
         } else {
             if let i = utterances.firstIndex(where: { $0.id == check.id && $0.speaker == check.speaker }) {

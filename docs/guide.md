@@ -69,6 +69,10 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 ## Captions and speakers
 
+In **Settings → Voices → Voice contacts**, choose **Set as me** beside your name. **Next steps → Assigned to me** immediately includes past and future tasks owned by that contact. A saved voice match still shows a question mark until confirmed. A confirmed name alone must uniquely identify the contact. An ordinary name suggestion or a mention in the task does not establish ownership. The dedicated call microphone still works without a profile.
+
+Switch contacts or choose **Unset** to change the filter. This leaves original speakers, assignments and recordings intact. If a meeting has no matches or confirmed names, refresh its voice matches or name its speakers first.
+
 - **Settings → Speech** shows which Apple Speech languages are ready. **Enable** can download an Apple language asset after confirmation. Enter names or uncommon terms one per line to help Apple Speech.
 - **Speaker separation** and **Parakeet multilingual** are optional local models for completed recordings. Downloading and enabling are separate actions. Parakeet works on saved audio. Apple Speech or the live provider workflow supplies captions during recording.
 - Local captions distinguish microphone and call audio. Model captions can also label speakers within a clip. A numbered voice reference can link a speaker across clips. Anonymous labels start over with each clip.

@@ -104,6 +104,7 @@ import Testing
         var ambiguous = note
         ambiguous.decide(checks[0], use: person, ambiguous: true)
         #expect(ambiguous.utterances[0].speaker != b && ambiguous.speakers.count == 3)
+        #expect(ambiguous.speakers.last?.confirmedVoiceID == person.id)
         note.decide(checks[0], use: person)
         #expect(note.voiceChecks == [checks[1]])
         #expect(note.utterances.map(\.speaker) == [b,a] && note.utterances.map(\.text) == ["one","two"])
@@ -154,6 +155,134 @@ import Testing
         app.vault = try NotebookVault(directory: home, key: SymmetricKey(size: .bits256))
         app.sessionGate = SessionGate(consoleReady: { true })
         return app
+    }
+
+    @Test func personalContactPersistsSwitchesAndClearsWithoutRewritingMeetingsOrSamples() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        let a = KnownVoice(name: "Alex", vector: [1])
+        let b = KnownVoice(name: "Bob", vector: [2])
+        try vault.saveVoices([a, b])
+        app.knownVoices = try vault.loadVoices()
+        var note = Meeting(title: "Review", origin: .room)
+        let id = note.addSpeaker(name: a.name)
+        note.recap.items = [RecapItem(kind: .action, body: "Plan", owner: id)]
+        app.meetings = [note]
+        try Preferences().save(to: vault)
+        #expect(try Preferences.read(from: vault).personalVoiceID == nil)
+        try app.setPersonalVoice(a.id)
+        #expect(try Preferences.read(from: vault).personalVoiceID == a.id)
+        #expect(note.speakers[0].belongsToMe(app.personalVoice))
+        #expect(throws: (any Error).self) { try app.setPersonalVoice(UUID()) }
+        #expect(app.personalVoice?.id == a.id)
+        try app.setPersonalVoice(b.id)
+        #expect(!note.speakers[0].belongsToMe(app.personalVoice))
+        #expect(try Preferences.read(from: vault).personalVoiceID == b.id)
+        try app.setPersonalVoice(nil)
+        #expect(app.personalVoice == nil)
+        #expect(try Preferences.read(from: vault).personalVoiceID == nil)
+        #expect(try vault.loadVoices() == [a, b])
+        try app.setPersonalVoice(a.id)
+        try app.editVoice(a, name: "Ali", department: "QA")
+        #expect(app.personalVoice?.displayName == "Ali · QA")
+        app.destroy(.voice(a.id))
+        #expect(app.personalVoice == nil)
+        #expect(try Preferences.read(from: vault).personalVoiceID == nil)
+        #expect(app.meetings == [note])
+    }
+
+    @Test func selectingAContactDistinguishesNamesWithoutExposingTheLocalID() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        let a = KnownVoice(name: "Alex", vector: [1])
+        let b = KnownVoice(name: "Alex", vector: [2])
+        app.knownVoices = [a, b]
+        try app.setPersonalVoice(a.id)
+        var note = Meeting(title: "Call", origin: .call)
+        let id = note.addSpeaker()
+        note.speakers[0].suggestVoice(a, similarity: 0.92)
+        app.meetings = [note]
+        try app.confirmSpeaker(note.speakers[0], in: note, name: a.name, selected: a.id)
+        var saved = try #require(app.meeting(note.id))
+        #expect(saved.speakers[0].suggestedVoiceID == nil)
+        #expect(saved.speakers[0].confirmedVoiceID == a.id)
+        #expect(saved.speakers[0].belongsToMe(app.personalVoice))
+        #expect(!saved.export(.json).contains(a.id.uuidString))
+        try app.setPersonalVoice(b.id)
+        #expect(!saved.speakers[0].belongsToMe(app.personalVoice))
+        saved.rename(id, to: "Other")
+        #expect(saved.speakers[0].confirmedVoiceID == nil)
+    }
+
+    @Test func confirmingNewOrDepartmentQualifiedNamesakesPreservesTheirIdentity() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.knownVoices = [KnownVoice(name: "Alex", vector: [1,0])]
+        let id = try #require(try app.enroll(name: "Alex", vector: [0,1], department: "QA"))
+        let person = try #require(app.knownVoices.first { $0.id == id })
+        try app.setPersonalVoice(id)
+        var note = Meeting(title: "Past", origin: .room)
+        note.addSpeaker()
+        note.addSpeaker()
+        note.speakers[1].suggestVoice(person, similarity: nil)
+        note.speakers[1].suggestedName = person.displayName
+        app.meetings = [note]
+        try app.confirmSpeaker(note.speakers[0], in: note, name: person.name, selected: id)
+        try app.confirmSpeaker(note.speakers[1], in: note, name: person.displayName, selected: id)
+        try app.editVoice(person, name: "Taylor", department: "Design")
+        let saved = try #require(app.meeting(note.id))
+        #expect(saved.speakers.map(\.confirmedVoiceID) == [id, id])
+        #expect(saved.speakers.allSatisfy { $0.belongsToMe(app.personalVoice) })
+    }
+
+    @Test func reusingAnOldNameDoesNotMergeTwoConfirmedPeople() throws {
+        let old = KnownVoice(name: "Taylor", vector: [1,0])
+        let new = KnownVoice(name: "Alex", vector: [0,1])
+        var note = Meeting(title: "History", origin: .room)
+        let a = note.addSpeaker()
+        note.rename(a, to: "Alex", voiceID: old.id)
+        let b = note.addSpeaker()
+        note.speakers[1].suggestVoice(new, similarity: nil)
+        note.utterances = [Utterance(speaker: b, start: 0, end: 5, text: "Plan", track: .microphone)]
+        let directory = [old, new]
+        #expect(SpeakerMergeSelection.match("Alex", for: note.speakers[1], in: note, directory: directory) == nil)
+        #expect(note.voiceConsolidation(in: directory).isEmpty)
+        let index = VoiceIdentityIndex(directory)
+        #expect(index.confirmedSpeakers(note.speakers)[old.id]?.first?.id == a)
+        #expect(index.confirmedSpeakers(note.speakers)[new.id] == nil)
+        var joined = Meeting(title: "Joined", origin: .call)
+        let mic = joined.addSpeaker(isMe: true)
+        joined.rename(mic, to: "Alex", voiceID: new.id)
+        note.speakers[0].isMe = true
+        joined.appendTranscript(note, at: 1)
+        #expect(joined.speakers.filter(\.isMe).compactMap(\.confirmedVoiceID) == [new.id, old.id])
+    }
+
+    @Test func adoptingAnOldSuggestionUsesTheCurrentNameOfTheSamePerson() throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var original = KnownVoice(name: "Lee", vector: [1,0])
+        var note = Meeting(title: "History", origin: .room)
+        note.addSpeaker()
+        note.speakers[0].suggestVoice(original, similarity: nil)
+        app.meetings = [note]
+        let speaker = note.speakers[0]
+        original.name = "Alice"
+        let other = KnownVoice(name: "Lee", vector: [0,1])
+        app.knownVoices = [original, other]
+        #expect(VoiceLearning.suggestion(for: speaker, in: [other]) == nil)
+        #expect(throws: (any Error).self) {
+            try app.confirmSpeaker(speaker, in: note, name: "Lee", selected: original.id)
+        }
+        #expect(app.meeting(note.id) == note)
+        let current = try #require(VoiceLearning.suggestion(for: speaker, in: app.knownVoices))
+        #expect(current == "Alice")
+        try app.confirmSpeaker(speaker, in: note, name: current, selected: original.id)
+        #expect(app.meeting(note.id)?.speakers.first?.confirmedVoiceID == original.id)
     }
 
     @Test func embeddingsAloneAreNotPlayable() throws {

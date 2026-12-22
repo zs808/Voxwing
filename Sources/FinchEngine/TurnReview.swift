@@ -272,7 +272,7 @@ public struct TurnReview: Sendable {
             }
             let name = speaker.name.nonEmpty ?? speaker.suggestedName
             var id: UUID?
-            if speaker.voiceSuggestion == true, let contact = speaker.suggestedVoiceID {
+            if let contact = speaker.confirmedVoiceID ?? (speaker.voiceSuggestion == true ? speaker.suggestedVoiceID : nil) {
                 guard bank.contains(where: { $0.id == contact }) else { continue }
                 id = contact
             } else if let name {

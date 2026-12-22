@@ -116,6 +116,9 @@ struct SpeakerButton: View {
                         .foregroundStyle(color)
                     Text(speaker.needsName ? speaker.suggestedName.map { String($0.prefix(14)) + " ?" } ?? speaker.label : speaker.label)
                         .lineLimit(1)
+                    if !speaker.isMe, speaker.belongsToMe(app.personalVoice) {
+                        Text(String(localized: "Me")).foregroundStyle(color)
+                    }
                     if !compact { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary) }
                 }
                 .font(.system(size: compact ? 11 : 12, weight: .semibold))

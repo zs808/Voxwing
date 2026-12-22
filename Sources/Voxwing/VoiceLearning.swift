@@ -24,6 +24,13 @@ extension Array where Element == KnownVoice {
 /// A name can be typed or chosen from the directory. Only a deliberate
 /// selection can disambiguate two people with the same name.
 enum VoiceLearning {
+    /// A saved suggestion can outlive the contact's old name or department.
+    static func suggestion(for speaker: Speaker, in directory: [KnownVoice]) -> String? {
+        guard speaker.voiceSuggestion == true, let id = speaker.suggestedVoiceID else { return speaker.suggestedName }
+        guard let person = directory.first(where: { $0.id == id }) else { return nil }
+        return directory.contains { $0.id != id && $0.name == person.name } ? person.displayName : person.name
+    }
+
     static func contact(named name: String, selected: UUID?, in roster: [KnownVoice]) -> KnownVoice? {
         let matches = roster.filter { $0.name == name.trimmed }
         if let selected { return matches.first { $0.id == selected } }
@@ -78,11 +85,19 @@ extension Workspace {
         }
         let lines = Set(note.utterances.lazy.filter { $0.speaker == speaker.id }.map(\.id))
         let survivor = target?.id ?? speaker.id
+        if let selected {
+            guard let person = knownVoices.first(where: { $0.id == selected }),
+                  person.name.trimmed == name.trimmed || person.displayName.trimmed == name.trimmed,
+                  target?.confirmedVoiceID == nil || target?.confirmedVoiceID == selected else { throw WorkflowError.edited }
+        }
         change(note.id) { meeting in
             if let target {
                 meeting.mergeSpeaker(speaker.id, into: target.id)
+                if let selected, target.name == name.trimmed, target.confirmedVoiceID == nil {
+                    meeting.rename(target.id, to: name, voiceID: selected)
+                }
             } else {
-                meeting.rename(speaker.id, to: name)
+                meeting.rename(speaker.id, to: name, voiceID: selected)
             }
             if !name.trimmed.isEmpty, !note.tracks.isEmpty, let example {
                 if meeting.confirmedVoiceExamples == nil { meeting.confirmedVoiceExamples = [] }

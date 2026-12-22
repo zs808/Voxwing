@@ -111,6 +111,60 @@ struct LibraryListTests {
         #expect(note.citation(plan) == nil)
     }
 
+    @Test func assignedToMeResolvesHistoricalOwnersWithoutChangingTheOriginal() throws {
+        let contact = KnownVoice(name: "林青", vector: [1])
+        let profile = try #require(PersonalVoice(id: contact.id, directory: [contact]))
+        var note = Meeting(title: "Review", origin: .imported)
+        let named = note.addSpeaker(name: contact.name)
+        let voice = note.addSpeaker()
+        note.speakers[1].suggestVoice(contact, similarity: 0.91)
+        let guessed = note.addSpeaker()
+        note.speakers[2].suggestedName = contact.name
+        let line = Utterance(speaker: voice, start: 2, end: 5, text: "Plan", track: .imported)
+        note.utterances = [line]
+        let plan = RecapItem(kind: .action, body: "Plan", owner: voice, citation: line.id)
+        let done = RecapItem(kind: .action, body: "Email", owner: named, done: true)
+        note.recap.items = [plan, done, RecapItem(kind: .action, body: "Ask [[\(named)]]", owner: guessed),
+                            RecapItem(kind: .action, body: contact.name, citation: line.id)]
+        let history = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(note))
+        #expect(FollowUpGroup.matching([history], mine: true).isEmpty)
+        #expect(FollowUpGroup.matching([history], mine: true, profile: profile).flatMap(\.items) == [plan])
+        #expect(FollowUpGroup.matching([history], mine: true, filter: "林", profile: profile).flatMap(\.items) == [plan])
+        #expect(FollowUpGroup.matching([history], completed: true, mine: true, profile: profile).flatMap(\.items) == [done])
+        #expect(history.citation(plan) == line)
+        #expect(history == note)
+        note.archived = true
+        #expect(FollowUpGroup.matching([note], mine: true, profile: profile).isEmpty)
+    }
+
+    @Test func personalVoiceUsesIdentityBeforeNamesAndRejectsAmbiguousHints() throws {
+        var me = KnownVoice(name: "Lee", vector: [1])
+        me.department = "Design"
+        let other = KnownVoice(name: "Lee", vector: [2])
+        let unique = try #require(PersonalVoice(id: me.id, directory: [me]))
+        let both = try #require(PersonalVoice(id: me.id, directory: [me, other]))
+        var person = Speaker(id: "p1", name: "", color: 0)
+        person.suggestVoice(me, similarity: nil)
+        #expect(person.belongsToMe(both))
+        person.suggestedVoiceID = other.id
+        #expect(!person.belongsToMe(unique))
+        person.suggestedVoiceID = nil
+        #expect(person.belongsToMe(unique))
+        #expect(!person.belongsToMe(both))
+        person.name = " Lee "
+        #expect(person.belongsToMe(unique))
+        #expect(!person.belongsToMe(both))
+        person.name = me.displayName
+        #expect(person.belongsToMe(both))
+        person.isNoise = true
+        #expect(!person.belongsToMe(both))
+        person.isMixed = true
+        #expect(!person.belongsToMe(both))
+        let mic = Speaker(id: "mic", name: "", color: 1, isMe: true)
+        #expect(mic.belongsToMe(nil))
+        #expect(mic.belongsToMe(both))
+    }
+
     @Test func transcriptSearchCombinesWordsAndNamesWithSpeakerFilter() {
         var note = Meeting(title: "Review", origin: .imported)
         let lee = note.addSpeaker(name: "Lee")

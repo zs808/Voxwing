@@ -151,6 +151,7 @@ struct Preferences: Codable, Equatable {
     var parakeet = false
     var speakerSeparation = false
     var matchVoices = false
+    var personalVoiceID: UUID?
     private var reviewTurns: Bool?
     private var reviewBackend: TurnBackend?
     var voiceBackend: TurnBackend {

@@ -12,9 +12,11 @@ struct SpeakerMergeSelection {
     static func match(_ name: String, for source: Speaker, in note: Meeting, directory: [KnownVoice]) -> Speaker? {
         guard let key = name.nonEmpty, key != source.name.trimmed, source.isIndividual, !source.isMe else { return nil }
         let matches = note.speakers.filter { $0.id != source.id && $0.isIndividual && $0.name.trimmed == key }
-        guard matches.count == 1, !matches[0].isMe,
-              directory.lazy.filter({ $0.name.trimmed == key }).prefix(2).count < 2 else { return nil }
-        return matches[0]
+        guard matches.count == 1, let target = matches.first, !target.isMe else { return nil }
+        let people = directory.filter { $0.name.trimmed == key || $0.displayName.trimmed == key }
+        guard people.count < 2 else { return nil }
+        if let id = target.confirmedVoiceID, people.first?.id != id { return nil }
+        return target
     }
 
     /// Creating a second contact with this name expresses a different identity.
@@ -186,7 +188,7 @@ struct SpeakerSheet: View {
                 }
                 Hint(String(localized: "Marked noise is hidden from speakers and text recaps. The recording and transcript are preserved."))
             } else if merge == nil {
-                if contact == nil, let guess = speaker.suggestedName {
+                if contact == nil, let guess = VoiceLearning.suggestion(for: speaker, in: app.knownVoices) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(String(format: String(localized: "Could this be %@?"), "\(guess)")).font(.headline)
@@ -195,7 +197,9 @@ struct SpeakerSheet: View {
                             }
                         }
                         Spacer()
-                        Button(String(localized: "Use name")) { choose(guess) }.buttonStyle(.glass)
+                        Button(String(localized: "Use name")) {
+                            choose(guess, person: speaker.voiceSuggestion == true ? speaker.suggestedVoiceID : nil)
+                        }.buttonStyle(.glass)
                     }
                 }
                 TextField(speaker.isMe ? String(localized: "You") : String(localized: "Speaker name"),
@@ -387,6 +391,7 @@ struct SpeakerSheet: View {
 
     private func save() {
         let target = sameNameTarget
+        var chosen = remember ? contact : selectedPerson
         if remember {
             guard let vector, !app.screenLocked else { return }
             do {
@@ -399,8 +404,8 @@ struct SpeakerSheet: View {
                     audio = try AudioFiles.reference(note, track: sample.track, vault: vault, enhanced: evidence?.enhanced ?? false,
                                                            start: sample.start, duration: sample.end - sample.start)
                 }
-                try app.enroll(name: String(name.prefix(120)), vector: vector, contact: contact,
-                               department: department, reference: audio, evidence: evidence)
+                chosen = try app.enroll(name: String(name.trimmed.prefix(120)), vector: vector, contact: contact,
+                                        department: department, reference: audio, evidence: evidence) ?? contact
             }
             catch { app.report(error); return }
         }
@@ -414,15 +419,15 @@ struct SpeakerSheet: View {
                     app.sheet = nil
                     return
                 }
-                if name.trimmed != speaker.name || target != nil {
+                if name.trimmed != speaker.name || target != nil || chosen != nil {
                     let selected = meetingOptions.first { selectedSamples.contains($0.id) }
-                    try app.confirmSpeaker(speaker, in: note, name: name, mergingInto: target,
+                    try app.confirmSpeaker(speaker, in: note, name: name, selected: chosen, mergingInto: target,
                                            preview: selected?.id ?? sample?.id, meetingOnly: true)
                 }
                 app.selectMeetingVoices(note.id, samples: useMeetingVoice ? selectedSamples : [],
                     replacing: savedSamples, targets: useMeetingVoice ? [target?.id ?? speaker.id] : [])
             } else {
-                try app.confirmSpeaker(speaker, in: note, name: name, selected: remember ? contact : selectedPerson,
+                try app.confirmSpeaker(speaker, in: note, name: name, selected: chosen,
                                        learn: learn ? learningTarget : nil, mergingInto: target, preview: sample?.id)
             }
         }

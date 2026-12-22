@@ -79,22 +79,61 @@ struct EventRow: View {
     }
 }
 
+/// Resolve at display time so changing "me" never rewrites a recording, an
+/// owner, or the microphone flag used by the audio processing pipeline.
+struct PersonalVoice: Equatable {
+    let id: UUID
+    let displayName: String
+    fileprivate let uniqueNames: Set<String>
+
+    init?(id: UUID?, directory: [KnownVoice]) {
+        guard let id, let person = directory.first(where: { $0.id == id }) else { return nil }
+        self.id = id
+        displayName = person.displayName
+        var names = Set([person.name, person.displayName].compactMap(\.nonEmpty))
+        for other in directory where other.id != id {
+            names.remove(other.name.trimmed)
+            names.remove(other.displayName.trimmed)
+        }
+        uniqueNames = names
+    }
+}
+
+extension Speaker {
+    func belongsToMe(_ profile: PersonalVoice?) -> Bool {
+        guard isIndividual else { return false }
+        guard let profile else { return isMe }
+        if let confirmedVoiceID { return confirmedVoiceID == profile.id }
+        if let name = name.nonEmpty { return profile.uniqueNames.contains(name) }
+        if isMe { return true }
+        guard voiceSuggestion == true else { return false }
+        if let suggestedVoiceID { return suggestedVoiceID == profile.id }
+        // Older voice matches predate contact IDs. Never count ordinary AI name guesses.
+        guard let hint = suggestedName?.nonEmpty else { return false }
+        return profile.uniqueNames.contains(hint)
+    }
+}
+
 struct FollowUpGroup: Identifiable {
     let note: Meeting
     let items: [RecapItem]
     var id: UUID { note.id }
 
     static func matching(_ meetings: [Meeting], completed: Bool = false, mine: Bool = false,
-                         filter: String = "") -> [Self] {
+                         filter: String = "", profile: PersonalVoice? = nil) -> [Self] {
         let query = filter.trimmed
         return meetings.compactMap { note in
             guard !note.archived else { return nil }
             let matchesTitle = query.isEmpty || note.title.localizedStandardContains(query)
             let items = note.recap.items.filter { item in
                 guard item.kind == .action, item.done == completed else { return false }
-                if mine && item.owner.flatMap(note.speaker)?.isMe != true { return false }
+                if !mine && matchesTitle { return true }
+                let owner = item.owner.flatMap(note.speaker)
+                let assignedToMe = owner?.belongsToMe(profile) == true
+                if mine && !assignedToMe { return false }
                 return matchesTitle || item.due.localizedStandardContains(query)
                     || item.owner.map { note.label($0).localizedStandardContains(query) } == true
+                    || (assignedToMe && profile?.displayName.localizedStandardContains(query) == true)
                     || note.render(item.body).localizedStandardContains(query)
             }
             return items.isEmpty ? nil : Self(note: note, items: items)
@@ -110,7 +149,9 @@ struct FollowUps: View {
 
     var body: some View {
         let folded = app.foldedRecordings
-        let groups = FollowUpGroup.matching(app.meetings.filter { !folded.contains($0.id) }, completed: completed, mine: mine, filter: filter)
+        let profile = app.personalVoice
+        let groups = FollowUpGroup.matching(app.meetings.filter { !folded.contains($0.id) }, completed: completed,
+                                            mine: mine, filter: filter, profile: profile)
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text(String(localized: "Next steps")).font(.largeTitle.bold())
@@ -123,7 +164,16 @@ struct FollowUps: View {
             HStack(spacing: 16) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(String(localized: "Filter by person, meeting or task"), text: $filter).textFieldStyle(.plain)
-                Toggle(String(localized: "Assigned to me"), isOn: $mine).toggleStyle(.checkbox)
+                Toggle(isOn: $mine) {
+                    HStack(spacing: 5) {
+                        Text(String(localized: "Assigned to me")).fixedSize()
+                        if let profile {
+                            Text(profile.displayName).lineLimit(1).foregroundStyle(.secondary)
+                                .frame(maxWidth: 135, alignment: .leading)
+                        }
+                    }
+                }.toggleStyle(.checkbox)
+                    .help(profile?.displayName ?? String(localized: "Only the call microphone is recognized. Choose Set as me in Settings → Voices → Voice contacts."))
             }
             Divider()
             RecapList {

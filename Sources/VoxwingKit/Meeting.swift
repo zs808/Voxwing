@@ -23,6 +23,8 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     }
     /// Local directory identity, independent of the displayed name and its question mark.
     public var suggestedVoiceID: UUID?
+    /// An explicit directory selection survives clearing the provisional hint.
+    public var confirmedVoiceID: UUID?
     public var color: Int
     public var isMe: Bool
     // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
@@ -459,10 +461,14 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         return id
     }
 
-    public mutating func rename(_ id: String, to name: String) {
+    public mutating func rename(_ id: String, to name: String, voiceID: UUID? = nil) {
         guard let i = speakers.firstIndex(where: { $0.id == id }) else { return }
         voiceChecks?.removeAll { $0.speaker == id }
-        speakers[i].name = String(name.trimmed.prefix(120))
+        let label = String(name.trimmed.prefix(120))
+        if label != speakers[i].name || voiceID != nil {
+            speakers[i].confirmedVoiceID = label.isEmpty ? nil : voiceID
+        }
+        speakers[i].name = label
         speakers[i].suggestedName = nil
         speakers[i].suggestionReason = nil
         speakers[i].voiceSuggestion = nil

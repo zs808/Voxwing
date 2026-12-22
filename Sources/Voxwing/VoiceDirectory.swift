@@ -120,12 +120,26 @@ struct VoiceDirectory: View {
         if app.knownVoices.isEmpty {
             Hint(String(localized: "There are no saved voices on this Mac."))
         } else {
+            Hint(String(localized: "Set one contact as yourself. Assigned to me uses saved voice matches and confirmed names, including in past meetings."))
             TextField(String(localized: "Search by name or department"), text: $filter)
             ForEach(people) { person in
+                let selected = app.personalVoice?.id == person.id
                 HStack {
-                    Image(systemName: "person.wave.2").foregroundStyle(.tint)
+                    Image(systemName: selected ? "person.crop.circle.badge.checkmark" : "person.wave.2").foregroundStyle(.tint)
                     VStack(alignment: .leading) {
-                        Text(person.displayName).fontWeight(.medium).lineLimit(2)
+                        HStack(spacing: 8) {
+                            Text(person.displayName).fontWeight(.medium).lineLimit(2)
+                            if selected {
+                                Text(String(localized: "Me")).font(.caption.bold()).foregroundStyle(.tint)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12), in: .capsule)
+                            }
+                            Button(selected ? String(localized: "Unset") : String(localized: "Set as me")) {
+                                do { try app.setPersonalVoice(selected ? nil : person.id) }
+                                catch { app.report(error) }
+                            }.buttonStyle(.borderless).font(.caption).fixedSize()
+                                .disabled(app.demo || app.voiceStorageError || app.screenLocked)
+                        }
                         if let info = coverage[person.id] {
                             Text(String(format: String(localized: "Coverage %@/100"), "\(info.score)") + " · " + info.advice)
                                 .font(.caption).foregroundStyle(info.needsReview ? Color.orange : Color.secondary)

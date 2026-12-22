@@ -65,6 +65,11 @@
 "Ask about the conversation" = "就会议内容提问";
 "Ask" = "提问";
 "Assigned to me" = "分配给我";
+"Me" = "本人";
+"Set as me" = "设为本人";
+"Unset" = "取消本人设置";
+"Set one contact as yourself. Assigned to me uses saved voice matches and confirmed names, including in past meetings." = "选一位联系人设为本人。「分配给我」会根据已保存的声纹匹配和已确认的姓名筛选，历史会议也生效。";
+"Only the call microphone is recognized. Choose Set as me in Settings → Voices → Voice contacts." = "当前仅识别通话麦克风。可在「设置 → 声纹 → 声纹通讯录」中选择「设为本人」。";
 "Audio activity is unavailable. You can still start a recording manually." = "无法检测音频活动，仍可手动开始录音。";
 "Audio after recording" = "录音结束后发送音频";
 "Audio and transcript" = "录音和转写稿";

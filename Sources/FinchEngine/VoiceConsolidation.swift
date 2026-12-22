@@ -16,6 +16,18 @@ struct VoiceIdentityIndex {
         return matches.first
     }
 
+    /// A contact may have been renamed since a speaker was confirmed. Never
+    /// reuse their old label as a merge target for a different contact.
+    func confirmedSpeakers(_ speakers: [Speaker]) -> [UUID: [Speaker]] {
+        var groups: [UUID: [Speaker]] = [:]
+        for speaker in speakers where speaker.isIndividual && !speaker.name.trimmed.isEmpty {
+            if let id = speaker.confirmedVoiceID ?? unique(speaker.name)?.id {
+                groups[id, default: []].append(speaker)
+            }
+        }
+        return groups
+    }
+
     func suggested(_ speaker: Speaker, includeLegacy: Bool = true) -> KnownVoice? {
         guard speaker.needsName, speaker.voiceSuggestion == true,
               let hint = speaker.suggestedName?.nonEmpty else { return nil }
@@ -49,16 +61,14 @@ extension Meeting {
                                    timelines: [UUID: RecordingEdit] = [:]) -> [String: String] {
         let index = VoiceIdentityIndex(directory)
         let disputed = Set((voiceChecks ?? []).map(\.speaker))
-        let named = Dictionary(grouping: speakers.filter { $0.isIndividual && !$0.name.trimmed.isEmpty },
-                               by: { $0.name.trimmed })
+        let named = index.confirmedSpeakers(speakers)
         var candidates: [UUID: [String]] = [:]
         var targets: [UUID: String] = [:]
         for speaker in speakers {
             guard !disputed.contains(speaker.id),
                   let person = index.suggested(speaker, includeLegacy: includeLegacy),
                   voiceContactIDs?.contains(person.id) != false else { continue }
-            let key = person.name.trimmed
-            if index.unique(key)?.id == person.id, let existing = named[key] {
+            if let existing = named[person.id] {
                 guard existing.count == 1, let target = existing.first, !target.isMe,
                       !disputed.contains(target.id) else { continue }
                 targets[person.id] = target.id

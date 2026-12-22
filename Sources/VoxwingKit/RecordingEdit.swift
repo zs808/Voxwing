@@ -198,7 +198,7 @@ extension Meeting {
         var mapping: [String: String] = [:]
         for person in other.speakers {
             if person.isMe, person.isIndividual, let me = speakers.first(where: {
-                $0.isMe && $0.isIndividual && $0.name == person.name
+                $0.isMe && $0.isIndividual && $0.name == person.name && $0.confirmedVoiceID == person.confirmedVoiceID
             }) {
                 mapping[person.id] = me.id
                 continue
@@ -211,6 +211,7 @@ extension Meeting {
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion
             speakers[index].suggestedVoiceID = person.suggestedVoiceID
+            speakers[index].confirmedVoiceID = person.confirmedVoiceID
         }
         // Every transcription starts numbering at zero. Allocate fresh IDs for
         // this source, preserving both within-request conflicts and legacy nils.

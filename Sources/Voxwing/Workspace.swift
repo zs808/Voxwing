@@ -70,25 +70,39 @@ struct Notice: Identifiable {
 @MainActor @Observable
 final class Workspace {
     let demo: Bool
-    @ObservationIgnored private var publishingSavedTemplates = false
+    @ObservationIgnored private var publishingSavedPreferences = false
 
     /// Keep an unsuccessful editor draft out of the live workflows. The same
     /// draft can be retried without another edit, or discarded with Cancel.
     func saveTemplates(_ draft: RecapTemplates) throws {
         var updated = preferences
         updated.recapTemplates = draft
+        try commitPreferences(updated)
+    }
+
+    func setPersonalVoice(_ id: UUID?) throws {
+        guard !voiceStorageError, id == nil || knownVoices.contains(where: { $0.id == id }) else {
+            throw WorkflowError.edited
+        }
+        var updated = preferences
+        updated.personalVoiceID = id
+        try commitPreferences(updated)
+    }
+
+    private func commitPreferences(_ updated: Preferences) throws {
         if !demo {
             guard let vault, !screenLocked else { throw WorkflowError.unavailable }
             try updated.save(to: vault)
             settingsPending = false
         }
-        publishingSavedTemplates = true
-        defer { publishingSavedTemplates = false }
+        publishingSavedPreferences = true
+        defer { publishingSavedPreferences = false }
         preferences = updated
     }
 
     var preferences: Preferences {
         didSet {
+            if oldValue.personalVoiceID != preferences.personalVoiceID { refreshPersonalVoice() }
             if let grant = preferences.automaticCallWorkflow, !grant.matches(preferences) {
                 preferences.automaticCallWorkflow = nil
             }
@@ -97,7 +111,7 @@ final class Workspace {
             }
             guard !demo && hasBooted && oldValue != preferences, let vault else { return }
             do {
-                if !publishingSavedTemplates { try preferences.save(to: vault) }
+                if !publishingSavedPreferences { try preferences.save(to: vault) }
                 settingsPending = false
             }
             catch {
@@ -150,8 +164,18 @@ final class Workspace {
     var bannerIcon = "checkmark.circle.fill"
     var launchFailure: String?
     var meetings: [Meeting] = []
+    private(set) var personalVoice: PersonalVoice?
+
+    private func refreshPersonalVoice() {
+        let current = PersonalVoice(id: preferences.personalVoiceID, directory: knownVoices)
+        if current != personalVoice { personalVoice = current }
+    }
+
     var knownVoices: [KnownVoice] = [] {
-        didSet { if !knownVoices.sameEnrollments(as: oldValue) { revokeVoiceRequests() } }
+        didSet {
+            refreshPersonalVoice()
+            if !knownVoices.sameEnrollments(as: oldValue) { revokeVoiceRequests() }
+        }
     }
     @ObservationIgnored var referenceJobs: Set<UUID> = []
     @ObservationIgnored var automaticWorkflowJobs: Set<UUID> = []
@@ -472,17 +496,19 @@ final class Workspace {
         return choices.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    @discardableResult
     func enroll(name: String, vector: [Float], contact: UUID? = nil, department: String = "", reference: Data? = nil,
-                evidence: KnownVoice.Evidence? = nil) throws {
-        guard let vault, !voiceStorageError, !vector.isEmpty, let name = name.nonEmpty else { return }
+                evidence: KnownVoice.Evidence? = nil) throws -> UUID? {
+        guard let vault, !voiceStorageError, !vector.isEmpty, let name = name.nonEmpty else { return nil }
         var updated = knownVoices
         if let contact, !updated.contains(where: { $0.id == contact && $0.name == name }) { throw WorkflowError.edited }
-        guard updated.registerSample(vector, evidence: evidence, reference: reference, owner: contact, name: name,
-                                     department: String(department.trimmed.prefix(80)).nonEmpty) != nil else { return }
+        guard let id = updated.registerSample(vector, evidence: evidence, reference: reference, owner: contact, name: name,
+                                             department: String(department.trimmed.prefix(80)).nonEmpty) else { return nil }
         try vault.saveVoices(updated)
         knownVoices = updated
         preferences.matchVoices = true
         notify(String(format: String(localized: "Saved %@’s voice on this Mac."), "\(name)"))
+        return id
     }
 
     func destroy(_ action: DestructiveAction) {
@@ -514,6 +540,7 @@ final class Workspace {
                 let updated = knownVoices.filter { $0.id != id }
                 try vault.saveVoices(updated)
                 knownVoices = updated
+                if preferences.personalVoiceID == id { try setPersonalVoice(nil) }
             case .model(let model):
                 Task {
                     do {
