@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
             verify_audio(base64.b64decode(user["images"][0], validate=True))
             text = json.dumps(speech)
         else:
-            assert "I can do Friday." in user["content"]
+            assert "2 [short] 00:01 OK." in user["content"] or "2 p2 00:01 I can do Friday." in user["content"]
             text = json.dumps(recap)
         message = {"role": "assistant", "content": text}
         if self.path == "/api/chat":

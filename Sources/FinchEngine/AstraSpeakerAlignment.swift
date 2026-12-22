@@ -125,7 +125,7 @@ private struct VoiceExcerpt {
     static func candidates(in note: Meeting, track: AudioTrack) -> [Self] {
         let lines = note.utterances.filter { $0.track == track }.sorted { $0.start < $1.start }
         let groups = Dictionary(grouping: note.utterances, by: \.speaker)
-        let shorts = note.shortTurnIDs
+        let shorts = note.unconfirmedBriefVoiceIDs
         var clear: [String: [Range<Double>]] = [:]
         var previousEnd = 0.0
         for (i, line) in lines.enumerated() {

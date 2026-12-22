@@ -107,10 +107,35 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     /// reply needs independent evidence before we expose that group's name.
     public enum ShortAttribution: String, Codable, Sendable { case verified, unassigned }
     public var shortAttribution: ShortAttribution?
-    /// A drawn-out acknowledgement needs the same evidence as a brief reply.
-    /// Match the whole line, without normalizing the transcript itself.
+
+    // Compare endpoints so 0.8–2.3 s stays on the 1.5-second boundary.
+    private var briefAudio: Bool { end > start && end < start + 1.5 }
+
+    /// Text length changes attribution in the transcript and recap only.
+    /// A dense transcript does not give the voice models more audio.
+    public var requiresStrongVoiceMatch: Bool {
+        shortAttribution == .unassigned || briefAudio || isStandaloneReply
+    }
+
     public var isShortTurnCandidate: Bool {
-        if (end > start && end - start < 1.5) || shortAttribution == .unassigned { return true }
+        if shortAttribution == .unassigned { return true }
+        if briefAudio {
+            // Count spoken letters and numbers, ignoring punctuation, whitespace
+            // and transcription placeholders. Stop at the third character.
+            let spoken = text.contains("听不清")
+                ? text.replacing(/\[听不清\]|［听不清］|【听不清】/, with: "") : text
+            var count = 0
+            for character in spoken where character.isLetter || character.isNumber {
+                count += 1
+                if count > 2 { break }
+            }
+            if count <= 2 { return true }
+        }
+        return isStandaloneReply
+    }
+
+    /// The vocabulary applies to the entire line, regardless of its duration.
+    private var isStandaloneReply: Bool {
         var words = ""
         for scalar in text.unicodeScalars {
             switch scalar {
@@ -375,13 +400,24 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var shortTurnIDs: Set<UUID> {
+        unconfirmedTurns { line in
+            (!line.edited || line.shortAttribution == .unassigned) && line.isShortTurnCandidate
+        }
+    }
+
+    /// Keep short audio out of group evidence even when its words are
+    /// substantial enough to display the existing speaker.
+    public var unconfirmedBriefVoiceIDs: Set<UUID> {
+        unconfirmedTurns(matching: \.requiresStrongVoiceMatch)
+    }
+
+    private func unconfirmedTurns(matching matches: (Utterance) -> Bool) -> Set<UUID> {
         guard state != .recording, hasSpeechTiming else { return [] }
         let eligible = Set(speakers.lazy.filter { $0.isIndividual && !$0.isMe }.map(\.id))
         return Set(utterances.compactMap { line in
-            guard line.isShortTurnCandidate, eligible.contains(line.speaker),
+            guard matches(line), eligible.contains(line.speaker),
                   confirmedVoiceExamples?.contains(line.id) != true, meetingVoiceSamples?.contains(line.id) != true,
-                  line.reviewedSpeaker != line.speaker, line.shortAttribution != .verified,
-                  !line.edited || line.shortAttribution == .unassigned else { return nil }
+                  line.reviewedSpeaker != line.speaker, line.shortAttribution != .verified else { return nil }
             return line.id
         })
     }
@@ -519,6 +555,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
             if meetingVoiceSamples?.isEmpty == true { meetingVoiceSamples = nil }
         }
         utterances[i].speaker = destination
+        // A text edit alone does not establish a voice reference.
+        utterances[i].reviewedSpeaker = destination
         utterances[i].shortAttribution = nil
         voiceChecks?.removeAll { $0.id == lineID }
         utterances[i].edited = true

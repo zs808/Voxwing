@@ -27,18 +27,22 @@ struct RecapEvidenceTests {
         note.utterances = [
             Utterance(speaker: host, start: 0, end: 2, text: "我发清单，行吗？", track: .microphone),
             Utterance(speaker: inherited, start: 2, end: 3, text: "可以。", track: .microphone),
-            Utterance(speaker: inherited, start: 3, end: 4, text: "我来复核。", track: .microphone)
+            Utterance(speaker: inherited, start: 3, end: 4, text: "我来。", track: .microphone),
+            Utterance(speaker: host, start: 4, end: 4.9, text: "我来复核。", track: .microphone)
         ]
         let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, _ in
             #expect(rules.contains("[short]") && rules.contains("surrounding question"))
             #expect(input.contains("1 p1 00:00") && input.contains("2 [short] 00:02 可以。"))
-            #expect(input.contains("3 [short] 00:03 我来复核。") && !input.contains("p2"))
+            #expect(input.contains("3 [short] 00:03 我来。") && !input.contains("p2"))
+            #expect(input.contains("4 p1 00:04 我来复核。"))
             return #"{"overview":"Follow up","items":[{"kind":"action","body":"Send","line":2,"owner":"p1"},{"kind":"action","body":"Review","line":3,"owner":""}]}"#
         }
         let recap = try await engine.summarize(note, options: .init(mode: .transcript))
         #expect(recap.items.map(\.owner) == [host, nil])
-        #expect(recap.items.map(\.citation) == note.utterances.dropFirst().map(\.id))
-        #expect(LocalExtract.recap(for: note).items.first { $0.citation == note.utterances.last?.id }?.owner == nil)
+        #expect(recap.items.map(\.citation) == note.utterances[1...2].map(\.id))
+        let local = LocalExtract.recap(for: note)
+        #expect(local.items.first { $0.citation == note.utterances[2].id }?.owner == nil)
+        #expect(local.items.first { $0.citation == note.utterances[3].id }?.owner == host)
         #expect(note.utterances[1].speaker == inherited)
     }
 

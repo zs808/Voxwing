@@ -292,7 +292,7 @@ private struct TranscriptLine: View {
                             .background(.quaternary, in: Capsule())
                     }.buttonStyle(.plain)
                         .disabled(app.busy[note.id] != nil)
-                        .help(String(localized: "Brief reply or unclear speech. The model uses context for the recap. Click to assign a speaker."))
+                        .help(String(localized: "Up to two characters in under 1.5 seconds, or a standalone acknowledgement or unclear marker. Click to assign a speaker."))
                 } else {
                     SpeakerButton(note: note, id: line.speaker, app: app, compact: true, line: line.id)
                 }

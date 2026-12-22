@@ -13,7 +13,7 @@ public struct TurnReview: Sendable {
         let line: Utterance
         let range: Range<Double>
         var length: Double { range.upperBound - range.lowerBound }
-        var needsStrongEvidence: Bool { length < 1.5 || line.isShortTurnCandidate }
+        var needsStrongEvidence: Bool { length < 1.5 || line.requiresStrongVoiceMatch }
     }
     struct Hit {
         let id: UUID
@@ -150,7 +150,7 @@ public struct TurnReview: Sendable {
             let votes = lines.compactMap { strict[$0.id] }
             guard votes.count >= 2, let person = votes.first, votes.allSatisfy({ $0 == person }),
                   speaker.suggestedName == nil || index.suggested(speaker)?.id == person else { continue }
-            for line in lines where !line.isShortTurnCandidate && candidates[line.id] == person && strict[line.id] == nil {
+            for line in lines where !line.requiresStrongVoiceMatch && candidates[line.id] == person && strict[line.id] == nil {
                 matches[line.id] = person
             }
         }
@@ -280,7 +280,7 @@ public struct TurnReview: Sendable {
                 guard matches.count == 1, let match = matches.first, bank.contains(where: { $0.id == match.id }) else { continue }
                 id = match.id
             } else if bank.count == roster.count, speaker.needsName,
-                      let hit = representative(rows.filter { !$0.probe.line.isShortTurnCandidate }.map { ($0.probe.length, $0.scores) }),
+                      let hit = representative(rows.filter { !$0.probe.line.requiresStrongVoiceMatch }.map { ($0.probe.length, $0.scores) }),
                       let contact = roster.first(where: { $0.id == hit.id }) {
                 result.speakers[i].suggestVoice(contact, similarity: hit.score)
                 id = hit.id

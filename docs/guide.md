@@ -96,7 +96,9 @@ Mixed turns remain in the transcript. The next AI recap uses the surrounding dis
 
 ### Short turns
 
-In recordings, a reply lasting less than 1.5 seconds appears as **Short turn** unless you confirmed it, it comes from your dedicated microphone channel, or both voice models identified the speaker with strong independent evidence. At 1.5 seconds or longer, this rule also applies when the entire line consists of “哦”, “嗯”, “是的”, “好”, “[听不清]” or a combination of them. Punctuation and repetition are allowed. A sentence like “好，我来跟进” keeps the usual duration rule. Mixed and noise labels keep their existing behavior.
+In recordings, **Short turn** applies when a reply lasts less than 1.5 seconds and contains at most two letters or digits. Each Chinese character counts as one. Spaces, punctuation and the placeholder “[听不清]” do not count. For example, a 0.9-second “供应商” keeps its speaker label.
+
+The same label applies at any duration when the entire line consists of “哦”, “嗯”, “是的”, “好”, “[听不清]” or a combination of them. Punctuation and repetition are allowed. “好，我来跟进” keeps its speaker label. Manual confirmations, your dedicated microphone channel and strong independent voice matches retain their attribution. Mixed and noise labels keep their existing behavior.
 
 The transcript keeps these replies in chronological order. Select **Short turns** to see just these lines, or click a reply's label to assign a speaker. The count shows turns, not people. AI recaps use surrounding dialogue to interpret each reply and retain its citation. This does not rename anyone or add voice samples.
 

@@ -12,7 +12,7 @@ extension Meeting {
     }
 
     var comparisonTracks: [AudioTrack] {
-        let shorts = shortTurnIDs
+        let shorts = unconfirmedBriefVoiceIDs
         let candidates = Set(speakers.filter(\.canAlignByVoice).map(\.id))
         let labels = Dictionary(grouping: utterances, by: \.speaker)
         return tracks.filter { track in
@@ -43,7 +43,7 @@ extension FileTranscriber {
     static func merges(in note: Meeting, track: AudioTrack, analysis: VoiceAnalysis,
                        profiles: [VoiceProfile] = []) -> [String: String] {
         let groups = Dictionary(grouping: note.utterances, by: \.speaker)
-        let shorts = note.shortTurnIDs
+        let shorts = note.unconfirmedBriefVoiceIDs
         var rows: [VoiceLine] = []
         var people: [Int: String] = [:]
         for (index, speaker) in note.speakers.enumerated() {

@@ -7,6 +7,40 @@ import Testing
 
 @MainActor @Suite
 struct SpeakerActivityTests {
+    @Test func shortTurnsRequireBothBoundariesUnlessTheWholeLineMatchesTheVocabulary() {
+        let cases: [(String, Double, Bool)] = [
+            ("可以！", 1.499, true), (" 可以。 ", 1.5, false), ("可以", 1.501, false),
+            ("可， 以？", 0.7, true), ("供应商", 0.9, false), ("好，我来。", 0.6, false),
+            ("OK!", 0.8, true), ("A4", 1.2, true), ("4A组", 0.3, false),
+            ("[听不清]不是", 1.0, true), ("【听不清】没问题", 1.0, false),
+            ("是的，是的！", 4.0, true), ("嗯，嗯，嗯", 1.5, true), ("［听不清］", 4.2, true),
+            ("对对对", 1.0, false), ("好的", 0, false), ("是的", 1.5, true)
+        ]
+        for (text, seconds, expected) in cases {
+            let turn = Utterance(speaker: "p1", start: 0, end: seconds, text: text, track: .imported)
+            #expect(turn.isShortTurnCandidate == expected, "\(text) · \(seconds)")
+        }
+        let boundary = Utterance(speaker: "p1", start: 0.8, end: 2.3, text: "可以", track: .imported)
+        #expect(!boundary.isShortTurnCandidate)
+    }
+
+    @Test func fastLongerReplyKeepsItsSpeakerInTheListAndExports() {
+        var note = Meeting(title: "Fast", origin: .imported)
+        note.tracks = [.imported]
+        let id = note.addSpeaker(name: "Alex")
+        note.utterances = [
+            Utterance(speaker: id, start: 0, end: 0.9, text: "供应商的数据怎么来？", track: .imported),
+            Utterance(speaker: id, start: 1, end: 1.8, text: "对啊。", track: .imported)
+        ]
+        let activity = SpeakerActivity(note)
+        #expect(activity.count(.short) == 1 && activity.count(.voices) == 1)
+        #expect(note.transcriptLines(matching: "", speaker: id).map(\.id) == [note.utterances[0].id])
+        #expect(note.export(.text).contains("Alex: 供应商的数据怎么来？"))
+        #expect(!note.export(.text).contains("Alex: 对啊。"))
+        #expect(note.unconfirmedBriefVoiceIDs == Set(note.utterances.map(\.id)))
+        #expect(note.speakerExamples[id] == nil)
+    }
+
     @Test func longAcknowledgementsAreWholeTurnsAndStillRespectManualAttribution() {
         var note = Meeting(title: "Replies", origin: .imported)
         note.tracks = [.imported]
@@ -43,8 +77,8 @@ struct SpeakerActivityTests {
         let b = note.addSpeaker()
         note.utterances = [
             Utterance(speaker: a, start: 0, end: 1.5, text: "Review", track: .microphone),
-            Utterance(speaker: b, start: 2, end: 3.499, text: "Yes", track: .microphone),
-            Utterance(speaker: a, start: 4, end: 4.25, text: "Wait", track: .microphone)
+            Utterance(speaker: b, start: 2, end: 3.499, text: "可以", track: .microphone),
+            Utterance(speaker: a, start: 4, end: 4.25, text: "等等", track: .microphone)
         ]
         let activity = SpeakerActivity(note)
         #expect(activity.count(.short) == 2)
@@ -53,14 +87,15 @@ struct SpeakerActivityTests {
         #expect(note.transcriptLines(matching: "", speaker: nil) == note.utterances)
         #expect(note.transcriptLines(matching: "", speaker: a).map(\.text) == ["Review"])
         #expect(note.transcriptLines(matching: "Alex", speaker: nil).map(\.text) == ["Review"])
-        #expect(note.transcriptLines(matching: "", speaker: nil, activity: activity, group: .short).map(\.text) == ["Yes","Wait"])
-        #expect(!note.export(.text).contains("Alex: Wait") && !note.export(.srt).contains("Alex: Wait"))
+        #expect(note.transcriptLines(matching: "", speaker: nil, activity: activity, group: .short).map(\.text) == ["可以","等等"])
+        #expect(!note.export(.text).contains("Alex: 等等") && !note.export(.srt).contains("Alex: 等等"))
         let yes = note.utterances[1].id, wait = note.utterances[2].id
         note.reassign(yes, to: a)
         note.reassign(wait, to: a)
         #expect(note.shortTurnIDs.isEmpty)
         #expect(SpeakerActivity(note).members(.voices).map(\.id) == [a])
         note.utterances[2].shortAttribution = .unassigned
+        note.utterances[2].reviewedSpeaker = nil
         note.tracks = []
         let restored = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(note))
         #expect(restored.shortTurnIDs == [wait])
@@ -327,7 +362,7 @@ struct SpeakerActivityTests {
         let id = note.addSpeaker(name: "Existing")
         let other = note.addSpeaker()
         note.utterances = [line(id, 4, "Review"), Utterance(speaker: id, start: 5, end: 9, text: "Different", track: .imported),
-                           Utterance(speaker: other, start: 10, end: 11, text: "Yes", track: .imported)]
+                           Utterance(speaker: other, start: 10, end: 11, text: "OK", track: .imported)]
         note.meetingVoiceSamples = [note.utterances[0].id]
         note.confirmedVoiceExamples = note.meetingVoiceSamples
         note.recap.overview = "Saved recap"

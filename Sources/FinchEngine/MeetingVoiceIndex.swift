@@ -6,7 +6,7 @@ extension Meeting {
     public var meetingVoiceChoices: [String: [Utterance]] {
         var result: [String: [Utterance]] = [:]
         let valid = Set(speakers.filter { !$0.isMe && $0.isIndividual }.map(\.id))
-        let shorts = shortTurnIDs
+        let shorts = unconfirmedBriefVoiceIDs
         for track in tracks {
             let rows = utterances.filter { $0.track == track }.sorted { $0.start < $1.start }
             var previous = 0.0
@@ -177,7 +177,7 @@ public struct MeetingVoiceIndex: Sendable {
                 await progress(String(format: String(localized: "Checking all speakers · %@/%@"), "\(i+1)", "\(probes.count)"))
             }
             guard let feature = try pair(probe.line.track, probe.range),
-                  let winner = Self.match(feature, bank: bank, duration: probe.length, shortTurn: probe.line.isShortTurnCandidate),
+                  let winner = Self.match(feature, bank: bank, duration: probe.length, shortTurn: probe.line.requiresStrongVoiceMatch),
                   winner != probe.line.speaker || (probe.line.isShortTurnCandidate && probe.line.shortAttribution != .verified)
             else { continue }
             moves[probe.line.id] = winner

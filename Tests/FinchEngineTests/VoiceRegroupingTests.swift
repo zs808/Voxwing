@@ -3,9 +3,25 @@ import Testing
 @testable import FinchEngine
 
 struct VoiceRegroupingTests {
+    @Test func correctingWordsDoesNotAuthorizeStitchingBriefAudioIntoASample() {
+        var note = fixture(["A"], count: 2)
+        note.utterances[0].text = "供应商"
+        note.utterances[0].end = 1.2
+        note.utterances[0].edited = true
+        note.utterances[1].start = 1.2
+        note.utterances[1].end = 3.2
+        #expect(note.shortTurnIDs.isEmpty)
+        #expect(note.unconfirmedBriefVoiceIDs == [note.utterances[0].id])
+        #expect(EnrollmentClip.candidates(in: note).isEmpty)
+        note.reassign(note.utterances[0].id, to: "p1")
+        #expect(note.unconfirmedBriefVoiceIDs.isEmpty)
+        #expect(EnrollmentClip.candidates(in: note)["p1"]?.count == 1)
+    }
+
     @Test func shortVoiceNeedsAnIndependentMatchEvenInsideAUnanimousGroup() {
         var note = fixture([""], count: 3)
         note.utterances[2].end = 21.2
+        note.utterances[2].text = "可以。"
         let ids = note.utterances.map(\.id)
         let strong = [ids[0]: a.id, ids[1]: a.id]
         let supported = TurnReview.withGroupSupport(note, directory: [a,b], strict: strong, candidates: [ids[2]: a.id])
@@ -18,6 +34,18 @@ struct VoiceRegroupingTests {
         after.restoreTranscript()
         #expect(after.shortTurnIDs == [ids[2]])
         #expect(after.utterances == note.utterances)
+    }
+
+    @Test func fastSpeechRetainsAttributionWithoutWeakeningTheVoiceThreshold() throws {
+        var note = fixture([""], count: 3)
+        note.utterances[2].end = 21.2
+        note.utterances[2].text = "供应商"
+        let ids = note.utterances.map(\.id)
+        let strong = [ids[0]: a.id, ids[1]: a.id]
+        #expect(note.shortTurnIDs.isEmpty)
+        let probe = try #require(TurnReview.probes(note, track: .microphone).last)
+        #expect(probe.needsStrongEvidence)
+        #expect(TurnReview.withGroupSupport(note, directory: [a,b], strict: strong, candidates: [ids[2]: a.id]) == strong)
     }
 
     @Test func shortTurnsCannotBeConcatenatedForEnrollmentOrNameAnotherTurn() {
