@@ -151,7 +151,7 @@ public struct VoiceRegrouping: Sendable {
         for i in note.utterances.indices {
             let line = note.utterances[i]
             guard let next = targets[line.id], !protected.contains(line.id) else { continue }
-            if line.isShortDuration && line.shortAttribution != .verified {
+            if line.isShortTurnCandidate && line.shortAttribution != .verified {
                 note.utterances[i].shortAttribution = .verified
                 if next == line.speaker { confirmed.insert(line.id) }
             }

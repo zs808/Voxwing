@@ -81,7 +81,7 @@ extension Meeting {
                 copy.utterances[i].reviewedSpeaker = nil
                 if shorts.contains(line.id) {
                     copy.utterances[i].shortAttribution = .unassigned
-                } else if line.isShortDuration && (line.reviewedSpeaker == line.speaker ||
+                } else if line.isShortTurnCandidate && (line.reviewedSpeaker == line.speaker ||
                     confirmedVoiceExamples?.contains(line.id) == true || meetingVoiceSamples?.contains(line.id) == true) {
                     copy.utterances[i].shortAttribution = .verified
                 }

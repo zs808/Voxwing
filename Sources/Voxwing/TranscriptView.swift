@@ -86,7 +86,8 @@ struct TranscriptView: View {
             if let preview {
                 TranscriptPreviewView(app: app, note: note, preview: preview)
             } else {
-                if let checks = note.voiceChecks, !checks.isEmpty {
+                let checks = note.pendingVoiceChecks(excluding: activity.shorts)
+                if !checks.isEmpty {
                     HStack {
                         Label(String(format: String(localized: "Check speaker on %@ turns"), "\(checks.count)"),
                               systemImage: "person.wave.2").fontWeight(.medium)
@@ -291,7 +292,7 @@ private struct TranscriptLine: View {
                             .background(.quaternary, in: Capsule())
                     }.buttonStyle(.plain)
                         .disabled(app.busy[note.id] != nil)
-                        .help(String(localized: "Under 1.5 seconds. The model uses context for the recap. Click to assign a speaker."))
+                        .help(String(localized: "Brief reply or unclear speech. The model uses context for the recap. Click to assign a speaker."))
                 } else {
                     SpeakerButton(note: note, id: line.speaker, app: app, compact: true, line: line.id)
                 }

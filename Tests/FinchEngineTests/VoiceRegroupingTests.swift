@@ -59,6 +59,19 @@ struct VoiceRegroupingTests {
         let marginal = Pair(first: [0.57,0.82], second: [1,0])
         #expect(MeetingVoiceIndex.match(marginal, bank: one, duration: 1.49) == nil)
         #expect(MeetingVoiceIndex.match(marginal, bank: one, duration: 1.5) == "p1")
+        #expect(MeetingVoiceIndex.match(marginal, bank: one, duration: 4, shortTurn: true) == nil)
+        #expect(MeetingVoiceIndex.match(x, bank: one, duration: 4, shortTurn: true) == "p1")
+    }
+
+    @Test func drawnOutBackchannelsNeverTakeTheWeakGroupPath() throws {
+        var note = fixture([""], count: 3)
+        note.utterances[2].text = "是的，是的。"
+        let probe = try #require(TurnReview.probes(note, track: .microphone).last)
+        #expect(probe.length > 1.5 && probe.needsStrongEvidence)
+        let verified = [note.utterances[0].id: a.id, note.utterances[1].id: a.id]
+        let result = TurnReview.withGroupSupport(note, directory: [a,b], strict: verified,
+                                                 candidates: [probe.line.id: a.id])
+        #expect(result[probe.line.id] == nil)
     }
 
     @Test func meetingSamplesAreExplicitLocalAndRestoredWithTheirTranscript() throws {

@@ -6,6 +6,7 @@ extension Meeting {
     public var meetingVoiceChoices: [String: [Utterance]] {
         var result: [String: [Utterance]] = [:]
         let valid = Set(speakers.filter { !$0.isMe && $0.isIndividual }.map(\.id))
+        let shorts = shortTurnIDs
         for track in tracks {
             let rows = utterances.filter { $0.track == track }.sorted { $0.start < $1.start }
             var previous = 0.0
@@ -13,7 +14,7 @@ extension Meeting {
                 defer { previous = max(previous, line.end) }
                 let start = max(line.start, previous)
                 let end = min(line.start + 10, line.end, i + 1 < rows.count ? rows[i+1].start : line.end)
-                guard valid.contains(line.speaker), !line.overlap, line.start >= 0,
+                guard valid.contains(line.speaker), !shorts.contains(line.id), !line.overlap, line.start >= 0,
                       line.start.isFinite, line.end.isFinite, end - start >= 1.5 else { continue }
                 if let edit = recordingEdit, !edit.pieces.contains(where: {
                     $0.tracks.contains(track) && $0.start <= start && end <= $0.end
@@ -77,7 +78,7 @@ public struct MeetingVoiceIndex: Sendable {
 
     /// A sole reference has no runner-up. Require higher absolute similarity
     /// than a multi-person ranking, and reject disagreement on either model.
-    static func match(_ query: Pair, bank: [String: [Pair]], duration: Double = 1.5) -> String? {
+    static func match(_ query: Pair, bank: [String: [Pair]], duration: Double = 1.5, shortTurn: Bool = false) -> String? {
         guard duration >= 0.8 else { return nil }
         func rank(_ select: (Pair) -> [Float]) -> (id: String, score: Float, gap: Float)? {
             let scores = bank.compactMap { id, samples -> (String, Float)? in
@@ -92,7 +93,7 @@ public struct MeetingVoiceIndex: Sendable {
               primary.id == verifier.id else { return nil }
         // Very short turns need strong independent evidence. The old group
         // must never decide which reference wins, even for a named speaker.
-        if duration < 1.5 {
+        if duration < 1.5 || shortTurn {
             return TurnReview.strongShortPrimary(primary.score, gap: primary.gap) &&
                 TurnReview.strongShortVerifier(verifier.score, gap: verifier.gap) ? primary.id : nil
         }
@@ -176,8 +177,8 @@ public struct MeetingVoiceIndex: Sendable {
                 await progress(String(format: String(localized: "Checking all speakers · %@/%@"), "\(i+1)", "\(probes.count)"))
             }
             guard let feature = try pair(probe.line.track, probe.range),
-                  let winner = Self.match(feature, bank: bank, duration: probe.length),
-                  winner != probe.line.speaker || (probe.line.isShortDuration && probe.line.shortAttribution != .verified)
+                  let winner = Self.match(feature, bank: bank, duration: probe.length, shortTurn: probe.line.isShortTurnCandidate),
+                  winner != probe.line.speaker || (probe.line.isShortTurnCandidate && probe.line.shortAttribution != .verified)
             else { continue }
             moves[probe.line.id] = winner
         }

@@ -3,6 +3,22 @@ import Testing
 @testable import FinchEngine
 
 struct RecapEvidenceTests {
+    @Test func acknowledgementsAndUnclearAudioStayInSequenceForContext() async throws {
+        var note = Meeting(title: "Context", origin: .room)
+        note.tracks = [.microphone]
+        let p = note.addSpeaker()
+        for (i,text) in ["好，我来处理。","嗯，嗯。","[听不清]","嗯，嗯。"].enumerated() {
+            let s = Double(i * 3)
+            note.utterances.append(Utterance(speaker: p, start: s, end: s+3, text: text, track: .microphone))
+        }
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, _ in
+            #expect(input == "1 p1 00:00 好，我来处理。\n2 [short] 00:03 嗯，嗯。\n3 [short] 00:06 [听不清]\n4 [short] 00:09 嗯，嗯。")
+            #expect(rules.contains("[听不清] as missing speech"))
+            return #"{"overview":"Confirmed","items":[]}"#
+        }
+        _ = try await engine.summarize(note, options: .init(mode: .transcript))
+    }
+
     @Test func shortTurnsReachTheModelWithoutTheirInheritedSpeaker() async throws {
         var note = Meeting(title: "Replies", origin: .room)
         note.tracks = [.microphone]

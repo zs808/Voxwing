@@ -456,7 +456,7 @@ struct LineSheet: View {
         let shorts = note.shortTurnIDs
         let short = shorts.contains(phrase.id)
         wasShort = short
-        canLeaveShort = short || (phrase.isShortDuration && note.hasSpeechTiming &&
+        canLeaveShort = short || (phrase.isShortTurnCandidate && note.hasSpeechTiming &&
             note.speaker(phrase.speaker).map { $0.isIndividual && !$0.isMe } == true &&
             note.confirmedVoiceExamples?.contains(phrase.id) != true && note.meetingVoiceSamples?.contains(phrase.id) != true)
         let visible = Set(note.visibleSpeakers(excluding: shorts).map(\.id))
@@ -484,7 +484,9 @@ struct LineSheet: View {
                 Toggle(String(localized: "Use this turn to match the selected speaker in this meeting"), isOn: $matchVoice)
                     .toggleStyle(.checkbox)
             }
-            Text(String(localized: "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording."))
+            Text(speaker == Self.shortCode
+                 ? String(localized: "Editing the text keeps this turn under Short turns. Choose a speaker above to confirm who spoke.")
+                 : String(localized: "Changing the speaker will also update tasks assigned from this line. Regenerate the summary to revise its wording."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

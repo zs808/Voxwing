@@ -13,6 +13,7 @@ public struct TurnReview: Sendable {
         let line: Utterance
         let range: Range<Double>
         var length: Double { range.upperBound - range.lowerBound }
+        var needsStrongEvidence: Bool { length < 1.5 || line.isShortTurnCandidate }
     }
     struct Hit {
         let id: UUID
@@ -149,7 +150,7 @@ public struct TurnReview: Sendable {
             let votes = lines.compactMap { strict[$0.id] }
             guard votes.count >= 2, let person = votes.first, votes.allSatisfy({ $0 == person }),
                   speaker.suggestedName == nil || index.suggested(speaker)?.id == person else { continue }
-            for line in lines where !line.isShortDuration && candidates[line.id] == person && strict[line.id] == nil {
+            for line in lines where !line.isShortTurnCandidate && candidates[line.id] == person && strict[line.id] == nil {
                 matches[line.id] = person
             }
         }
@@ -176,7 +177,7 @@ public struct TurnReview: Sendable {
         let probes = note.tracks.flatMap { Self.probes(note, track: $0) }
             .filter { $0.length >= 0.8 && !protected.contains($0.line.id) }
         let longCounts = probes.reduce(into: [String: Int]()) { counts, probe in
-            if probe.length >= 1.5 { counts[probe.line.speaker, default: 0] += 1 }
+            if !probe.needsStrongEvidence { counts[probe.line.speaker, default: 0] += 1 }
         }
         let eligible = Set(note.speakers.filter { $0.canAlignByVoice && longCounts[$0.id, default: 0] >= 2 }.map(\.id))
         var verified: [UUID: UUID] = [:]
@@ -200,9 +201,10 @@ public struct TurnReview: Sendable {
                 guard let vector = primary.embedding(pcm) else { continue }
                 let first = scores(vector, against: bank, verify: false)
                 guard first.count == roster.count, let hit = best(first) else { continue }
-                let strict = challenge(hit, duration: probe.length, against: nil)
-                let short = probe.length < 1.5 && strongShortPrimary(hit.score, gap: hit.gap)
-                let supporting = probe.length >= 1.5 && eligible.contains(probe.line.speaker) && candidate(hit)
+                let brief = probe.needsStrongEvidence
+                let strict = !brief && challenge(hit, duration: probe.length, against: nil)
+                let short = brief && strongShortPrimary(hit.score, gap: hit.gap)
+                let supporting = !brief && eligible.contains(probe.line.speaker) && candidate(hit)
                 guard strict || short || supporting, let second = verifier.embedding(pcm) else { continue }
                 let verifiedScores = scores(second, against: bank, verify: true)
                 guard verifiedScores.count == roster.count, let check = best(verifiedScores) else { continue }
@@ -261,7 +263,7 @@ public struct TurnReview: Sendable {
             if speaker.isMixed {
                 // There is no single identity to confirm for this group.
                 // Verify each candidate independently against the full roster.
-                for row in rows where row.scores.count == roster.count {
+                for row in rows where !row.probe.needsStrongEvidence && row.scores.count == roster.count {
                     guard let hit = best(row.scores),
                           challenge(hit, duration: row.probe.length, against: nil) else { continue }
                     conflicts.append((row.probe, hit, false))
@@ -278,14 +280,14 @@ public struct TurnReview: Sendable {
                 guard matches.count == 1, let match = matches.first, bank.contains(where: { $0.id == match.id }) else { continue }
                 id = match.id
             } else if bank.count == roster.count, speaker.needsName,
-                      let hit = representative(rows.filter { !$0.probe.line.isShortDuration }.map { ($0.probe.length, $0.scores) }),
+                      let hit = representative(rows.filter { !$0.probe.line.isShortTurnCandidate }.map { ($0.probe.length, $0.scores) }),
                       let contact = roster.first(where: { $0.id == hit.id }) {
                 result.speakers[i].suggestVoice(contact, similarity: hit.score)
                 id = hit.id
             }
             guard let id else { continue }
             for row in rows {
-                if row.probe.line.isShortDuration {
+                if row.probe.line.isShortTurnCandidate {
                     // A group hint alone never establishes who gave a brief reply.
                     guard row.probe.length >= 0.8, row.scores.count == roster.count,
                           let hit = best(row.scores), hit.id == id, strongShortPrimary(hit.score, gap: hit.gap),

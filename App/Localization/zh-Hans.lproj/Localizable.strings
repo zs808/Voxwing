@@ -1127,8 +1127,9 @@
 "Short turns" = "短句";
 "%@ short turns" = "短句 %@ 条";
 "Short turn · speaker uncertain" = "短句 · 发言人待定";
+"Editing the text keeps this turn under Short turns. Choose a speaker above to confirm who spoke." = "只改文字会保留「短句」标记。确认是谁说的后，可以在上方选择发言人。";
 "Short turns stay in the recap. Click a turn to assign its speaker." = "短句保留在纪要中。点击转写稿里的「短句」可指定发言人。";
-"Under 1.5 seconds. The model uses context for the recap. Click to assign a speaker." = "发言不足 1.5 秒，生成纪要时由模型结合上下文判断。点击可指定发言人。";
+"Brief reply or unclear speech. The model uses context for the recap. Click to assign a speaker." = "不足 1.5 秒的发言、简短应答或听不清的片段。纪要会参考上下文，点击可指定发言人。";
 "Short turns are included. The model uses context to infer a speaker when possible." = "保留短句。模型会结合上下文判断谁说了这句话，线索不足时不署名。";
 "Mixed group %@" = "混乱分组 %@";
 "Mark as mixed group" = "标记为混乱分组";

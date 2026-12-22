@@ -107,7 +107,25 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     /// reply needs independent evidence before we expose that group's name.
     public enum ShortAttribution: String, Codable, Sendable { case verified, unassigned }
     public var shortAttribution: ShortAttribution?
-    public var isShortDuration: Bool { end > start && end - start < 1.5 }
+    /// A drawn-out acknowledgement needs the same evidence as a brief reply.
+    /// Match the whole line, without normalizing the transcript itself.
+    public var isShortTurnCandidate: Bool {
+        if (end > start && end - start < 1.5) || shortAttribution == .unassigned { return true }
+        var words = ""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "嗯", "哦", "好", "是", "的", "听", "不", "清":
+                words.unicodeScalars.append(scalar)
+            case "[", "［", "【": words.append("[")
+            case "]", "］", "】": words.append("]")
+            case "，", "。", "！", "？", "、", "…", "～", "—", "；", "：", "“", "”", "‘", "’",
+                 ",", ".", "!", "?", "~", ";", ":", "\"", "'", "·": continue
+            default:
+                if !scalar.properties.isWhitespace { return false }
+            }
+        }
+        return !words.isEmpty && words.wholeMatch(of: /(?:嗯|哦|好|是的|\[听不清\])+/) != nil
+    }
     /// Per-track request index for aligning anonymous speakers. Absent in older libraries.
     public var modelClip: Int?
 
@@ -360,7 +378,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         guard state != .recording, hasSpeechTiming else { return [] }
         let eligible = Set(speakers.lazy.filter { $0.isIndividual && !$0.isMe }.map(\.id))
         return Set(utterances.compactMap { line in
-            guard line.isShortDuration, eligible.contains(line.speaker),
+            guard line.isShortTurnCandidate, eligible.contains(line.speaker),
                   confirmedVoiceExamples?.contains(line.id) != true, meetingVoiceSamples?.contains(line.id) != true,
                   line.reviewedSpeaker != line.speaker, line.shortAttribution != .verified,
                   !line.edited || line.shortAttribution == .unassigned else { return nil }
@@ -494,7 +512,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func reassign(_ lineID: UUID, to destination: String) {
         guard speaker(destination) != nil, let i = utterances.firstIndex(where: { $0.id == lineID }) else { return }
-        let wasUnassigned = utterances[i].isShortDuration && shortTurnIDs.contains(lineID)
+        let wasUnassigned = utterances[i].isShortTurnCandidate && shortTurnIDs.contains(lineID)
         let source = utterances[i].speaker
         if source != destination {
             meetingVoiceSamples?.remove(lineID)

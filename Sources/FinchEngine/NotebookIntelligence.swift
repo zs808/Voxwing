@@ -203,7 +203,9 @@ public struct NotebookIntelligence: Sendable {
 
     private static let shortTurnRules = """
 
-    [short] is a brief turn with no reliable speaker. Each occurrence is independent.
+    [short] is a brief turn, acknowledgement or unclear fragment with no reliable speaker.
+    Each occurrence is independent. Repeated fillers such as 嗯 and 哦 do not need separate recap items.
+    Treat [听不清] as missing speech. Never supply the missing words or take it as agreement.
     Keep meaningful answers, refusals, corrections and commitments. Use the surrounding question,
     explicit addressee, reply and later confirmation to infer who spoke only when well supported.
     A backchannel alone does not establish consent or ownership. Preserve the line number for citations.

@@ -7,6 +7,35 @@ import Testing
 
 @MainActor @Suite
 struct SpeakerActivityTests {
+    @Test func longAcknowledgementsAreWholeTurnsAndStillRespectManualAttribution() {
+        var note = Meeting(title: "Replies", origin: .imported)
+        note.tracks = [.imported]
+        let speaker = note.addSpeaker(name: "Alex")
+        let short = ["哦。"," 嗯，嗯……","是的，是的！","[听不清]","好","【听不清】","嗯，［听不清］","嗯哦","好、好"]
+        let normal = ["好，我来跟进。","不是的","听不清","好像是的","[听不清]明天交","哦不对","好不好？","对","……"]
+        for (i, text) in (short + normal).enumerated() {
+            let time = Double(i * 4)
+            note.utterances.append(Utterance(speaker: speaker, start: time, end: time + 3, text: text, track: .imported))
+        }
+        let activity = SpeakerActivity(note)
+        #expect(note.transcriptLines(matching: "", speaker: nil, activity: activity, group: .short).map(\.text) == short)
+        #expect(note.transcriptLines(matching: "", speaker: speaker).map(\.text) == normal)
+        #expect(Set(note.meetingVoiceChoices[speaker]?.map(\.text) ?? []) == Set(normal))
+        #expect(note.utterances.map(\.text) == short + normal)
+        let contact = UUID()
+        note.voiceChecks = [0, short.count].map {
+            VoiceCheck(line: note.utterances[$0], contact: contact, primary: 0.5, verifier: 0.4)
+        }
+        #expect(note.pendingVoiceChecks().map(\.id) == [note.utterances[short.count].id])
+        #expect(note.voiceChecks?.count == 2)
+        note.reassign(note.utterances[0].id, to: speaker)
+        note.utterances[1].shortAttribution = .verified
+        #expect(note.shortTurnIDs.count == short.count - 2)
+        note.resetVoiceMatches()
+        #expect(note.shortTurnIDs.count == short.count - 1)
+        #expect(!note.shortTurnIDs.contains(note.utterances[0].id))
+    }
+
     @Test func shortRepliesRemainInOrderWithoutInflatingPeople() throws {
         var note = Meeting(title: "Replies", origin: .room)
         note.tracks = [.microphone]

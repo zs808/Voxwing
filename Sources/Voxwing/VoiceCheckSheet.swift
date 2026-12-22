@@ -2,6 +2,14 @@ import FinchEngine
 import SwiftUI
 
 extension Meeting {
+    // A previous review may predate the stricter rule for acknowledgements.
+    // Retain its history, but don't surface a weak speaker for an unknown turn.
+    func pendingVoiceChecks(excluding shorts: Set<UUID>? = nil) -> [VoiceCheck] {
+        guard let voiceChecks, !voiceChecks.isEmpty else { return [] }
+        let hidden = shorts ?? shortTurnIDs
+        return voiceChecks.filter { !hidden.contains($0.id) }
+    }
+
     mutating func decide(_ check: VoiceCheck, use person: KnownVoice?, ambiguous: Bool = false) {
         guard voiceChecks?.contains(check) == true else { return }
         if let person {
@@ -36,7 +44,7 @@ struct VoiceCheckSheet: View {
             Hint(String(localized: "Both models disagree with the group. Scores show similarity. Only the chosen turn changes."))
             if let note = app.meeting(id), !app.screenLocked {
                 let people = note.matchingContacts(app.knownVoices)
-                let pending = (note.voiceChecks ?? []).reduce(into: [UUID: VoiceCheck]()) { $0[$1.id] = $1 }
+                let pending = note.pendingVoiceChecks().reduce(into: [UUID: VoiceCheck]()) { $0[$1.id] = $1 }
                 let lines = note.utterances.filter { pending[$0.id] != nil }
                 SheetList(horizontal: 14) {
                     ForEach(lines) { line in
@@ -58,7 +66,7 @@ struct VoiceCheckSheet: View {
         }.frame(width: 548, height: 420).padding(22)
             .onDisappear { stop() }
             .onChange(of: app.screenLocked) { if app.screenLocked { dismiss() } }
-            .onChange(of: app.meeting(id)?.voiceChecks) { if app.meeting(id)?.voiceChecks?.isEmpty != false { dismiss() } }
+            .onChange(of: app.meeting(id)?.voiceChecks) { if app.meeting(id)?.pendingVoiceChecks().isEmpty != false { dismiss() } }
     }
 
     private func row(_ note: Meeting, _ line: Utterance, _ check: VoiceCheck, _ person: KnownVoice?) -> some View {
