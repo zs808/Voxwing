@@ -125,13 +125,14 @@ private struct VoiceExcerpt {
     static func candidates(in note: Meeting, track: AudioTrack) -> [Self] {
         let lines = note.utterances.filter { $0.track == track }.sorted { $0.start < $1.start }
         let groups = Dictionary(grouping: note.utterances, by: \.speaker)
+        let shorts = note.shortTurnIDs
         var clear: [String: [Range<Double>]] = [:]
         var previousEnd = 0.0
         for (i, line) in lines.enumerated() {
             defer { previousEnd = max(previousEnd, line.end) }
             let next = i + 1 < lines.count ? lines[i + 1].start : Double.infinity
             let start = max(previousEnd, line.start), end = min(line.end, next)
-            guard !line.overlap, start >= 0, end < 1e9, end - start >= 0.35 else { continue }
+            guard !line.overlap, !shorts.contains(line.id), start >= 0, end < 1e9, end - start >= 0.35 else { continue }
             clear[line.speaker, default: []].append(start..<end)
         }
         return note.speakers.compactMap { speaker -> Self? in

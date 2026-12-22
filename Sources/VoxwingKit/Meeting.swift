@@ -103,6 +103,11 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     public var edited: Bool
     /// A speaker confirmation alone is not a text edit and must not disable the recording workflow.
     public var reviewedSpeaker: String?
+    /// Keep the original group for editing, audio lookup and undo. A short
+    /// reply needs independent evidence before we expose that group's name.
+    public enum ShortAttribution: String, Codable, Sendable { case verified, unassigned }
+    public var shortAttribution: ShortAttribution?
+    public var isShortDuration: Bool { end > start && end - start < 1.5 }
     /// Per-track request index for aligning anonymous speakers. Absent in older libraries.
     public var modelClip: Int?
 
@@ -293,7 +298,13 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         return String(format: "%02d:%02d:%02d", clock / 3600, clock / 60 % 60, clock % 60)
     }
     public var state: MeetingState = .ready
-    public var tracks: [AudioTrack] = []
+    /// Deleting audio must not turn unassigned replies back into named speech.
+    private var retainedSpeechTiming: Bool?
+    public var tracks: [AudioTrack] = [] {
+        didSet {
+            if tracks.isEmpty && !oldValue.isEmpty && !utterances.isEmpty { retainedSpeechTiming = true }
+        }
+    }
     public var recordingEdit: RecordingEdit?
     public var splitSuggestion: SplitSuggestion?
     public var continuationOf: UUID?
@@ -338,6 +349,34 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public func speaker(_ id: String) -> Speaker? { speakers.first { $0.id == id } }
     public var noiseIDs: Set<String> { Set(speakers.lazy.filter(\.isNoise).map(\.id)) }
     public var mixedIDs: Set<String> { Set(speakers.lazy.filter(\.isMixed).map(\.id)) }
+
+    /// A presentation category, never a new person. Re-evaluate old recordings
+    /// without writing to them. Text imports have no reliable speech duration.
+    public var hasSpeechTiming: Bool {
+        transcriptClockStart == nil && (!tracks.isEmpty || retainedSpeechTiming == true)
+    }
+
+    public var shortTurnIDs: Set<UUID> {
+        guard state != .recording, hasSpeechTiming else { return [] }
+        let eligible = Set(speakers.lazy.filter { $0.isIndividual && !$0.isMe }.map(\.id))
+        return Set(utterances.compactMap { line in
+            guard line.isShortDuration, eligible.contains(line.speaker),
+                  confirmedVoiceExamples?.contains(line.id) != true, meetingVoiceSamples?.contains(line.id) != true,
+                  line.reviewedSpeaker != line.speaker, line.shortAttribution != .verified,
+                  !line.edited || line.shortAttribution == .unassigned else { return nil }
+            return line.id
+        })
+    }
+
+    public func visibleSpeakers(excluding shorts: Set<UUID>) -> [Speaker] {
+        guard hasSpeechTiming, !utterances.isEmpty, state != .recording else { return speakers }
+        let active = Set(utterances.lazy.filter { !shorts.contains($0.id) }.map(\.speaker))
+        return speakers.filter { active.contains($0.id) }
+    }
+
+    public func turnLabel(_ line: Utterance, shorts: Set<UUID>) -> String {
+        shorts.contains(line.id) ? String(localized: "Short turn") : label(line.speaker)
+    }
 
     /// Keep the same speaker codes, timestamps and utterance IDs for citations.
     /// Only a saved noise mark affects recaps, never a temporary view filter.
@@ -415,13 +454,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         for (prior, current) in zip(old.utterances, utterances) {
             guard prior.id == current.id, prior.text == current.text || (canUndoRegroup && current.edited),
                   prior.start == current.start, prior.end == current.end else { return nil }
-            if prior.speaker != current.speaker {
+            if prior.speaker != current.speaker || prior.shortAttribution != current.shortAttribution {
                 if first == nil { first = current }
                 count += 1
             }
         }
         guard let first else { return nil }
-        return (old.speakers.count, count, first)
+        var prior = self
+        prior.speakers = old.speakers
+        prior.utterances = old.utterances
+        prior.meetingVoiceSamples = old.meetingVoiceSamples
+        prior.confirmedVoiceExamples = old.confirmedVoiceExamples
+        return (prior.visibleSpeakers(excluding: prior.shortTurnIDs).count, count, first)
     }
 
     public mutating func mergeSpeaker(_ source: String, into destination: String) {
@@ -450,14 +494,18 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func reassign(_ lineID: UUID, to destination: String) {
         guard speaker(destination) != nil, let i = utterances.firstIndex(where: { $0.id == lineID }) else { return }
+        let wasUnassigned = utterances[i].isShortDuration && shortTurnIDs.contains(lineID)
         let source = utterances[i].speaker
         if source != destination {
             meetingVoiceSamples?.remove(lineID)
             if meetingVoiceSamples?.isEmpty == true { meetingVoiceSamples = nil }
         }
         utterances[i].speaker = destination
+        utterances[i].shortAttribution = nil
         voiceChecks?.removeAll { $0.id == lineID }
         utterances[i].edited = true
+        // An inferred owner was independent of the hidden original speaker.
+        if wasUnassigned { return }
         for index in recap.items.indices where recap.items[index].citation == lineID && recap.items[index].owner == source {
             recap.items[index].owner = destination
         }

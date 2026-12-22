@@ -79,7 +79,8 @@ enum RecapDecoder {
                 return meeting.utterances[index - 1]
             }
             let people = meeting.speakers.filter { !$0.isNoise }
-            let allowed = synthesisCodes ?? Set(spoken.map(\.speaker))
+            let shorts = meeting.shortTurnIDs
+            let allowed = synthesisCodes ?? Set(spoken.compactMap { shorts.contains($0.id) ? nil : $0.speaker })
             codes = Set(people.map(\.id)).intersection(allowed)
             // The old name is kept for undo only. Explicit model-provided
             // codes still follow the same rules as every other speaker.

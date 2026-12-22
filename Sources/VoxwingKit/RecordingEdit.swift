@@ -229,6 +229,7 @@ extension Meeting {
                                         text: line.text, track: line.track, overlap: line.overlap, edited: line.edited,
                                         modelClip: line.modelClip.flatMap { clips[$0] }))
             if line.reviewedSpeaker == line.speaker { utterances[utterances.count - 1].reviewedSpeaker = code }
+            utterances[utterances.count - 1].shortAttribution = line.shortAttribution
             if other.confirmedVoiceExamples?.contains(line.id) == true, let copied = utterances.last {
                 if confirmedVoiceExamples == nil { confirmedVoiceExamples = [] }
                 confirmedVoiceExamples?.insert(copied.id)

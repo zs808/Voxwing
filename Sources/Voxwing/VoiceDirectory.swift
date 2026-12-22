@@ -406,7 +406,7 @@ extension Workspace {
             // suggestions. Let the rest of this meeting's workflow finish.
             if contacts == knownVoices, !dual || (preferences.voiceReview && installed.contains(.turnReview)) {
                 _ = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: true,
-                                         resolved: result.resolvedChecks)
+                                         resolved: result.resolvedChecks, verifiedShorts: result.verifiedShorts)
             }
         } catch let error as WorkflowError { throw error }
         catch {
@@ -436,7 +436,7 @@ extension Workspace {
                   current.voiceChecks == note.voiceChecks, dual == (preferences.voiceReview && installed.contains(.turnReview))
             else { throw WorkflowError.edited }
             let merged = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: false,
-                                              resolved: result.resolvedChecks)
+                                              resolved: result.resolvedChecks, verifiedShorts: result.verifiedShorts)
             try await classifyBackgroundNoise(id, settings: preferences)
             let pendingCount = meeting(id)?.voiceChecks?.count ?? 0
             if merged > 0 {
@@ -456,7 +456,8 @@ extension Workspace {
     /// Explicit refresh saves the state from before matching. An automatic
     /// workflow may already have saved a hand-edited transcript for undo.
     func saveVoiceMatches(_ source: Meeting, speakers: [Speaker], checks: [VoiceCheck],
-                          automatic: Bool, includeLegacy: Bool = false, resolved: Set<UUID> = []) throws -> Int {
+                          automatic: Bool, includeLegacy: Bool = false, resolved: Set<UUID> = [],
+                          verifiedShorts: Set<UUID>? = nil) throws -> Int {
         guard !screenLocked, meeting(source.id) == source else { throw WorkflowError.edited }
         // A group-only refresh cannot resolve a prior per-turn conflict.
         var pending = checks
@@ -464,17 +465,28 @@ extension Workspace {
             let examined = Set(checks.map(\.id)).union(resolved)
             pending += old.filter { !examined.contains($0.id) }
         }
+        func applyReview(_ note: inout Meeting) {
+            note.speakers = speakers
+            note.voiceChecks = pending.isEmpty ? nil : pending
+            guard let verifiedShorts else { return }
+            for i in note.utterances.indices {
+                let line = note.utterances[i]
+                if verifiedShorts.contains(line.id) {
+                    note.utterances[i].shortAttribution = .verified
+                } else if !automatic && line.shortAttribution == .verified {
+                    note.utterances[i].shortAttribution = nil
+                }
+            }
+        }
         var next = source
-        next.speakers = speakers
-        next.voiceChecks = pending.isEmpty ? nil : pending
+        applyReview(&next)
         let merges = next.voiceConsolidation(in: knownVoices, includeLegacy: includeLegacy,
                                               timelines: voiceSourceTimelines)
-        if !merges.isEmpty {
+        if !merges.isEmpty || next.utterances != source.utterances {
             if !automatic || source.previousTranscript == nil {
                 next = source
                 next.saveBeforeRegroup()
-                next.speakers = speakers
-                next.voiceChecks = pending.isEmpty ? nil : pending
+                applyReview(&next)
             }
             next.consolidateVoices(merges, directory: knownVoices)
             try commitGrouping(next, replacing: source)

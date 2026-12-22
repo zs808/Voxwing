@@ -94,6 +94,12 @@ If the same speaker label covers several voices, click the label and choose **Ma
 
 Mixed turns remain in the transcript. The next AI recap uses the surrounding discussion to infer speakers and task owners. Review important assignments against their citations. These inferences never rename a speaker or train a voice profile. Saved voice samples for that group are paused until you restore the label. **Mark as noise** excludes the group's words from text recaps instead.
 
+### Short turns
+
+In recordings, a reply lasting less than 1.5 seconds appears as **Short turn** unless you confirmed it, it comes from your dedicated microphone channel, or both voice models identified the speaker with strong independent evidence. A turn lasting exactly 1.5 seconds follows the regular rules. Mixed and noise labels keep their existing behavior.
+
+The transcript keeps these replies in chronological order. Select **Short turns** to see just these lines, or click a reply's label to assign a speaker. The count shows turns, not people. AI recaps use surrounding dialogue to interpret each reply and retain its citation. This does not rename anyone or add voice samples.
+
 ### Filter quiet background noise
 
 **Settings → Workflow → After recording** and **On import** each have a **Mark quiet background noise** switch, enabled by default. Run **More → Detect background noise** on an existing recording to scan locally without sending audio or transcribing again.

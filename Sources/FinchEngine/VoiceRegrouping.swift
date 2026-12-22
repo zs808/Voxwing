@@ -9,7 +9,8 @@ public struct VoiceRegrouping: Sendable {
 
     public var unnamed: Int {
         let missing = Set(meeting.speakers.filter { $0.needsName && $0.suggestedName?.nonEmpty == nil }.map(\.id))
-        return meeting.utterances.count { missing.contains($0.speaker) }
+        let shorts = meeting.shortTurnIDs
+        return meeting.utterances.count { missing.contains($0.speaker) && !shorts.contains($0.id) }
     }
 
     public func markingNoise(_ marks: [String: Int]) -> Self {
@@ -145,10 +146,16 @@ public struct VoiceRegrouping: Sendable {
         var note = prepared
         let index = VoiceIdentityIndex(directory)
         var moves: [UUID: (from: String, to: String)] = [:]
+        var confirmed = Set<UUID>()
         var replacements: [String: Set<String>] = [:]
         for i in note.utterances.indices {
             let line = note.utterances[i]
-            guard let next = targets[line.id], !protected.contains(line.id), next != line.speaker else { continue }
+            guard let next = targets[line.id], !protected.contains(line.id) else { continue }
+            if line.isShortDuration && line.shortAttribution != .verified {
+                note.utterances[i].shortAttribution = .verified
+                if next == line.speaker { confirmed.insert(line.id) }
+            }
+            guard next != line.speaker else { continue }
             note.utterances[i].speaker = next
             moves[line.id] = (line.speaker, next)
             replacements[line.speaker, default: []].insert(next)
@@ -167,7 +174,7 @@ public struct VoiceRegrouping: Sendable {
             note.speakers[i].suggestionReason = nil
             note.speakers[i].voiceSuggestion = nil
         }
-        guard !moves.isEmpty else {
+        guard !moves.isEmpty || !confirmed.isEmpty else {
             // A label-only refresh must not consume the previous undo copy.
             var updated = source
             updated.speakers = note.speakers
@@ -197,8 +204,8 @@ public struct VoiceRegrouping: Sendable {
         if var previous = note.previousRecap { repair(&previous); note.previousRecap = previous }
         note.speakers.removeAll { emptied[$0.id] != nil }
         let affected = Set(replacements.keys).union(moves.values.map(\.to))
-        note.voiceChecks?.removeAll { meetingOnly ? moves[$0.id] != nil : affected.contains($0.speaker) }
+        note.voiceChecks?.removeAll { confirmed.contains($0.id) || (meetingOnly ? moves[$0.id] != nil : affected.contains($0.speaker)) }
         if note.voiceChecks?.isEmpty == true { note.voiceChecks = nil }
-        return Self(meeting: note, changed: moves.count, protectedCount: protected.count, matched: targets.count)
+        return Self(meeting: note, changed: moves.count + confirmed.count, protectedCount: protected.count, matched: targets.count)
     }
 }

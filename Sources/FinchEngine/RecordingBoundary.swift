@@ -6,13 +6,15 @@ extension NotebookIntelligence {
     public func recordingBoundary(_ note: Meeting) async throws -> SplitSuggestion? {
         try authorize([note], mode: .transcript)
         let lines = note.recapSource.utterances
+        let shorts = note.shortTurnIDs
         guard lines.count >= 4 else { return nil }
         var budget = config.provider == .apple ? 3_600 : (config.provider.isLocal ? 7_500 : 32_000)
         var excerpts: [String] = []
         for i in lines.indices.reversed() {
             let line = lines[i]
             let text = String(line.text.prefix(350)).replacingOccurrences(of: "\n", with: " ")
-            let item = "\(i + 1) \(ClockText.time(line.start)) \(line.speaker) \(text)"
+            let code = shorts.contains(line.id) ? "[short]" : line.speaker
+            let item = "\(i + 1) \(ClockText.time(line.start)) \(code) \(text)"
             guard budget >= item.count else { break }
             budget -= item.count + 1
             excerpts.append(item)

@@ -55,7 +55,12 @@ struct ItemSheet: View {
             if !note.speakers.isEmpty {
                 Picker(String(localized: "Owner"), selection: $item.owner) {
                     Text(String(localized: "No owner")).tag(String?.none)
-                    ForEach(note.speakers) { Text($0.label).tag(Optional($0.id)) }
+                    ForEach(note.visibleSpeakers(excluding: note.shortTurnIDs).filter { $0.id != item.owner }) {
+                        Text($0.label).tag(Optional($0.id))
+                    }
+                    if let owner = item.owner, let person = note.speaker(owner) {
+                        Text(person.label).tag(Optional(owner))
+                    }
                 }
             }
             if item.kind == .action {
@@ -89,7 +94,8 @@ struct ItemSheet: View {
     }
 
     private var sources: some View {
-        VStack {
+        let shorts = note.shortTurnIDs
+        return VStack {
             TextField(String(localized: "Find a line"), text: $filter).textFieldStyle(.roundedBorder)
             SheetList(vertical: 5) {
                 Button(String(localized: "No source")) { item.citation = nil; sourcePicker = false }.buttonStyle(.link)
@@ -100,7 +106,7 @@ struct ItemSheet: View {
                             sourcePicker = false
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(note.transcriptTime(line.start) + " · " + note.label(line.speaker)).font(.caption).foregroundStyle(.secondary)
+                                Text(note.transcriptTime(line.start) + " · " + note.turnLabel(line, shorts: shorts)).font(.caption).foregroundStyle(.secondary)
                                 Text(line.text).lineLimit(3).multilineTextAlignment(.leading)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
@@ -130,10 +136,11 @@ private struct MentionControl: View {
     let note: Meeting
     @Binding var text: String
     var body: some View {
-        if !note.speakers.isEmpty {
+        let people = note.visibleSpeakers(excluding: note.shortTurnIDs)
+        if !people.isEmpty {
             HStack {
                 Menu(String(localized: "Mention a speaker")) {
-                    ForEach(note.speakers) { who in
+                    ForEach(people) { who in
                         Button(who.label) {
                             if !text.isEmpty && text.last?.isWhitespace == false { text += " " }
                             text += who.token

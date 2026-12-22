@@ -1123,6 +1123,13 @@
 "Occasional" = "Occasional";
 "Noise" = "Noise";
 "Mixed" = "Mixed";
+"Short turn" = "Short turn";
+"Short turns" = "Short turns";
+"%@ short turns" = "%@ short turns";
+"Short turn · speaker uncertain" = "Short turn · speaker uncertain";
+"Short turns stay in the recap. Click a turn to assign its speaker." = "Short turns stay in the recap. Click a turn to assign its speaker.";
+"Under 1.5 seconds. The model uses context for the recap. Click to assign a speaker." = "Under 1.5 seconds. The model uses context for the recap. Click to assign a speaker.";
+"Short turns are included. The model uses context to infer a speaker when possible." = "Short turns are included. The model uses context to infer a speaker when possible.";
 "Mixed group %@" = "Mixed group %@";
 "Mark as mixed group" = "Mark as mixed group";
 "Unmark mixed group" = "Unmark mixed group";

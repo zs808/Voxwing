@@ -3,6 +3,29 @@ import Testing
 @testable import FinchEngine
 
 struct RecapEvidenceTests {
+    @Test func shortTurnsReachTheModelWithoutTheirInheritedSpeaker() async throws {
+        var note = Meeting(title: "Replies", origin: .room)
+        note.tracks = [.microphone]
+        let host = note.addSpeaker(name: "Host")
+        let inherited = note.addSpeaker(name: "Wrong")
+        note.utterances = [
+            Utterance(speaker: host, start: 0, end: 2, text: "我发清单，行吗？", track: .microphone),
+            Utterance(speaker: inherited, start: 2, end: 3, text: "可以。", track: .microphone),
+            Utterance(speaker: inherited, start: 3, end: 4, text: "我来复核。", track: .microphone)
+        ]
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, _ in
+            #expect(rules.contains("[short]") && rules.contains("surrounding question"))
+            #expect(input.contains("1 p1 00:00") && input.contains("2 [short] 00:02 可以。"))
+            #expect(input.contains("3 [short] 00:03 我来复核。") && !input.contains("p2"))
+            return #"{"overview":"Follow up","items":[{"kind":"action","body":"Send","line":2,"owner":"p1"},{"kind":"action","body":"Review","line":3,"owner":""}]}"#
+        }
+        let recap = try await engine.summarize(note, options: .init(mode: .transcript))
+        #expect(recap.items.map(\.owner) == [host, nil])
+        #expect(recap.items.map(\.citation) == note.utterances.dropFirst().map(\.id))
+        #expect(LocalExtract.recap(for: note).items.first { $0.citation == note.utterances.last?.id }?.owner == nil)
+        #expect(note.utterances[1].speaker == inherited)
+    }
+
     @Test func aLongMixedTurnRetainsItsSpeakerAndCitationOnEachFragment() {
         let prefix = "17 p3 04:39 [mixed] "
         let body = String(repeating: "很长的一句发言", count: 3000)

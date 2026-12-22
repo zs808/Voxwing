@@ -123,7 +123,7 @@ enum TranscriptAssembly {
         let names = Dictionary(grouping: invitees.filter { !$0.trimmed.isEmpty }) {
             String($0.split(separator: " ").first ?? "").normalized
         }
-        for (i, line) in note.utterances.enumerated() where !line.overlap {
+        for (i, line) in note.utterances.enumerated() where !line.overlap && !line.isShortDuration {
             if line.track == .system {
                 for cue in cues where line.start <= cue.time && cue.time <= line.end {
                     signals[line.speaker, default: [:]][cue.name, default: 0] += 1

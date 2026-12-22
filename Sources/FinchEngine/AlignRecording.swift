@@ -12,11 +12,13 @@ extension Meeting {
     }
 
     var comparisonTracks: [AudioTrack] {
+        let shorts = shortTurnIDs
         let candidates = Set(speakers.filter(\.canAlignByVoice).map(\.id))
         let labels = Dictionary(grouping: utterances, by: \.speaker)
         return tracks.filter { track in
             labels.count { id, turns in
-                candidates.contains(id) && turns.allSatisfy { !$0.edited && $0.track == track && canCompareVoice($0) }
+                candidates.contains(id) && turns.contains { !shorts.contains($0.id) } &&
+                    turns.allSatisfy { !$0.edited && $0.track == track && canCompareVoice($0) }
             } > 1
         }
     }
@@ -41,13 +43,14 @@ extension FileTranscriber {
     static func merges(in note: Meeting, track: AudioTrack, analysis: VoiceAnalysis,
                        profiles: [VoiceProfile] = []) -> [String: String] {
         let groups = Dictionary(grouping: note.utterances, by: \.speaker)
+        let shorts = note.shortTurnIDs
         var rows: [VoiceLine] = []
         var people: [Int: String] = [:]
         for (index, speaker) in note.speakers.enumerated() {
             guard speaker.canAlignByVoice, let phrases = groups[speaker.id],
                   phrases.allSatisfy({ !$0.edited && $0.track == track && note.canCompareVoice($0) }) else { continue }
             people[index] = speaker.id
-            rows += phrases.map {
+            rows += phrases.filter { !shorts.contains($0.id) }.map {
                 VoiceLine(start: $0.start, end: $0.end, text: "", speakerID: index,
                           overlap: $0.overlap, modelClip: $0.modelClip)
             }

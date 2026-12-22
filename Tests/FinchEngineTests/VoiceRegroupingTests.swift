@@ -3,6 +3,41 @@ import Testing
 @testable import FinchEngine
 
 struct VoiceRegroupingTests {
+    @Test func shortVoiceNeedsAnIndependentMatchEvenInsideAUnanimousGroup() {
+        var note = fixture([""], count: 3)
+        note.utterances[2].end = 21.2
+        let ids = note.utterances.map(\.id)
+        let strong = [ids[0]: a.id, ids[1]: a.id]
+        let supported = TurnReview.withGroupSupport(note, directory: [a,b], strict: strong, candidates: [ids[2]: a.id])
+        #expect(supported == strong)
+        let result = VoiceRegrouping.apply(to: note, directory: [a,b], selected: [a.id,b.id],
+            verified: [ids[0]: a.id, ids[1]: a.id, ids[2]: a.id], protected: [])
+        var after = result.meeting
+        #expect(after.utterances[2].speaker == "p1" && after.shortTurnIDs.isEmpty)
+        #expect(after.speakerChanges?.changed == 1 && after.canUndoRegroup)
+        after.restoreTranscript()
+        #expect(after.shortTurnIDs == [ids[2]])
+        #expect(after.utterances == note.utterances)
+    }
+
+    @Test func shortTurnsCannotBeConcatenatedForEnrollmentOrNameAnotherTurn() {
+        var note = fixture(["",""], count: 1)
+        note.invitees = ["Alex"]
+        note.utterances[0].text = "Alex, is that fine?"
+        for i in 0..<3 {
+            let start = 5 + Double(i) * 1.1
+            note.utterances.append(Utterance(speaker: "p2", start: start, end: start + 1.1,
+                text: "OK", track: .microphone))
+        }
+        note.suggestParticipants()
+        #expect(note.speakers[1].suggestedName == nil)
+        #expect(EnrollmentClip.candidates(in: note)["p2"] == nil)
+        #expect(!note.comparisonTracks.contains(.microphone))
+        #expect(note.speakerExamples["p2"] == nil)
+        note.utterances.append(Utterance(speaker: "p2", start: 11, end: 15, text: "Another sentence.", track: .microphone))
+        #expect(VoiceProbe.candidates(in: note, for: ["p2"]).flatMap(\.ranges).allSatisfy { $0.lowerBound >= 11 })
+    }
+
     let a = KnownVoice(name: "A", vector: [1,0])
     let b = KnownVoice(name: "B", vector: [0,1])
 

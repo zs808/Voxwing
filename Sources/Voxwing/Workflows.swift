@@ -649,7 +649,8 @@ extension Workspace {
                 let matches = LocalExtract.relatedLines(question: question, in: records)
                 response = matches.compactMap { meetingID, line -> String? in
                     guard let n = records.firstIndex(where: { $0.id == meetingID }) else { return nil }
-                    return "[M\(n + 1) \(records[n].transcriptTime(line.start))] \(records[n].label(line.speaker)): \(line.text)"
+                    let who = records[n].turnLabel(line, shorts: records[n].shortTurnIDs)
+                    return "[M\(n + 1) \(records[n].transcriptTime(line.start))] \(who): \(line.text)"
                 }.joined(separator: "\n\n").nonEmpty ?? String(localized: "No matching transcript passages. Try a name or a phrase from the call.")
             }
             try Task.checkCancellation()

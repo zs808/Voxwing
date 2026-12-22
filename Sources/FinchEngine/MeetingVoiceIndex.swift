@@ -177,7 +177,8 @@ public struct MeetingVoiceIndex: Sendable {
             }
             guard let feature = try pair(probe.line.track, probe.range),
                   let winner = Self.match(feature, bank: bank, duration: probe.length),
-                  winner != probe.line.speaker else { continue }
+                  winner != probe.line.speaker || (probe.line.isShortDuration && probe.line.shortAttribution != .verified)
+            else { continue }
             moves[probe.line.id] = winner
         }
         try Task.checkCancellation()

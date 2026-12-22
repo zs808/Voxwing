@@ -7,6 +7,64 @@ import Testing
 
 @MainActor @Suite
 struct SpeakerActivityTests {
+    @Test func shortRepliesRemainInOrderWithoutInflatingPeople() throws {
+        var note = Meeting(title: "Replies", origin: .room)
+        note.tracks = [.microphone]
+        let a = note.addSpeaker(name: "Alex")
+        let b = note.addSpeaker()
+        note.utterances = [
+            Utterance(speaker: a, start: 0, end: 1.5, text: "Review", track: .microphone),
+            Utterance(speaker: b, start: 2, end: 3.499, text: "Yes", track: .microphone),
+            Utterance(speaker: a, start: 4, end: 4.25, text: "Wait", track: .microphone)
+        ]
+        let activity = SpeakerActivity(note)
+        #expect(activity.count(.short) == 2)
+        #expect(activity.members(.voices).map(\.id) == [a])
+        #expect(activity.members(.short).isEmpty && activity.stats[a]?.turns == 1)
+        #expect(note.transcriptLines(matching: "", speaker: nil) == note.utterances)
+        #expect(note.transcriptLines(matching: "", speaker: a).map(\.text) == ["Review"])
+        #expect(note.transcriptLines(matching: "Alex", speaker: nil).map(\.text) == ["Review"])
+        #expect(note.transcriptLines(matching: "", speaker: nil, activity: activity, group: .short).map(\.text) == ["Yes","Wait"])
+        #expect(!note.export(.text).contains("Alex: Wait") && !note.export(.srt).contains("Alex: Wait"))
+        let yes = note.utterances[1].id, wait = note.utterances[2].id
+        note.reassign(yes, to: a)
+        note.reassign(wait, to: a)
+        #expect(note.shortTurnIDs.isEmpty)
+        #expect(SpeakerActivity(note).members(.voices).map(\.id) == [a])
+        note.utterances[2].shortAttribution = .unassigned
+        note.tracks = []
+        let restored = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(note))
+        #expect(restored.shortTurnIDs == [wait])
+        #expect(restored.utterances[2].speaker == a)
+    }
+
+    @Test func manualEvidenceMixedNoiseAndSelfTakePrecedence() {
+        var note = Meeting(title: "Replies", origin: .call)
+        note.tracks = [.system, .microphone]
+        for i in 0..<9 {
+            let id = note.addSpeaker(isMe: i == 0)
+            note.utterances.append(Utterance(speaker: id, start: Double(i), end: Double(i)+1,
+                text: "OK", track: i == 0 ? .microphone : .system))
+        }
+        note.speakers[1].isMixed = true
+        note.speakers[2].isNoise = true
+        note.confirmedVoiceExamples = [note.utterances[3].id]
+        note.meetingVoiceSamples = [note.utterances[4].id]
+        note.utterances[5].edited = true
+        note.utterances[6].reviewedSpeaker = "p7"
+        note.utterances[7].shortAttribution = .verified
+        #expect(note.shortTurnIDs == [note.utterances[8].id])
+        #expect(note.speakerExamples["p9"] == nil)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let exported = try? decoder.decode(Meeting.self, from: Data(note.export(.json).utf8))
+        #expect(exported?.shortTurnIDs == note.shortTurnIDs)
+        note.resetVoiceMatches()
+        #expect(note.shortTurnIDs == Set(note.utterances.suffix(2).map(\.id)))
+        note.transcriptClockStart = 34200
+        #expect(note.shortTurnIDs.isEmpty)
+    }
+
     private func writeLevels(_ levels: [Int16], to url: URL) throws {
         let file = try AudioFiles.writableFile(url)
         defer { file.close() }
@@ -249,7 +307,7 @@ struct SpeakerActivityTests {
         var marked = try #require(try vault.load().meetings.first)
         let activity = SpeakerActivity(marked)
         #expect(activity.groups.contains(.mixed) && activity.members(.mixed).map(\.id) == [id])
-        #expect(activity.count(.voices) == 2 && activity.count(.noise) == 0)
+        #expect(activity.count(.voices) == 1 && activity.count(.short) == 1 && activity.count(.noise) == 0)
         #expect(marked.transcriptLines(matching: "", speaker: nil) == note.utterances)
         #expect(marked.transcriptLines(matching: "", speaker: nil, activity: activity, group: .mixed).count == 2)
         #expect(marked.recapSource.utterances == note.utterances && marked.recap == note.recap)

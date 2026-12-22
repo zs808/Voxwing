@@ -103,6 +103,7 @@ struct SpeakerSheet: View {
     @State private var preparationMessage = ""
     private let sample: Utterance?
     private let mergeLabels: [String: String]
+    private let mergeChoices: [Speaker]
     @State private var evidence: KnownVoice.Evidence?
     private var example: EnrollmentClip? { EnrollmentClip.example(in: note, speaker: speaker.id, preview: sample?.id) }
     private var vector: [Float]? { prepared }
@@ -127,7 +128,8 @@ struct SpeakerSheet: View {
         _useMeetingVoice = State(initialValue: !selected.isEmpty && app.canUseMeetingVoices(note))
         let primary = options.first?.id == sample?.id ? options.first?.id : nil
         _selectedSamples = State(initialValue: selected.isEmpty ? Set([primary].compactMap { $0 }) : selected)
-        let candidates = note.speakers.filter { $0.id != speaker.id && $0.isIndividual }
+        let candidates = note.visibleSpeakers(excluding: note.shortTurnIDs).filter { $0.id != speaker.id && $0.isIndividual }
+        mergeChoices = candidates
         let groups = Dictionary(grouping: candidates, by: \.label)
         var labels: [String: String] = [:]
         for person in candidates where (groups[person.label]?.count ?? 0) > 1 {
@@ -224,7 +226,7 @@ struct SpeakerSheet: View {
                     directoryOptions
                 }
             }
-            if speaker.isIndividual && note.speakers.contains(where: { $0.id != speaker.id && $0.isIndividual }) {
+            if speaker.isIndividual && !mergeChoices.isEmpty {
                 Divider()
                 Picker(useMeetingVoice ? String(localized: "Assign selected samples to") :
                         sameNameTarget == nil ? String(localized: "Same person as") : String(localized: "Matching speaker"),
@@ -237,7 +239,7 @@ struct SpeakerSheet: View {
                            }
                        })) {
                     Text(useMeetingVoice ? String(localized: "Current speaker") : String(localized: "Keep separate")).tag(String?.none)
-                    ForEach(note.speakers.filter { $0.id != speaker.id && $0.isIndividual && !(useMeetingVoice && $0.isMe) }) { person in
+                    ForEach(mergeChoices.filter { !(useMeetingVoice && $0.isMe) }) { person in
                         Text(mergeLabels[person.id] ?? person.label).tag(Optional(person.id))
                     }
                 }
@@ -430,6 +432,10 @@ struct SpeakerSheet: View {
 }
 
 struct LineSheet: View {
+    private static let shortCode = "[short]"
+    private let wasShort: Bool
+    private let canLeaveShort: Bool
+    private let choices: [Speaker]
     let app: Workspace
     let note: Meeting
     let phrase: Utterance
@@ -447,7 +453,17 @@ struct LineSheet: View {
         self.note = note
         self.phrase = phrase
         _text = State(initialValue: phrase.text)
-        _speaker = State(initialValue: phrase.speaker)
+        let shorts = note.shortTurnIDs
+        let short = shorts.contains(phrase.id)
+        wasShort = short
+        canLeaveShort = short || (phrase.isShortDuration && note.hasSpeechTiming &&
+            note.speaker(phrase.speaker).map { $0.isIndividual && !$0.isMe } == true &&
+            note.confirmedVoiceExamples?.contains(phrase.id) != true && note.meetingVoiceSamples?.contains(phrase.id) != true)
+        let visible = Set(note.visibleSpeakers(excluding: shorts).map(\.id))
+        choices = note.speakers.filter {
+            (!$0.isNoise || $0.id == phrase.speaker) && (visible.contains($0.id) || !$0.name.isEmpty)
+        }
+        _speaker = State(initialValue: short ? Self.shortCode : phrase.speaker)
         eligible = app.canUseMeetingVoices(note) &&
             note.meetingVoiceChoices[phrase.speaker]?.contains(where: { $0.id == phrase.id }) == true
         _matchVoice = State(initialValue: note.meetingVoiceSamples?.contains(phrase.id) == true)
@@ -457,7 +473,8 @@ struct LineSheet: View {
         EditorSheet(title: String(localized: "Edit transcript · ") + note.transcriptTime(phrase.start), icon: "quote.bubble",
                     enabled: !text.trimmed.isEmpty, commit: save) {
             Picker(String(localized: "Speaker"), selection: $speaker) {
-                ForEach(note.speakers.filter { !$0.isNoise || $0.id == phrase.speaker }) { Text($0.label).tag($0.id) }
+                if canLeaveShort { Text(String(localized: "Short turn · speaker uncertain")).tag(Self.shortCode) }
+                ForEach(choices) { Text($0.label).tag($0.id) }
                 Divider()
                 Text(String(localized: "New speaker…")).tag("")
             }
@@ -476,7 +493,10 @@ struct LineSheet: View {
         guard app.meeting(note.id) == note, !app.screenLocked, app.busy[note.id] == nil else { return }
         app.change(note.id) { note in
             guard let index = note.utterances.firstIndex(where: { $0.id == phrase.id }) else { return }
-            if speaker != phrase.speaker {
+            if speaker == Self.shortCode {
+                note.utterances[index].shortAttribution = .unassigned
+                note.utterances[index].reviewedSpeaker = nil
+            } else if speaker != phrase.speaker || wasShort {
                 let id = speaker.isEmpty ? note.addSpeaker(name: String(newName.prefix(120))) : speaker
                 note.reassign(phrase.id, to: id)
             }
@@ -484,7 +504,7 @@ struct LineSheet: View {
             note.utterances[index].edited = true
             note.voiceChecks?.removeAll { $0.id == phrase.id }
         }
-        if speaker != phrase.speaker {
+        if speaker != (wasShort ? Self.shortCode : phrase.speaker) {
             if !(canMatch && matchVoice) { app.retireLearning(in: note.id, lines: [phrase.id]) }
             app.vectors[note.id]?[phrase.speaker] = nil
             app.vectors[note.id]?[speaker] = nil

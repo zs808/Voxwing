@@ -2,13 +2,14 @@ import FinchEngine
 import SwiftUI
 
 enum SpeakerGroup: Hashable {
-    case voices, main, brief, mixed, noise, all
+    case voices, main, brief, short, mixed, noise, all
 
     var title: String {
         switch self {
         case .voices: String(localized: "Speakers")
         case .main: String(localized: "Main")
         case .brief: String(localized: "Occasional")
+        case .short: String(localized: "Short turns")
         case .mixed: String(localized: "Mixed")
         case .noise: String(localized: "Noise")
         case .all: String(localized: "All")
@@ -49,14 +50,22 @@ struct SpeakerActivity {
     private(set) var stats: [String: Stats] = [:]
     private var categories: [String: SpeakerGroup] = [:]
     private var counts: [SpeakerGroup: Int] = [:]
+    private var groupsWithShorts: Set<String> = []
     let active: Bool
+    let shorts: Set<UUID>
 
     init(_ note: Meeting, preview: Bool = false) {
-        speakers = note.speakers
-        active = note.state != .recording && !preview && !speakers.isEmpty
+        active = note.state != .recording && !preview && !note.speakers.isEmpty
+        shorts = active ? note.shortTurnIDs : []
+        speakers = active ? note.visibleSpeakers(excluding: shorts) : note.speakers
         guard active else { return }
         let clockOnly = note.transcriptClockStart != nil
+        counts[.short] = shorts.count
         for line in note.utterances {
+            if shorts.contains(line.id) {
+                groupsWithShorts.insert(line.speaker)
+                continue
+            }
             stats[line.speaker, default: Stats()].add(line, clockOnly: clockOnly)
         }
         for person in speakers {
@@ -78,10 +87,11 @@ struct SpeakerActivity {
         var result: [SpeakerGroup] = [.voices]
         if count(.main) > 0 && (count(.brief) > 0 || count(.mixed) > 0) { result.append(.main) }
         if count(.brief) > 0 && count(.voices) > 1 { result.append(.brief) }
+        if !shorts.isEmpty { result.append(.short) }
         if count(.mixed) > 0 { result.append(.mixed) }
         if count(.noise) > 0 {
             result.append(.noise)
-            if count(.voices) > 0 { result.append(.all) }
+            if count(.voices) > 0 || !shorts.isEmpty { result.append(.all) }
         }
         return result
     }
@@ -99,6 +109,7 @@ struct SpeakerActivity {
     }
 
     func members(_ group: SpeakerGroup) -> [Speaker] {
+        if group == .short { return [] }
         if group == .all || group == .voices && count(.noise) == 0 { return speakers }
         return speakers.filter { includes($0.id, in: group) }
     }
@@ -112,13 +123,15 @@ struct SpeakerActivity {
     var batchCandidates: [String] {
         speakers.compactMap { person in
             guard person.needsName, person.suggestedName == nil, categories[person.id] == .brief,
-                  let info = stats[person.id], !info.edited else { return nil }
+                  !groupsWithShorts.contains(person.id), let info = stats[person.id], !info.edited else { return nil }
             return person.id
         }
     }
 
     func label(_ group: SpeakerGroup) -> String {
-        let title = group == .voices && count(.noise) == 0 ? SpeakerGroup.all.title : group.title
+        if group == .short { return String(format: String(localized: "%@ short turns"), shorts.count.formatted()) }
+        if group == .voices && !shorts.isEmpty && count(.voices) == 0 { return String(localized: "Transcript") }
+        let title = group == .voices && count(.noise) == 0 && shorts.isEmpty ? SpeakerGroup.all.title : group.title
         return title + " " + count(group).formatted()
     }
 }

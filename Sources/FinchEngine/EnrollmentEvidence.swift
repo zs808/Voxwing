@@ -4,7 +4,8 @@ extension Meeting {
     /// The rename popover plays the first longest solo turn, capped at ten seconds.
     public var speakerExamples: [String: Utterance] {
         var result: [String: Utterance] = [:]
-        for line in utterances where !line.overlap {
+        let shorts = shortTurnIDs
+        for line in utterances where !line.overlap && !shorts.contains(line.id) {
             if let best = result[line.speaker],
                min(10, best.end - best.start) >= min(10, line.end - line.start) { continue }
             result[line.speaker] = line

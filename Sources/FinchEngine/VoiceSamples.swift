@@ -24,6 +24,7 @@ public struct EnrollmentClip: Identifiable, Hashable, Sendable {
 
     public static func candidates(in note: Meeting, limit: Int = 6) -> [String: [EnrollmentClip]] {
         let valid = Set(note.speakers.filter { $0.isIndividual }.map(\.id))
+        let shorts = note.shortTurnIDs
         var groups: [String: [EnrollmentClip]] = [:]
         for track in note.tracks {
             let rows = note.utterances.filter { $0.track == track && $0.start >= 0 && $0.end > $0.start }
@@ -35,7 +36,8 @@ public struct EnrollmentClip: Identifiable, Hashable, Sendable {
                 var end = first.end
                 index += 1
                 // Short adjacent turns by the same speaker can form one useful sample.
-                while index < rows.count, !first.overlap, !rows[index].overlap,
+                while index < rows.count, !shorts.contains(first.id), !shorts.contains(rows[index].id),
+                      !first.overlap, !rows[index].overlap,
                       rows[index].speaker == first.speaker, rows[index].start >= end,
                       rows[index].start - end <= 0.35, rows[index].end - first.start <= 10 {
                     end = rows[index].end
@@ -43,7 +45,7 @@ public struct EnrollmentClip: Identifiable, Hashable, Sendable {
                 }
                 let start = max(first.start, previousEnd)
                 previousEnd = max(previousEnd, end)
-                guard valid.contains(first.speaker), !first.overlap else { continue }
+                guard valid.contains(first.speaker), !first.overlap, !shorts.contains(first.id) else { continue }
                 let stop = min(end, index < rows.count ? rows[index].start : end, start + 10)
                 guard stop - start >= 3 else { continue }
                 let trim = stop - start >= 3.31 ? 0.15 : 0
@@ -80,6 +82,7 @@ public struct VoiceProbe: Sendable {
 
     public static func candidates(in note: Meeting, for ids: Set<String>) -> [Self] {
         let regular = EnrollmentClip.candidates(in: note, limit: 3)
+        let unassigned = note.shortTurnIDs
         let valid = Set(note.speakers.filter { ids.contains($0.id) && $0.isIndividual }.map(\.id))
         var result = valid.sorted().flatMap { id in
             (regular[id] ?? []).map { Self(speaker: id, track: $0.track, ranges: [$0.range]) }
@@ -91,7 +94,7 @@ public struct VoiceProbe: Sendable {
             var previousEnd = 0.0
             for (i, row) in rows.enumerated() {
                 defer { previousEnd = max(previousEnd, row.end) }
-                guard valid.contains(row.speaker), !row.overlap, let count = counts[row.speaker],
+                guard valid.contains(row.speaker), !row.overlap, !unassigned.contains(row.id), let count = counts[row.speaker],
                       count > 0 && count < 3 else { continue }
                 let next = i + 1 < rows.count ? rows[i + 1].start : Double.infinity
                 let start = max(row.start, previousEnd) + 0.08

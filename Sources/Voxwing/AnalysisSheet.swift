@@ -136,6 +136,9 @@ struct AnalysisSheet: View {
             if !transcribe && !note.mixedIDs.isEmpty {
                 Hint(String(localized: "Keep these turns in recaps. The model considers each turn in context."))
             }
+            if !transcribe && !note.shortTurnIDs.isEmpty {
+                Hint(String(localized: "Short turns are included. The model uses context to infer a speaker when possible."))
+            }
             if needsReplacement {
                 Toggle(String(localized: "Replace the transcript, speakers and summary. Keep one previous version."), isOn: $replace)
                     .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)

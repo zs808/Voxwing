@@ -174,7 +174,9 @@ import Testing
                 let id = a.addSpeaker()
                 a.speakers[1].suggestedName = "Provisional"
                 a.speakers[1].voiceSuggestion = true
-                a.utterances.append(Utterance(speaker: id, start: 1, end: 2, text: "First", track: .microphone, modelClip: 0))
+                // Keep this anonymous turn eligible for the cross-clip comparison.
+                a.utterances[0].end = 0.5
+                a.utterances.append(Utterance(speaker: id, start: 0.5, end: 2, text: "First", track: .microphone, modelClip: 0))
             }
             let a = try #require(app.meeting(original.id))
             let joined = try RecordingEdit.join([a, b], title: "Joined", fill: false)

@@ -363,7 +363,8 @@ struct MeetingMenu: View {
                     app.consolidateExistingVoices(note.id)
                 }.disabled(app.knownVoices.isEmpty || app.voiceStorageError || app.demo || app.screenLocked)
             }
-            if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) {
+            if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) ||
+                note.utterances.contains(where: { $0.shortAttribution == .verified }) {
                 Button(String(localized: "Clear voice matches for this meeting"), systemImage: "person.crop.circle.badge.minus") {
                     app.change(note.id) { $0.resetVoiceMatches() }
                 }.disabled(app.busy[note.id] != nil || note.state == .recording)

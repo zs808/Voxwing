@@ -5,6 +5,7 @@ import Foundation
 public enum LocalExtract {
     public static func recap(for meeting: Meeting) -> Recap {
         let source = meeting.recapSource
+        let shorts = source.shortTurnIDs
         let eligible = source.utterances.filter { line in
             line.text.trimmed.count > 6 || line.text.unicodeScalars.contains { $0.properties.isIdeographic }
         }
@@ -27,7 +28,8 @@ public enum LocalExtract {
                 kind = .risk
             } else { continue }
             let body = String(sentence.prefix(550))
-            result.append(RecapItem(kind: kind, body: body, owner: kind == .action ? line.speaker : nil, citation: line.id))
+            let owner = kind == .action && !shorts.contains(line.id) ? line.speaker : nil
+            result.append(RecapItem(kind: kind, body: body, owner: owner, citation: line.id))
         }
 
         // Punctuation alone cannot tell which questions remain open. Sample
@@ -66,8 +68,9 @@ public enum LocalExtract {
         let words = words(in: question)
         var matches: [(UUID, Utterance, Int)] = []
         for note in meetings {
+            let shorts = note.shortTurnIDs
             for line in note.utterances {
-                let score = words.intersection(self.words(in: line.text + " " + note.label(line.speaker))).count
+                let score = words.intersection(self.words(in: line.text + " " + note.turnLabel(line, shorts: shorts))).count
                 if score > 0 { matches.append((note.id, line, score)) }
             }
         }

@@ -80,6 +80,13 @@ struct LoopbackTests {
             var note = transcript.applying(to: original)
             try #require(note.speakers.count == 2 && note.utterances.count == 2)
             #expect(note.utterances.last?.text == "I can do Friday.")
+            // Both replies are shorter than 1.5 seconds. The stub returns
+            // p2 regardless of whether that ID was actually in the request.
+            #expect(note.shortTurnIDs.count == 2)
+            let uncertain = try await engine.summarize(note, options: RecapOptions(mode: .device))
+            #expect(uncertain.items.first?.owner == nil)
+            #expect(uncertain.items.first?.citation == note.utterances.last?.id)
+            note.utterances[1].reviewedSpeaker = note.utterances[1].speaker
             let result = try await engine.summarize(note, options: RecapOptions(mode: .device))
             note.replaceRecap(result)
             let task = try #require(note.recap.items.first)

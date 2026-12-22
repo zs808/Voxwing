@@ -78,10 +78,11 @@ enum AgentDataset {
             row["notesTruncated"] = meeting.notes.utf8.count > 16_384
         }
         if request.transcript {
+            let shorts = meeting.shortTurnIDs
             let page = paged(meeting.utterances, key: "transcript", request: request) { line in
                 [
                     "id": line.id.uuidString, "start": line.start, "end": line.end,
-                    "speaker": clipped(meeting.label(line.speaker), 256), "overlap": line.overlap,
+                    "speaker": clipped(meeting.turnLabel(line, shorts: shorts), 256), "overlap": line.overlap,
                     "text": clipped(line.text, 4096), "truncated": line.text.utf8.count > 4096,
                 ]
             }

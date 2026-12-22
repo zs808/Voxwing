@@ -51,14 +51,16 @@ extension Meeting {
             if transcriptClockStart != nil {
                 return utterances.map { "\(label($0.speaker))\n\(transcriptTime($0.start))\n\($0.text)" }.joined(separator: "\n")
             }
-            return utterances.map { "[\(ClockText.time($0.start))] \(label($0.speaker)): \($0.text)" }
+            let shorts = shortTurnIDs
+            return utterances.map { "[\(ClockText.time($0.start))] \(turnLabel($0, shorts: shorts)): \($0.text)" }
                 .joined(separator: "\n")
         case .srt, .vtt:
             let web = format == .vtt
+            let shorts = shortTurnIDs
             let rows = utterances.enumerated().map { index, line -> String in
                 let from = ClockText.subtitle(line.start, web: web)
                 let to = ClockText.subtitle(max(line.start + 0.1, line.end), web: web)
-                let caption = "\(label(line.speaker)): \(line.text)".split(whereSeparator: \.isNewline).joined(separator: " ")
+                let caption = "\(turnLabel(line, shorts: shorts)): \(line.text)".split(whereSeparator: \.isNewline).joined(separator: " ")
                     .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                     .replacingOccurrences(of: ">", with: "&gt;")
                 return "\(index + 1)\n\(from) --> \(to)\n\(caption)\n"
@@ -73,7 +75,17 @@ extension Meeting {
             copy.audioImportedAt = nil
             copy.voiceChecks = nil
             copy.confirmedVoiceExamples = nil
-            for i in copy.utterances.indices { copy.utterances[i].reviewedSpeaker = nil }
+            let shorts = shortTurnIDs
+            for i in copy.utterances.indices {
+                let line = utterances[i]
+                copy.utterances[i].reviewedSpeaker = nil
+                if shorts.contains(line.id) {
+                    copy.utterances[i].shortAttribution = .unassigned
+                } else if line.isShortDuration && (line.reviewedSpeaker == line.speaker ||
+                    confirmedVoiceExamples?.contains(line.id) == true || meetingVoiceSamples?.contains(line.id) == true) {
+                    copy.utterances[i].shortAttribution = .verified
+                }
+            }
             copy.calendarTitle = nil
             copy.warnings = []
             for index in copy.speakers.indices {

@@ -42,7 +42,10 @@ struct SpeakerStrip: View {
                                 NoiseAction(app: app, note: note, speaker: person)
                             }
                     }
-                    if people.isEmpty {
+                    if group == .short || (people.isEmpty && !activity.shorts.isEmpty && group != .noise) {
+                        Text(String(localized: "Short turns stay in the recap. Click a turn to assign its speaker."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if people.isEmpty {
                         Text(String(localized: "All speakers are marked as noise."))
                             .font(.caption).foregroundStyle(.secondary)
                     } else if group == .voices && people.contains(where: \.needsName) && activity.active && app.busy[note.id] == nil {

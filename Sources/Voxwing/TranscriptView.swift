@@ -13,6 +13,10 @@ extension Meeting {
         if term.isEmpty && speaker == nil && !filterGroup { return utterances }
         var matchesName: [String: Bool] = [:]
         return utterances.filter { line in
+            if activity.shorts.contains(line.id) {
+                return speaker == nil && (group == .voices || group == .all || group == .short)
+                    && (term.isEmpty || line.text.localizedStandardContains(term))
+            }
             if filterGroup && !activity.includes(line.speaker, in: group) { return false }
             if let speaker, speaker != line.speaker { return false }
             if term.isEmpty { return true }
@@ -54,22 +58,23 @@ struct TranscriptView: View {
                 if preview != nil {
                     Label(String(localized: "Transcript preview"), systemImage: "waveform")
                         .font(.callout).foregroundStyle(.secondary)
-                } else if !people.isEmpty {
-                    let all = String(format: String(localized: "All labels (%@)"), people.count.formatted())
-                    // Measure just the selected label when the page opens. The
-                    // full list can include hundreds of clip-local speakers.
-                    let label = selection.flatMap { note.speaker($0)?.label } ?? all
-                    Menu {
-                        Picker(String(localized: "Filter speaker"), selection: Binding(get: { selection }, set: { speaker = $0 })) {
-                            Text(all).tag(String?.none)
-                            ForEach(people) { Text($0.label).tag(Optional($0.id)) }
-                        }.pickerStyle(.inline).labelsHidden()
-                    } label: {
-                        Text(label).lineLimit(1)
-                    }.frame(maxWidth: 150)
-                        .accessibilityLabel(String(localized: "Filter speaker"))
-                        .accessibilityValue(label)
-                        .help(String(localized: "Labels keep their original numbers after a merge."))
+                } else {
+                    if !people.isEmpty {
+                        let all = String(format: String(localized: "All labels (%@)"), people.count.formatted())
+                        // Measure just the selected label when the page opens.
+                        let label = selection.flatMap { note.speaker($0)?.label } ?? all
+                        Menu {
+                            Picker(String(localized: "Filter speaker"), selection: Binding(get: { selection }, set: { speaker = $0 })) {
+                                Text(all).tag(String?.none)
+                                ForEach(people) { Text($0.label).tag(Optional($0.id)) }
+                            }.pickerStyle(.inline).labelsHidden()
+                        } label: {
+                            Text(label).lineLimit(1)
+                        }.frame(maxWidth: 150)
+                            .accessibilityLabel(String(localized: "Filter speaker"))
+                            .accessibilityValue(label)
+                            .help(String(localized: "Labels keep their original numbers after a merge."))
+                    }
                     SmallAction(title: lines.count == note.utterances.count ? String(localized: "Copy transcript")
                                 : String(localized: "Copy visible transcript"), symbol: "doc.on.doc") {
                         var copy = note
@@ -94,11 +99,11 @@ struct TranscriptView: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(String(format: String(localized: "%@ labels remain (was %@) · Turns reassigned %@"),
-                                        note.speakers.count.formatted(), changes.before.formatted(), changes.changed.formatted()))
+                                        activity.count(.all).formatted(), changes.before.formatted(), changes.changed.formatted()))
                                 .fontWeight(.medium)
                             if note.canUndoRegroup {
                                 Text(String(localized: "Regrouped locally by voice.")).foregroundStyle(.secondary)
-                            } else if let counts = note.speakerBreakdown {
+                            } else if activity.count(.all) == note.speakers.count, let counts = note.speakerBreakdown {
                                 Text(String(format: String(localized: "Voice groups %@ · Uncertain %@ · Conflicts %@ · Skipped %@"),
                                             counts.groups.formatted(), counts.uncertain.formatted(),
                                             counts.conflicts.formatted(), counts.skipped.formatted()))
@@ -154,7 +159,8 @@ struct TranscriptView: View {
                         }
                     }
                     ForEach(lines) { line in
-                        TranscriptLine(app: app, note: note, line: line, focused: pointed == line.id)
+                        TranscriptLine(app: app, note: note, line: line, focused: pointed == line.id,
+                                       short: activity.shorts.contains(line.id))
                             .id(line.id)
                     }
                     if let live {
@@ -190,7 +196,13 @@ struct TranscriptView: View {
         if let id = app.revealLine {
             speaker = nil
             if let line = note.utterances.first(where: { $0.id == id }) {
-                group = activity.revealing(line.speaker, from: group)
+                if activity.shorts.contains(line.id) {
+                    if group != .all && group != .voices { group = .short }
+                } else if group == .short {
+                    group = activity.revealing(line.speaker, from: .voices)
+                } else {
+                    group = activity.revealing(line.speaker, from: group)
+                }
             }
             app.revealLine = nil
             pointed = id
@@ -266,11 +278,23 @@ private struct TranscriptLine: View {
     let note: Meeting
     let line: Utterance
     let focused: Bool
+    let short: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 9) {
-                SpeakerButton(note: note, id: line.speaker, app: app, compact: true, line: line.id)
+                if short {
+                    Button { app.sheet = .editLine(note.id, line.id) } label: {
+                        Label(String(localized: "Short turn"), systemImage: "text.bubble")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.quaternary, in: Capsule())
+                    }.buttonStyle(.plain)
+                        .disabled(app.busy[note.id] != nil)
+                        .help(String(localized: "Under 1.5 seconds. The model uses context for the recap. Click to assign a speaker."))
+                } else {
+                    SpeakerButton(note: note, id: line.speaker, app: app, compact: true, line: line.id)
+                }
                 if note.tracks.isEmpty {
                     if note.duration > 0 || note.transcriptClockStart != nil {
                         Text(note.transcriptTime(line.start)).foregroundStyle(.secondary).font(.caption.monospacedDigit())
@@ -296,7 +320,7 @@ private struct TranscriptLine: View {
             Button(String(localized: "Copy")) { app.copy(line.text) }
             Button(String(localized: "Edit…")) { app.sheet = .editLine(note.id, line.id) }
                 .disabled(app.busy[note.id] != nil || note.state == .recording)
-            if let person = note.speaker(line.speaker) {
+            if !short, let person = note.speaker(line.speaker) {
                 MixedAction(app: app, note: note, speaker: person)
                 NoiseAction(app: app, note: note, speaker: person)
             }
@@ -309,7 +333,8 @@ private struct TranscriptLine: View {
             Button(String(localized: "Add to my notes")) {
                 app.change(note.id) { note in
                     if !note.notes.isEmpty { note.notes += "\n" }
-                    note.notes += "[\(note.transcriptTime(line.start))] \(note.label(line.speaker)): \(line.text)"
+                    let label = short ? String(localized: "Short turn") : note.label(line.speaker)
+                    note.notes += "[\(note.transcriptTime(line.start))] \(label): \(line.text)"
                 }
             }
         }
