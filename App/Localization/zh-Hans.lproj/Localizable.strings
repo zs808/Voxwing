@@ -545,6 +545,9 @@
 "Share the revised prototype" = "分享修改后的原型";
 "Share" = "分享";
 "Shared meetings" = "已共享会议";
+"Allow access to all meetings" = "允许访问所有会议";
+"Includes current and future completed meetings, even archived ones. Private meetings stay hidden. Turn off to restore individual selections." = "包含现有和新增的已完成会议（含已归档），私密会议除外。关闭后恢复逐场选择。";
+"Shared through Allow access to all meetings." = "已通过「允许访问所有会议」共享。";
 "Shared with local agents" = "已与本地智能体共享";
 "Short audio clips from each track as you speak, then the transcript for a recap." = "发言时发送各音轨的短片段，之后发送转写稿以生成纪要。";
 "Show Example Meeting" = "显示示例会议";

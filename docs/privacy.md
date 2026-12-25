@@ -57,6 +57,6 @@ A confirmed optional model installation contacts Apple or Hugging Face for the c
 
 ## Local agents
 
-The [optional read-only bridge](agents.md) is off at launch. While enabled, processes running under your Mac account can query meetings that you have explicitly shared. A client can send the returned text to another service or store a copy. Marking a meeting private revokes agent access and clears its sharing flag.
+The [optional read-only bridge](agents.md) is off at launch. While enabled, processes running under your Mac account can query individually shared meetings or all completed, non-private meetings if you enable **Allow access to all meetings** for this launch. A client can send the returned text to another service or store a copy. Marking a meeting private revokes agent access and clears its sharing flag.
 
 [Back to Voxwing](../README.md) · [Report a security issue](../SECURITY.md)

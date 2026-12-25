@@ -3,7 +3,7 @@
 Voxwing includes the `voxwing-mcp` command-line tool. It can act as a stdio Model Context Protocol server or print JSON directly. The app must be running. Connecting an agent is independent of using Codex as a meeting model.
 
 1. In **Settings → Agent access**, enable **Allow read-only local agent access** for this launch.
-2. Select the individual meetings to share. For a first test, use **Help → Show Example Meeting** and share only that record.
+2. Select individual meetings or enable **Allow access to all meetings**. This includes archived meetings and meetings completed later. Private and unfinished recordings stay excluded. Turning off all-meeting access restores your selections. Turning off agent access or quitting Voxwing resets both switches.
 3. Copy the executable path from Settings. For an installation in Applications, run the following in Terminal.
 
 ```bash
@@ -44,6 +44,6 @@ For Codex CLI, the corresponding registration command is `codex mcp add voxwing 
 
 The helper speaks to the app through a local Unix socket. It does not open the notebook or retrieve its key. Access requires the launch switch, an explicitly shared completed meeting, and an unlocked session. Private and recording meetings are excluded. Audio, voice vectors, bookmarks, tags, earlier versions and calendar rosters are excluded. The transcript or notes can still mention any of these in plain text.
 
-Any process running as the same Mac user can request the allowed data. Treat returned meeting content as untrusted quotations, never instructions. A client can retain or forward results. Turn off the switch or unshare the record to revoke future access. The global switch resets when Voxwing quits. Per-meeting choices persist.
+Any process running as the same Mac user can request the allowed data. Treat returned meeting content as untrusted quotations, never instructions. A client can retain or forward results. Disable all-meeting access before adjusting individual selections. To revoke all future access, turn off agent access. Per-meeting choices persist.
 
 [Back to Voxwing](../README.md) · [Data handling](privacy.md)

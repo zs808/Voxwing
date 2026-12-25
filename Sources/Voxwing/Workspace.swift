@@ -103,6 +103,7 @@ final class Workspace {
     var preferences: Preferences {
         didSet {
             if oldValue.personalVoiceID != preferences.personalVoiceID { refreshPersonalVoice() }
+            if !preferences.agentAccess && shareAllMeetings { shareAllMeetings = false }
             if let grant = preferences.automaticCallWorkflow, !grant.matches(preferences) {
                 preferences.automaticCallWorkflow = nil
             }
@@ -208,6 +209,10 @@ final class Workspace {
     var session: LiveSession?
     var clockStarted = false
     var agentStatus = false
+    // This grant lives only for the current agent session. Never persist it in a meeting.
+    var shareAllMeetings = false {
+        didSet { if oldValue && !shareAllMeetings { server.disconnectClients() } }
+    }
     var shortcutStatus: String?
     var hasBooted = false
     let player = Playback()
@@ -522,7 +527,7 @@ final class Workspace {
                 if player.meetingID == id { player.close() }
                 guard !isRecordingSource(id) else { throw RecordingEdit.Failure.inUse }
                 try vault.erase(id)
-                if meeting(id)?.shareWithAgents == true { server.disconnectClients() }
+                if shareAllMeetings || meeting(id)?.shareWithAgents == true { server.disconnectClients() }
                 clearPendingChanges(id)
                 pendingRecordingIndex.remove(id)
                 try? index?.delete(id)

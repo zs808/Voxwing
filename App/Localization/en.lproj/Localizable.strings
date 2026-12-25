@@ -545,6 +545,9 @@
 "Share the revised prototype" = "Share the revised prototype";
 "Share" = "Share";
 "Shared meetings" = "Shared meetings";
+"Allow access to all meetings" = "Allow access to all meetings";
+"Includes current and future completed meetings, even archived ones. Private meetings stay hidden. Turn off to restore individual selections." = "Includes current and future completed meetings, even archived ones. Private meetings stay hidden. Turn off to restore individual selections.";
+"Shared through Allow access to all meetings." = "Shared through Allow access to all meetings.";
 "Shared with local agents" = "Shared with local agents";
 "Short audio clips from each track as you speak, then the transcript for a recap." = "Short audio clips from each track as you speak, then the transcript for a recap.";
 "Show Example Meeting" = "Show Example Meeting";

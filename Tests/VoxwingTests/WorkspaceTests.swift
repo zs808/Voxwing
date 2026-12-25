@@ -5,6 +5,41 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WorkspaceTests {
+    @Test func sharingAllIsTemporaryAndPreservesIndividualChoices() {
+        let app = Workspace(demo: false)
+        app.sessionGate = SessionGate(consoleReady: { true })
+        var chosen = Meeting(title: "Chosen", origin: .room)
+        chosen.shareWithAgents = true
+        var archived = Meeting(title: "Archived", origin: .imported)
+        archived.archived = true
+        var hidden = Meeting(title: "Private", origin: .call)
+        hidden.localOnly = true
+        var live = Meeting(title: "Live", origin: .call)
+        live.state = .recording
+        app.meetings = [chosen, archived, hidden, live]
+        #expect(app.agentMeetings().isEmpty)
+        app.preferences.agentAccess = true
+        #expect(app.agentMeetings() == [chosen])
+        app.shareAllMeetings = true
+        #expect(app.agentMeetings().map(\.id) == [chosen.id, archived.id])
+        #expect(app.agentMeetings().allSatisfy { $0.agentReadable })
+        #expect(app.meetings == [chosen, archived, hidden, live])
+        app.meetings[3].state = .ready
+        let added = Meeting(title: "New", origin: .imported)
+        app.meetings.append(added)
+        #expect(app.agentMeetings().map(\.id) == [chosen.id, archived.id, live.id, added.id])
+        app.sessionGate = SessionGate(consoleReady: { false })
+        #expect(app.agentMeetings().isEmpty)
+        app.sessionGate = SessionGate(consoleReady: { true })
+        app.shareAllMeetings = false
+        #expect(app.agentMeetings() == [chosen])
+        app.shareAllMeetings = true
+        app.preferences.agentAccess = false
+        #expect(!app.shareAllMeetings && app.agentMeetings().isEmpty)
+        app.preferences.agentAccess = true
+        #expect(app.agentMeetings() == [chosen])
+    }
+
     @Test func recentNamesAreManualChoicesAndRespectPrivateMeetings() throws {
         let app = Workspace(demo: true)
         app.bootstrap()

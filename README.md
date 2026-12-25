@@ -104,7 +104,7 @@ Cloud requests require confirmation. Mark a meeting **Private** to block cloud p
 
 ## Local agent access
 
-The bundled read-only `voxwing-mcp` helper can list shared meetings, search transcripts, fetch a recap and read open follow-ups. Access starts off. Enable it for the current launch and select individual meetings under **Settings → Agent access**. Any process running as your Mac user can read those shared records while access is on.
+The bundled read-only `voxwing-mcp` helper can list shared meetings, search transcripts, fetch a recap and read open follow-ups. Access starts off. Under **Settings → Agent access**, select individual meetings or allow all completed, non-private meetings for this launch. Any process running as your Mac user can read those shared records while access is on.
 
 [Set up an MCP client or use the command line](docs/agents.md).
 

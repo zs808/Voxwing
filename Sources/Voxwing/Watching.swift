@@ -34,12 +34,26 @@ extension Workspace {
         }
     }
 
+    func sharesWithAgents(_ note: Meeting) -> Bool {
+        preferences.agentAccess && !note.localOnly && note.state == .ready && (shareAllMeetings || note.shareWithAgents)
+    }
+
+    func agentMeetings() -> [Meeting] {
+        guard preferences.agentAccess, failedRevocations.isEmpty, !screenLocked, !demo else { return [] }
+        return meetings.compactMap { note in
+            guard sharesWithAgents(note) else { return nil }
+            // The bridge rechecks agentReadable before and after each query.
+            var visible = note
+            visible.shareWithAgents = true
+            return visible
+        }
+    }
+
     func configureAgents() {
         if preferences.agentAccess && failedRevocations.isEmpty && !demo {
             do {
                 try server.start { [weak self] in
-                    guard let self, self.preferences.agentAccess, self.failedRevocations.isEmpty, !self.screenLocked else { return [] }
-                    return self.meetings
+                    self?.agentMeetings() ?? []
                 }
             } catch { report(error) }
         } else { server.stop() }

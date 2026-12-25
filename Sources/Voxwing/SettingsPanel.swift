@@ -285,6 +285,9 @@ private struct AgentSettings: View {
     var body: some View {
         Section {
             Toggle(String(localized: "Allow read-only local agent access"), isOn: $app.preferences.agentAccess).disabled(app.demo)
+            Toggle(String(localized: "Allow access to all meetings"), isOn: $app.shareAllMeetings)
+                .disabled(!app.preferences.agentAccess || app.demo)
+            Hint(String(localized: "Includes current and future completed meetings, even archived ones. Private meetings stay hidden. Turn off to restore individual selections."))
             Hint(String(localized: "For this launch, any process running as your Mac user can read selected meetings’ titles, dates, speakers, summaries, notes and transcripts. Agents may send text to a cloud model. Audio and voice profiles are excluded."))
             if app.preferences.agentAccess {
                 Label(app.agentStatus ? String(localized: "Listening on a local socket") : String(localized: "Server stopped"),
@@ -299,10 +302,16 @@ private struct AgentSettings: View {
         Section(String(localized: "Shared meetings")) {
             let available = app.meetings.filter { !$0.localOnly && $0.state == .ready }
             if available.isEmpty { Hint(String(localized: "No eligible meetings.")) }
-            ForEach(available) { note in
-                Toggle(note.title, isOn: Binding(get: { note.shareWithAgents }, set: { value in
-                    app.setPrivacy(note.id, local: false, share: value)
-                })).disabled(!app.preferences.agentAccess && !note.shareWithAgents)
+            if app.shareAllMeetings {
+                ForEach(available) { note in
+                    Label(note.title, systemImage: "checkmark.circle.fill").lineLimit(1)
+                }
+            } else {
+                ForEach(available) { note in
+                    Toggle(note.title, isOn: Binding(get: { note.shareWithAgents }, set: { value in
+                        app.setPrivacy(note.id, local: false, share: value)
+                    })).disabled(!app.preferences.agentAccess && !note.shareWithAgents)
+                }
             }
         }
     }

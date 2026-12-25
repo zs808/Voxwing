@@ -73,7 +73,7 @@ struct MeetingDetail: View {
                         Text(note.startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
                         if note.duration > 0 && live == nil { Text("·"); Text(note.shortDuration) }
                         if note.localOnly { Image(systemName: "lock.fill").help(String(localized: "Private meeting")) }
-                        if app.agentStatus && note.agentReadable { Image(systemName: "terminal").help(String(localized: "Shared with local agents")) }
+                        if app.agentStatus && app.sharesWithAgents(note) { Image(systemName: "terminal").help(String(localized: "Shared with local agents")) }
                     }.font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)

@@ -434,8 +434,10 @@ struct OrganizeSheet: View {
             Toggle(String(localized: "Private meeting"), isOn: $local).toggleStyle(.switch).onChange(of: local) { _, flag in if flag { share = false } }
             Text(String(localized: "Block cloud requests and agent access for this meeting. Changing this can stop pending work. It can’t recall data already sent."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle(String(localized: "Allow local agents to read this meeting"), isOn: $share)
-                .toggleStyle(.switch).disabled(local || !app.preferences.agentAccess && !share)
+            let all = app.shareAllMeetings && !local && note.state == .ready
+            Toggle(String(localized: "Allow local agents to read this meeting"), isOn: all ? .constant(true) : $share)
+                .toggleStyle(.switch).disabled(all || local || !app.preferences.agentAccess && !share)
+            if all { Text(String(localized: "Shared through Allow access to all meetings.")).font(.callout) }
             Text(app.preferences.agentAccess
                  ? String(localized: "When shared, local processes under your account can request this summary, transcript and notes.")
                  : String(localized: "Agent access is off in Settings.")).font(.callout).foregroundStyle(.secondary)
