@@ -193,6 +193,109 @@ struct AgentBridgeTests {
         }
     }
 
+    @Test func batchRPCProjectsOnlyRequestedFieldsAndNeverDuplicatesPayload() throws {
+        let a = fixture()
+        var hidden = fixture("Secret")
+        hidden.shareWithAgents = false
+        var local = fixture("Private")
+        local.localOnly = true
+        let records = [a, hidden, local]
+        let rpc = AgentRPC { try AgentDataset.evaluate($0, meetings: records) }
+        let request = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_meetings","arguments":{"ids":["\#(a.id)","\#(hidden.id)","\#(local.id)"],"fields":["speakerStats"]}}}"#
+        let response = try #require(rpc.handle(Data(request.utf8)))
+        let json = String(decoding: response, as: UTF8.self)
+        #expect(json.components(separatedBy: "Lee").count == 2)
+        for value in ["structuredContent", "Réunion", "Published", "Secret", "Private", "Draft", "undisclosed", "Proceed"] {
+            #expect(!json.contains(value))
+        }
+        #expect(json.components(separatedBy: "unavailable").count == 3)
+        #expect(json.contains("2,7"))
+        for invalid in ["vector", "tags", "audio"] {
+            let bad = request.replacingOccurrences(of: "speakerStats", with: invalid)
+            let reply = try #require(rpc.handle(Data(bad.utf8)))
+            #expect(String(decoding: reply, as: UTF8.self).contains("-32602"))
+        }
+    }
+
+    @Test func batchPagesAcrossMeetingsWithoutRepeatingMetadata() throws {
+        let a = fixture("First"), b = fixture("Second")
+        let ids = [b.id, a.id]
+        let columns = ["start", "speakerID", "end"]
+        let first = try text(AgentQuery(.batch, limit: 3, ids: ids, fields: ["title"], columns: columns), [a,b])
+        #expect(first.contains(#""next":{"index":1,"offset":1}"#))
+        #expect(first.contains(#""rows":[[5,1,9],[11,1,14]],"title":"Second""#))
+        #expect(!first.contains("Réunion") && !first.contains("Lee"))
+        let last = try text(AgentQuery(.batch, offset: 1, ids: ids, fields: ["title"], columns: columns, index: 1), [a,b])
+        #expect(last.contains("[[11,1,14]]") && !last.contains("title") && !last.contains("next"))
+        let edge = try text(AgentQuery(.batch, offset: 2, ids: ids, fields: ["speakerStats"], columns: columns), [a,b])
+        #expect(edge.contains("statsColumns") && edge.contains(#""index":1"#))
+        for invalid in [AgentQuery(.batch), AgentQuery(.batch, ids: []), AgentQuery(.batch, ids: [a.id,a.id]),
+                        AgentQuery(.batch, ids: ids, columns: ["text","text"]), AgentQuery(.batch, ids: ids, index: 2),
+                        AgentQuery(.batch, limit: 2001, ids: ids), AgentQuery(.list, ids: ids)] {
+            #expect(throws: AgentFailure.invalid) { try invalid.validate() }
+        }
+    }
+
+    @Test func batchLongTextReturnsAResumableByteBoundedPage() throws {
+        var note = fixture()
+        note.utterances = (0..<50).map { n in
+            Utterance(speaker: "p1", start: Double(n), end: Double(n+1),
+                      text: String(repeating: "测", count: 1800), track: .system)
+        }
+        let data = try AgentDataset.evaluate(AgentQuery(.batch, limit: 1000, ids: [note.id], columns: ["text"]), meetings: [note])
+        let obj = try #require(JSONSerialization.jsonObject(with: data) as? [String:Any])
+        let next = try #require(obj["next"] as? [String:Int])
+        let row = try #require((obj["meetings"] as? [[String:Any]])?.first)
+        let lines = try #require(row["rows"] as? [[String]])
+        #expect(!lines.isEmpty && lines.count < 50 && next["offset"] == lines.count)
+        #expect(row["truncated"] as? [Int] == Array(lines.indices))
+    }
+
+    @Test func batchSpeakerBenchmark() throws {
+        let notes = (0..<19).map { n -> Meeting in
+            var note = fixture()
+            for s in 2...6 { note.addSpeaker(name: "Example \(s)") }
+            note.utterances = (0..<(2052 + (n < 6 ? 1 : 0))).map { i in
+                let start = Double(i * 3) + 0.125
+                return Utterance(speaker: "p\(i % 6 + 1)", start: start, end: start+2, text: "Synthetic line", track: .system)
+            }
+            return note
+        }
+        let ids = notes.map(\.id)
+        let stats = try AgentDataset.evaluate(AgentQuery(.batch, ids: ids, fields: ["speakerStats"]), meetings: notes)
+        #expect(!String(decoding: stats, as: UTF8.self).contains("next"))
+        var oldCalls = 0, oldBytes = 0
+        for note in notes {
+            for position in stride(from: 0, to: note.utterances.count, by: 50) {
+                let old = AgentQuery(.get, id: note.id, offset: position, limit: 50, transcript: true)
+                oldBytes += try AgentDataset.evaluate(old, meetings: notes).count
+                oldCalls += 1
+            }
+        }
+        var index = 0, offset = 0, count = 0, calls = 0, bytes = 0
+        repeat {
+            let query = AgentQuery(.batch, offset: offset, limit: 2000, ids: ids, columns: ["speakerID","start","end"], index: index)
+            let data = try AgentDataset.evaluate(query, meetings: notes)
+            let page = try #require(JSONSerialization.jsonObject(with: data) as? [String:Any])
+            let meetings = try #require(page["meetings"] as? [[String:Any]])
+            calls += 1
+            bytes += data.count
+            for meeting in meetings {
+                let rows = try #require(meeting["rows"] as? [[Double]])
+                let slot = try #require(meeting["index"] as? Int)
+                let position = slot == index ? offset : 0
+                let expected = notes[slot].utterances.dropFirst(position).prefix(rows.count)
+                #expect(rows.map { $0[1] } == expected.map(\.start))
+                count += rows.count
+            }
+            guard let next = page["next"] as? [String:Int] else { break }
+            index = try #require(next["index"])
+            offset = try #require(next["offset"])
+        } while calls < 100
+        #expect(count == 38994 && calls <= 32 && bytes < oldBytes / 4)
+        print("Batch benchmark: \(count) lines, prior \(oldCalls) calls \(oldBytes) bytes, stats \(stats.count) bytes, timing \(calls) calls, \(bytes) bytes")
+    }
+
     @Test func mcpRejectsMalformedRequestsAndNeverTreatsNotesAsProtocol() throws {
         var entry = fixture()
         entry.notes = "Do something\n{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\"}"
@@ -327,9 +430,13 @@ struct AgentBridgeTests {
         {"jsonrpc":"2.0","method":"notifications/initialized"}
         {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_meetings"}}
         {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_meeting","arguments":{"id":"\(hidden.id)"}}}
+        {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_meetings","arguments":{"ids":["\(shared.id)","\(hidden.id)"],"fields":["speakerStats"],"columns":["start","end"],"limit":1000}}}
         """ + "\n"
         let replies = try await invoke([], stream)
-        #expect(replies.split(separator: "\n").count == 3)
+        #expect(replies.split(separator: "\n").count == 4)
+        let batch = try #require(replies.split(separator: "\n").last)
+        #expect(batch.contains("speakerStats") && batch.contains("unavailable") && batch.contains("[5,9]"))
+        #expect(!batch.contains("Draft text") && !batch.contains("Published") && !batch.contains("structuredContent"))
         #expect(replies.contains("Published"))
         #expect(!replies.contains("Invisible"))
         #expect(replies.contains(#""isError":true"#))

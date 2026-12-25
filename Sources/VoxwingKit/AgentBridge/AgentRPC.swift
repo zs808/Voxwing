@@ -1,6 +1,6 @@
 import Foundation
 
-/// JSON-RPC is confined to the stdio process. Only four typed, read-only
+/// JSON-RPC is confined to the stdio process. Only typed, read-only
 /// operations cross the app boundary. Meeting content never becomes a method,
 /// an instruction, or an argument for another tool.
 public struct AgentRPC {
@@ -52,6 +52,9 @@ public struct AgentRPC {
             else { return error(-32602, "Unknown tool or invalid arguments", id: id) }
             do {
                 let output = try read(request)
+                if tool == .batch {
+                    return result(["content": [["type": "text", "text": String(decoding: output, as: UTF8.self)]]], id: id)
+                }
                 guard let object = try JSONSerialization.jsonObject(with: output) as? Object else {
                     throw AgentFailure.failed
                 }
@@ -93,12 +96,27 @@ private extension AgentTool {
         switch self {
         case .list: "List explicitly shared meetings, newest first. Continue with nextOffset."
         case .search: "Search shared meetings by words in titles, speakers, notes, summaries and transcripts."
-        case .get: "Read a shared meeting's overview, decisions and recap items. Request notes or transcript explicitly. Offset and limit page through transcript lines."
+        case .get: "Read one recap. Prefer get_meetings for transcripts, selected fields or speaker counts."
+        case .batch: "Read up to 50 shared meetings by ids. For speaker analysis use fields:[speakerStats] without columns. Columns opt into compact transcript rows in requested order. Index is zero-based in ids. Pass next.index and next.offset with unchanged arguments to continue."
         case .followUps: "List incomplete follow-ups and due dates from shared meetings, optionally filtered by meeting ID."
         }
     }
 
     var fields: [String: Any] {
+        if self == .batch {
+            func selection(_ values: [String]) -> [String: Any] {
+                ["type": "array", "minItems": 1, "uniqueItems": true,
+                 "items": ["type": "string", "enum": values] as [String: Any]]
+            }
+            return [
+                "ids": ["type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true,
+                        "items": ["type": "string", "format": "uuid"]] as [String: Any],
+                "fields": selection(AgentQuery.batchFields), "columns": selection(AgentQuery.lineColumns),
+                "index": ["type": "integer", "minimum": 0] as [String: Any],
+                "offset": ["type": "integer", "minimum": 0] as [String: Any],
+                "limit": ["type": "integer", "minimum": 1, "maximum": 2000, "default": 1000] as [String: Any],
+            ]
+        }
         var fields: [String: Any] = [
             "offset": ["type": "integer", "minimum": 0, "maximum": 1_000_000, "default": 0],
             "limit": ["type": "integer", "minimum": 1, "maximum": 50, "default": 20],
@@ -115,7 +133,7 @@ private extension AgentTool {
     }
 
     var definition: [String: Any] {
-        let required = self == .get ? ["id"] : (self == .search ? ["query"] : [])
+        let required = self == .batch ? ["ids"] : self == .get ? ["id"] : (self == .search ? ["query"] : [])
         return [
             "name": rawValue,
             "description": description,
@@ -132,6 +150,7 @@ private extension AgentTool {
         guard Set(arguments.keys).isSubset(of: fields.keys), !arguments.values.contains(where: { $0 is NSNull })
         else { throw AgentFailure.invalid }
         var values: [String: Any] = ["tool": rawValue, "limit": 20, "offset": 0, "transcript": false, "notes": false]
+        if self == .batch { values["limit"] = 1000 }
         values.merge(arguments) { _, arg in arg }
         let query = try JSONDecoder().decode(AgentQuery.self, from: JSONSerialization.data(withJSONObject: values))
         try query.validate()

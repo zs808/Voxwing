@@ -38,7 +38,19 @@ For Codex CLI, the corresponding registration command is `codex mcp add voxwing 
 | `list_meetings` | List shared meetings, newest first. |
 | `search_meetings` | Supply `query` to search shared titles, speakers, notes, summaries and transcripts. |
 | `get_meeting` | Supply `id` for a summary. Request `notes` or `transcript` explicitly. |
+| `get_meetings` | Read selected fields or compact transcript rows across 1–50 shared meeting IDs. |
 | `list_follow_ups` | List unfinished items. Supply `id` to restrict the result to one meeting. |
+
+## Compact batches
+
+Use IDs from list or search. For speaker analysis start with
+`{"ids":["<uuid1>","<uuid2>"],"fields":["speakerStats"]}`.
+Each stats row contains a meeting-local speaker number, displayed name, line count and sum of turn durations in seconds. Overlapping speech counts towards each speaker. Zero denotes unattributed turns. No voice embeddings or unconfirmed suggestions are returned.
+
+For timing data use `{"ids":["<uuid1>","<uuid2>"],"columns":["speakerID","start","end"],"limit":2000}`.
+Only request `text` if the words matter. Rows follow the requested column order. Omit columns to skip the transcript entirely. With neither selection, only title and transcript line count are returned.
+
+The MCP result contains one JSON text block. Each meeting's zero-based index refers to the original ID array. Unshared and missing IDs both return unavailable. If a next object appears, copy its index and offset into the same arguments. The limit counts rows across meetings (default 1000, maximum 2000). Pages target 32 KiB, allowing a single larger record within the socket limit. Metadata appears only at offset zero. Truncated text positions use absolute line offsets. Keep the ID list and transcript unchanged while paging.
 
 ## Access boundary
 

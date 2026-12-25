@@ -8,6 +8,8 @@ enum AgentDataset {
         let visible = meetings.filter(\.agentReadable)
         var page: [String: Any]
         switch request.tool {
+        case .batch:
+            page = try batch(request, visible: visible)
         case .get:
             guard let meeting = visible.first(where: { $0.id == request.id }) else { throw AgentFailure.notFound }
             page = details(meeting, request)
@@ -50,6 +52,122 @@ enum AgentDataset {
         let data = try JSONSerialization.data(withJSONObject: page, options: [.sortedKeys, .withoutEscapingSlashes])
         guard data.count <= AgentSocket.responseLimit else { throw AgentFailure.tooLarge }
         return data
+    }
+
+    /// One bounded page across the requested meetings. Metadata is emitted once,
+    /// and row positions always refer to the original transcript.
+    private static func batch(_ request: AgentQuery, visible: [Meeting]) throws -> [String: Any] {
+        let ids = request.ids ?? []
+        let fields = Set(request.fields ?? (request.columns == nil ? ["title", "transcriptLines"] : []))
+        let columns = request.columns ?? []
+        let start = request.index ?? 0
+        let wanted = Set(ids)
+        var records: [UUID: Meeting] = [:]
+        for note in visible where wanted.contains(note.id) { records[note.id] = note }
+        var results: [[String: Any]] = []
+        var page: [String: Any] = [:]
+        var remaining = request.limit
+        var budget = 32 * 1024
+        if !columns.isEmpty { page["columns"] = columns }
+        for index in start..<ids.count {
+            try Task.checkCancellation()
+            let offset = index == start ? request.offset : 0
+            var row: [String: Any] = ["index": index]
+            guard let note = records[ids[index]] else {
+                row["unavailable"] = true
+                results.append(row)
+                continue
+            }
+            guard offset <= note.utterances.count else { throw AgentFailure.invalid }
+            if offset > 0 && offset == note.utterances.count { continue }
+            let stats = offset == 0 && fields.contains("speakerStats")
+            let needsSpeaker = stats || columns.contains("speakerID") || columns.contains("speaker")
+            let shorts = needsSpeaker ? note.shortTurnIDs : []
+            var codes: [String: Int] = [:]
+            if needsSpeaker {
+                for (n, speaker) in note.speakers.enumerated() { codes[speaker.id] = n + 1 }
+            }
+            func code(_ line: Utterance) -> Int {
+                shorts.contains(line.id) ? 0 : codes[line.speaker] ?? 0
+            }
+            if offset == 0 {
+                for key in fields {
+                    switch key {
+                    case "title": row[key] = clipped(note.title, 512)
+                    case "startedAt": row[key] = note.startedAt.ISO8601Format()
+                    case "durationSeconds": row[key] = note.duration.isFinite ? note.duration : 0
+                    case "transcriptLines": row[key] = note.utterances.count
+                    case "openFollowUps": row[key] = note.openActions.count
+                    case "overview": row[key] = clipped(note.render(note.recap.overview), 8192)
+                    case "notes":
+                        row[key] = clipped(note.notes, 16_384)
+                        if note.notes.utf8.count > 16_384 { row["notesTruncated"] = true }
+                    case "items":
+                        row[key] = note.recap.items.prefix(100).map { item($0, in: note) }
+                        if note.recap.items.count > 100 { row["itemsTruncated"] = true }
+                    case "speakerStats":
+                        var counts: [Int: (name: String, count: Int, seconds: Double)] = [:]
+                        for line in note.utterances {
+                            let id = code(line)
+                            if counts[id] == nil {
+                                counts[id] = (clipped(note.turnLabel(line, shorts: shorts), 256), 0, 0)
+                            }
+                            counts[id]?.count += 1
+                            counts[id]?.seconds += max(0, line.end - line.start)
+                        }
+                        row[key] = counts.keys.sorted().compactMap { id -> [Any]? in
+                            guard let value = counts[id] else { return nil }
+                            return [id, value.name, value.count, (value.seconds * 100).rounded() / 100]
+                        }
+                    default: throw AgentFailure.invalid
+                    }
+                }
+            }
+            let cost = try JSONSerialization.data(withJSONObject: row).count
+            if !results.isEmpty && (cost > budget || remaining == 0) {
+                page["next"] = ["index": index, "offset": 0]
+                break
+            }
+            budget -= cost
+            if !columns.isEmpty {
+                var rows: [[Any]] = []
+                var truncated: [Int] = []
+                for position in offset..<note.utterances.count {
+                    try Task.checkCancellation()
+                    let line = note.utterances[position]
+                    let values: [Any] = try columns.map { key -> Any in
+                        switch key {
+                        case "id": return line.id.uuidString
+                        case "speakerID": return code(line)
+                        case "speaker": return clipped(note.turnLabel(line, shorts: shorts), 256)
+                        case "text": return clipped(line.text, 4096)
+                        case "start": return line.start
+                        case "end": return line.end
+                        case "overlap": return line.overlap
+                        default: throw AgentFailure.invalid
+                        }
+                    }
+                    let size = try JSONSerialization.data(withJSONObject: values).count + 1
+                    if remaining == 0 || (size > budget && !(results.isEmpty && rows.isEmpty)) {
+                        page["next"] = ["index": index, "offset": position]
+                        break
+                    }
+                    if columns.contains("text") && line.text.utf8.count > 4096 { truncated.append(position) }
+                    rows.append(values)
+                    remaining -= 1
+                    budget -= size
+                }
+                if !rows.isEmpty || note.utterances.isEmpty {
+                    row["rows"] = rows
+                    if !truncated.isEmpty { row["truncated"] = truncated }
+                } else { break }
+            }
+            if stats { page["statsColumns"] = ["speakerID", "speaker", "lines", "seconds"] }
+            results.append(row)
+            if page["next"] != nil { break }
+        }
+        page["meetings"] = results
+        return page
     }
 
     private static func newestFirst(_ a: Meeting, _ b: Meeting) -> Bool {
