@@ -8,10 +8,25 @@ struct VoiceAnswer {
     let enroll: Bool
 }
 
+struct RecognitionRequest: Identifiable {
+    let id = UUID()
+    let note: Meeting
+    let job: RecordingWorkflow
+}
+
 extension Workspace {
+    func confirmRecognition(_ id: UUID) {
+        guard case .confirmRecognition(let request) = sheet, request.id == id else { return }
+        sheet = nil
+        guard !voiceStorageError, installed.contains(.speakers), installed.contains(.turnReview),
+              jobs[request.note.id] == nil else { return }
+        // runWorkflow revalidates both the recording and the provider snapshot.
+        runWorkflow(request.note, job: request.job)
+    }
+
     func startRecognition(_ note: Meeting) {
         guard !screenLocked, !demo, !voiceStorageError, installed.contains(.speakers), installed.contains(.turnReview) else {
-            notify(String(localized: "Install speaker recognition and voice review in Settings → Voice recognition → Voice library."), icon: "info.circle")
+            notify(String(localized: "Install speaker recognition and voice review in Settings → Voice recognition → Recognition settings."), icon: "info.circle")
             return
         }
         if note.utterances.isEmpty || note.recordingEdit?.pieces.contains(where: \.needsText) == true {
@@ -20,7 +35,11 @@ extension Workspace {
                 sheet = .transcribe(note.id)
                 return
             }
-            runWorkflow(note, job: job)
+            if job.provider == .device {
+                runWorkflow(note, job: job)
+            } else {
+                sheet = .confirmRecognition(RecognitionRequest(note: note, job: job))
+            }
             return
         }
         run(note.id, String(localized: "Identify speakers")) { [self] in
@@ -29,8 +48,9 @@ extension Workspace {
     }
 
     func finishVoices(_ id: UUID, settings: Preferences) async throws {
+        guard settings.matchVoices, preferences.matchVoices else { return }
         if let note = meeting(id), !note.utterances.isEmpty, !note.tracks.isEmpty,
-           !demo, !voiceStorageError, settings.matchVoices, preferences.matchVoices,
+           !demo, !voiceStorageError,
            installed.contains(.speakers), installed.contains(.turnReview) {
             try await recognize(note, answers: [], show: false, detectNoise: settings.detectsNoise(for: note))
         } else {

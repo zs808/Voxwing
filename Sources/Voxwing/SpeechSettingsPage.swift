@@ -40,7 +40,7 @@ struct SpeechSettingsPage: View {
         Section(String(localized: "Optional offline processing")) {
             Hint(String(localized: "You can record, import transcripts and use an audio API without downloading any of these models."))
             modelRow(.speakers, title: String(localized: "Speaker separation"), help: String(localized: "Distinguish voices in call audio or a room after recording."),
-                     value: $app.preferences.speakerSeparation)
+                     value: nil)
             modelRow(.parakeet, title: String(localized: "Parakeet multilingual"), help: String(localized: "Use 25-language transcription for recordings and imports instead of Apple Speech."),
                      value: $app.preferences.parakeet)
             Toggle(String(localized: "Reduce duplicate words from speaker echo"), isOn: $app.preferences.removeEcho)
@@ -69,14 +69,15 @@ struct SpeechSettingsPage: View {
         }
     }
 
-    @ViewBuilder private func modelRow(_ model: VoiceModel, title: String, help: String, value: Binding<Bool>) -> some View {
+    @ViewBuilder private func modelRow(_ model: VoiceModel, title: String, help: String, value: Binding<Bool>?) -> some View {
         let present = app.installed.contains(model)
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(title).fontWeight(.medium)
                 Spacer()
                 if present {
-                    Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).accessibilityLabel(title)
+                    if let value { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).accessibilityLabel(title) }
+                    else { Label(String(localized: "Ready on this Mac"), systemImage: "checkmark.circle") }
                 } else {
                     Button(String(localized: "Download…")) { request(model == .speakers ? .speakers : .parakeet) }
                         .disabled(app.demo || app.installing != nil)

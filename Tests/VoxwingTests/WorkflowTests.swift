@@ -8,27 +8,26 @@ import Testing
 
 @MainActor @Suite
 struct WorkflowTests {
-    @Test func legacySwitchesMigrateOnceAndStagesRemainIndependent() throws {
+    @Test func sharedPolicyRoundTripsWithSeparateTriggers() throws {
         var original = Preferences()
         original.compressAudio = false
-        original.automaticallySummarize = false
         original.liveCaptions = false
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
         var prefs = try decoder.decode(Preferences.self, from: encoder.encode(original))
         #expect(prefs.processingWorkflow == nil)
         #expect(prefs.workflow.imported.compress == .off && !prefs.workflow.after.summarize)
-        prefs.workflow.imported.compress = .automatic
-        prefs.workflow.imported.summarize = true
-        prefs.workflow.imported.engine = .codex
-        prefs.workflow.after.enhance = .off
+        prefs.workflow.shared.compress = .automatic
+        prefs.workflow.shared.summarize = true
+        prefs.workflow.shared.engine = .codex
+        prefs.workflow.shared.enhance = .off
         let restored = try decoder.decode(Preferences.self, from: encoder.encode(prefs))
         #expect(restored.workflow == prefs.workflow)
-        #expect(!restored.liveCaptions && restored.workflow.after.compress == .off)
-        #expect(!restored.workflow.after.summarize && restored.workflow.imported.summarize)
+        #expect(!restored.liveCaptions && restored.workflow.after.compress == .automatic)
+        #expect(restored.workflow.after.summarize && restored.workflow.imported.summarize)
         #expect(!restored.workflow.imported.shouldArchive(seconds: 29.99))
         #expect(restored.workflow.imported.shouldArchive(seconds: 30))
-        #expect(restored.workflow.imported.enhance == .automatic)
+        #expect(restored.workflow.imported.enhance == .off)
         #expect(restored.workflow.playbackEnhanced && restored.workflow.transcriptionEnhanced && !restored.workflow.voicesEnhanced)
         #expect(try CaptureChoice().plan(in: restored, localOnly: false) == nil)
     }
@@ -62,9 +61,9 @@ struct WorkflowTests {
         prefs.writer = .codex
         prefs.endpoint = Endpoint(model: "another-model", supportsAudio: true)
         let live = CaptureChoice(mode: .live, writer: .codex, confirmed: true)
-        let upload = ImportChoice(source: .codex, merge: .astra, confirmed: true)
+        let upload = ImportChoice(source: .codex, confirmed: true)
         let merge = SpeakerMergeChoice(method: .astra, confirmed: true)
-        let plan = try #require(try upload.plan(in: prefs, contacts: [], speakersInstalled: false))
+        let plan = try #require(try upload.plan(in: prefs, contacts: []))
         #expect(plan.primary.engine.config.model == "another-model")
         #expect(plan.recap.config.model == "another-model")
         #expect(try live.plan(in: prefs, localOnly: false)?.engine.config.model == "another-model")
@@ -75,34 +74,44 @@ struct WorkflowTests {
         #expect(engine.config.model == "another-model")
         #expect(throws: IntelligenceFailure.privacy) { try live.plan(in: prefs, localOnly: true) }
         prefs.endpoint.supportsAudio = false
-        #expect(throws: ModelError.audioUnsupported) { try upload.plan(in: prefs, contacts: [], speakersInstalled: true) }
+        #expect(throws: ModelError.audioUnsupported) { try upload.plan(in: prefs, contacts: []) }
         #expect(throws: ModelError.audioUnsupported) { try merge.plan(in: prefs, localOnly: false, speakersInstalled: true) }
         #expect(throws: ModelError.audioUnsupported) { try live.plan(in: prefs, localOnly: false) }
     }
 
-    @Test func modelMergeRequiresLabelsOrAnExplicitFullPass() throws {
-        var prefs = Preferences()
-        prefs.workflow.liveLabels = false
-        prefs.workflow.after.merge = .astra
-        var choice = CaptureChoice(mode: .live, writer: .codex, confirmed: true, compareAstra: true)
-        #expect(throws: IntelligenceFailure.privacy) { try choice.plan(in: prefs, localOnly: false) }
-        choice.refine = true
-        #expect(try choice.plan(in: prefs, localOnly: false)?.compareAstra == true)
-        prefs.workflow.after.transcribe = .off
-        #expect(!choice.hasModelLabels(in: prefs.workflow))
+    @Test func oldStagesMigrateWithoutRestoringHiddenOptions() throws {
+        let encoder = JSONEncoder()
+        var recorded = try #require(JSONSerialization.jsonObject(with: encoder.encode(FileWorkflow())) as? [String: Any])
+        recorded["match"] = true
+        recorded["separate"] = true
+        recorded["merge"] = "astra"
+        recorded["engine"] = "codex"
+        recorded["summarize"] = true
+        var imported = recorded
+        imported["match"] = false
+        imported["summarize"] = false
+        imported["engine"] = "openAI"
+        let data = try JSONSerialization.data(withJSONObject: ["after": recorded, "imported": imported])
+        let flow = try JSONDecoder().decode(ProcessingWorkflow.self, from: data)
+        #expect(flow.after.canMatch && !flow.imported.canMatch)
+        #expect(flow.shared.engine == .codex && !flow.shared.summarize)
+        let saved = try encoder.encode(flow)
+        #expect(try JSONDecoder().decode(ProcessingWorkflow.self, from: saved) == flow)
+        let keys = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        #expect(keys["after"] == nil && keys["imported"] == nil && keys["shared"] != nil)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("astra"))
     }
 
     @Test func liveReferencesDoNotGrantAccessAfterRecording() throws {
         var prefs = Preferences()
         prefs.matchVoices = true
-        prefs.workflow.after.match = false
         var contact = KnownVoice(name: "Sample", vector: [0.1])
         contact.referenceMP3 = Data([0])
-        let choice = CaptureChoice(mode: .live, writer: .codex, confirmed: true, refine: true, referenceIDs: [contact.id])
+        let choice = CaptureChoice(mode: .live, writer: .codex, confirmed: true, referenceIDs: [contact.id])
         let plan = try #require(try choice.plan(in: prefs, localOnly: false, contacts: [contact]))
         #expect(plan.engine.references.count == 1)
-        #expect(plan.refinementEngine?.references.isEmpty == true && !plan.options.matchVoices)
-        prefs.workflow.liveReferences = false
+        #expect(!plan.fullPass)
+        prefs.workflow.recognizeAfter = false
         #expect(throws: IntelligenceFailure.privacy) { try choice.plan(in: prefs, localOnly: false, contacts: [contact]) }
     }
 
@@ -157,10 +166,10 @@ struct WorkflowTests {
         file.close()
         let before = try Data(contentsOf: original)
         var prefs = Preferences()
-        prefs.workflow.imported.enhance = .always
-        prefs.workflow.imported.transcribe = .off
-        prefs.workflow.imported.summarize = false
-        prefs.workflow.imported.separate = false
+        prefs.workflow.shared.enhance = .always
+        prefs.workflow.shared.transcribe = .off
+        prefs.workflow.shared.summarize = false
+        prefs.workflow.recognizeImports = false
         try await app.prepareTracks(note.id, settings: prefs)
         let enhanced = vault.audio(.imported, for: note.id, enhanced: true)
         #expect(enhanced != original && vault.hasEnhancedAudio(.imported, for: note.id))
@@ -174,8 +183,8 @@ struct WorkflowTests {
         }
         try await app.analyzeImport(note.id, options: prefs, engine: engine, recapEngine: engine)
         #expect(count.withLock { $0 } == 0)
-        prefs.workflow.imported.transcribe = .automatic
-        try await app.analyzeImport(note.id, options: prefs, engine: engine, recapEngine: engine, alignment: .local)
+        prefs.workflow.shared.transcribe = .automatic
+        try await app.analyzeImport(note.id, options: prefs, engine: engine, recapEngine: engine)
         let saved = try #require(app.meeting(note.id))
         #expect(count.withLock { $0 } == 1 && saved.recap.isEmpty)
         #expect(saved.speakers.count == 1 && saved.utterances.map(\.text) == ["One", "Two"])

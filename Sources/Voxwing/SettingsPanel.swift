@@ -6,10 +6,10 @@ import SwiftUI
 struct SettingsPanel: View {
     @Bindable var app: Workspace
     @State private var page: SettingsPage
-    @State private var stage: WorkflowStage
+    @State private var stage: RecognitionTab
     @Environment(\.dismiss) private var dismiss
 
-    init(app: Workspace, page: SettingsPage, stage: WorkflowStage = .imported) {
+    init(app: Workspace, page: SettingsPage, stage: RecognitionTab = .settings) {
         self.app = app
         _page = State(initialValue: page)
         _stage = State(initialValue: stage)
@@ -37,8 +37,8 @@ struct SettingsPanel: View {
                         .buttonStyle(.bordered).foregroundStyle(.primary)
                 }.padding(.horizontal, 22).padding(.top, 18)
                 if page == .workflow {
-                    Picker(String(localized: "Process at"), selection: $stage) {
-                        ForEach(WorkflowStage.allCases) { item in
+                    Picker(String(localized: "Voice recognition"), selection: $stage) {
+                        ForEach(RecognitionTab.allCases) { item in
                             Text(NSLocalizedString(item.rawValue, comment: "")).tag(item)
                         }
                     }
@@ -50,12 +50,12 @@ struct SettingsPanel: View {
                     case .general: GeneralSettings(app: app)
                     case .recording:
                         RecordingSettings(app: app) {
-                            stage = .after
+                            stage = .settings
                             page = .workflow
                         }
                     case .workflow:
-                        if stage == .library { VoiceSettings(app: app) }
-                        else { WorkflowSettings(app: app, stage: $stage, page: $page) }
+                        if stage == .library { VoiceDirectory(app: app) }
+                        else { RecognitionSettings(app: app, page: $page) }
                     case .models: SpeechSettingsPage(app: app)
                     case .intelligence: ProviderSettings(app: app)
                     case .privacy: PrivacySettings(app: app)
@@ -65,6 +65,14 @@ struct SettingsPanel: View {
                 }
                 .id(page.rawValue + stage.rawValue)
                 .formStyle(.grouped).scrollContentBackground(.hidden)
+                .clipped()
+                .overlay(alignment: .top) {
+                    if page == .recording {
+                        LinearGradient(colors: [Color(nsColor: .windowBackgroundColor), .clear],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 10).allowsHitTesting(false)
+                    }
+                }
             }.background(.background.secondary)
         }
         .frame(width: 808, height: 622)
@@ -184,6 +192,7 @@ private struct RecordingSettings: View {
         } message: {
             Text(String(localized: "Use only with permission from everyone involved. The countdown gives you time to cancel. A browser or call app can be detected even when no meeting is in progress."))
         }
+        AudioProcessingSettings(app: app)
         Section(String(localized: "Meeting context")) {
             Toggle(String(localized: "Show upcoming calendar events"), isOn: Binding(get: { app.preferences.calendar }, set: { enabled in
                 if enabled { app.enableCalendar() } else { app.preferences.calendar = false; app.preferences.calendarReminder = false }
@@ -248,15 +257,15 @@ struct VoiceBackendPicker: View {
     }
 }
 
-private struct VoiceSettings: View {
+struct RecognitionModels: View {
     @Bindable var app: Workspace
     @State private var accelerationReady = false
     var body: some View {
         let ready = app.installed.contains(.turnReview) && app.installed.contains(.speakers)
         Section {
-            Toggle(String(localized: "Automatically match voices"), isOn: $app.preferences.matchVoices)
-                .toggleStyle(.switch)
-            Hint(String(localized: "Automatic matching follows the recording and import tabs. Identify speakers checks every turn against voice contacts and this meeting’s samples, even for named speakers."))
+            Label(ready ? String(localized: "Local recognition ready") : String(localized: "Install local recognition models"),
+                  systemImage: ready ? "checkmark.circle.fill" : "arrow.down.circle")
+                .foregroundStyle(ready ? Color.secondary : Color.accentColor)
             if !ready {
                 if app.installing != nil {
                     ProgressView(value: app.installProgress)
@@ -273,10 +282,6 @@ private struct VoiceSettings: View {
                     .disabled(!app.preferences.matchVoices)
                 Hint(String(localized: "Choose to learn the preview when confirming a name. Up to six learned voiceprints per contact stay on this Mac."))
                 if app.installed.contains(.turnReview) {
-                    if !app.installed.contains(.speakers) {
-                        Toggle(String(localized: "Review individual turns locally"), isOn: $app.preferences.voiceReview)
-                            .disabled(!app.preferences.matchVoices)
-                    }
                     if accelerationReady {
                         VoiceBackendPicker(backend: $app.preferences.voiceBackend)
                     } else {
@@ -287,7 +292,6 @@ private struct VoiceSettings: View {
                 Label(String(localized: "Learning and acceleration"), systemImage: "slider.horizontal.3")
             }.task(id: ready) { accelerationReady = TurnBackend.accelerationInstalled }
         }
-        VoiceDirectory(app: app)
     }
 }
 

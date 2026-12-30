@@ -18,7 +18,7 @@ Demo mode uses a new temporary notebook with fictional meetings. It prevents rea
 
 To run from Xcode, run `bash scripts/prepare-voice-runtime.sh` followed by `xcodegen generate`, open `Voxwing.xcodeproj` and select the **Voxwing** scheme and **My Mac**. Add `--demo` to the run arguments for a disposable notebook. Make project changes in `project.yml`. The generated project is ignored.
 
-The build script fetches a pinned static sherpa-onnx runtime and verifies its SHA-256 digest. The app downloads the separate model files from Settings → Voices. With speaker recognition and both review models installed, test the native extraction and synthetic speaker correction paths from the repo root.
+The build script fetches a pinned static sherpa-onnx runtime and verifies its SHA-256 digest. The app downloads the separate model files from Settings → Voice recognition → Recognition settings. With speaker recognition and both review models installed, test the native extraction and synthetic speaker correction paths from the repo root.
 
 ```bash
 bash scripts/prepare-voice-runtime.sh

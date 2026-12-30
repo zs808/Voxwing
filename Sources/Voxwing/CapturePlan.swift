@@ -14,15 +14,7 @@ struct CaptureChoice {
     var mode: CaptureMode = .device
     var writer: Writer = .codex
     var confirmed = false
-    var refine = false
     var referenceIDs: Set<UUID> = []
-    var resolveUnknown = true
-    var compareAstra = false
-
-    func hasModelLabels(in workflow: ProcessingWorkflow) -> Bool {
-        mode == .after || mode == .live && (workflow.liveLabels || refine && workflow.after.transcribe != .off)
-    }
-
     func plan(in settings: Preferences, localOnly: Bool, contacts: [KnownVoice] = []) throws -> CapturePlan? {
         guard mode != .device else { return nil }
         guard writer.isLocal || (!localOnly && confirmed) else { throw IntelligenceFailure.privacy }
@@ -38,27 +30,13 @@ struct CaptureChoice {
         guard let config = try options.configuration() else { throw ModelError.missingModel }
         if (writer == .openAI || writer == .openRouter) && !config.hasKey { throw ModelError.invalidKey }
         let selected = contacts.filter { referenceIDs.contains($0.id) && $0.referenceMP3 != nil }
-        let allowReferences = mode == .live
-            ? settings.matchVoices && settings.workflow.liveLabels && settings.workflow.liveReferences
-            : options.matchVoices
+        let allowReferences = options.matchVoices
         guard referenceIDs.isEmpty || (selected.count == referenceIDs.count && selected.count <= 6 &&
             config.supportsVoiceReferences && mode != .recap && allowReferences)
         else { throw IntelligenceFailure.privacy }
         let engine = NotebookIntelligence(config: config, uploadKbps: options.uploadKbps, references: selected)
-        var plan = CapturePlan(mode: mode, options: options, engine: engine,
-                               fullPass: mode == .after || mode == .live && refine)
+        var plan = CapturePlan(mode: mode, options: options, engine: engine)
         plan.references = selected
-        if mode == .live && !options.matchVoices && !selected.isEmpty {
-            plan.refinementEngine = NotebookIntelligence(config: config, uploadKbps: options.uploadKbps)
-        }
-        if compareAstra {
-            guard hasModelLabels(in: options.workflow), options.endpoint.acceptsAudio,
-                  writer == .codex || writer == .openAI,
-                  options.workflow.after.canMerge, options.workflow.after.merge == .astra
-            else { throw IntelligenceFailure.privacy }
-            plan.compareAstra = true
-        }
-        plan.resolveUnknown = resolveUnknown && config.supportsVoiceReferences
         return plan
     }
 }
@@ -67,12 +45,8 @@ struct CapturePlan {
     let mode: CaptureMode
     let options: Preferences
     let engine: NotebookIntelligence
-    let fullPass: Bool
+    var fullPass: Bool { mode == .after }
     var references: [KnownVoice] = []
-    // A live reference grant is scoped to captioning if matching is off after recording.
-    var refinementEngine: NotebookIntelligence?
-    var resolveUnknown = false
-    var compareAstra = false
 
     static func intervalLabel(_ windows: [AudioSource: Double]) -> String {
         func duration(_ seconds: Double) -> String {
@@ -170,7 +144,7 @@ extension Workspace {
                 }
                 if !live.automaticProcessingCancelled && !screenLocked && meeting(id)?.localOnly == false &&
                     !preferences.automaticCloudEnabled {
-                    notify(String(localized: "Processed locally. Enable automatic calls in Voice recognition → After recording to use the provider."))
+                    notify(String(localized: "Processed locally. Enable automatic calls in Voice recognition → Recognition settings to use the provider."))
                 }
             }
             try await finishLocally(id, cues: live.cues, settings: live.settings)
@@ -181,13 +155,13 @@ extension Workspace {
         try Task.checkCancellation()
         let flow = plan.options.workflow.after
         if plan.fullPass && flow.transcribe != .off {
-            let engine = plan.refinementEngine ?? plan.engine
-            let names = plan.refinementEngine == nil ? plan.references.map(\.name) : []
+            let engine = plan.engine
+            let names = plan.references.map(\.name)
             let preview = engine.supportsTranscriptPreview
-                ? startPreview(note, names: names, labels: flow.separate) : nil
+                ? startPreview(note, names: names, labels: plan.options.matchVoices && flow.canMatch) : nil
             let draft = try await engine.transcribe(note, vault: vault, clipSize: Double(plan.options.transcriptionSeconds),
                                                          enhanced: plan.options.workflow.transcriptionEnhanced,
-                                                         labelSpeakers: flow.separate,
+                                                         labelSpeakers: plan.options.matchVoices && flow.canMatch,
                                                          continuePairs: plan.options.continuePairs,
                                                          preview: preview, progress: progress(id))
             try Task.checkCancellation()
@@ -231,24 +205,12 @@ extension Workspace {
     private func finishSpeakers(_ live: LiveSession, plan: CapturePlan, draft: TranscriptDraft?,
                                 preserveLiveDraft: Bool = false) async throws {
         let id = live.id
-        guard live.delivering, !screenLocked, let note = meeting(id), let vault,
+        guard live.delivering, !screenLocked, let note = meeting(id),
               note.recap.isEmpty, !note.utterances.contains(where: \.edited) else { throw WorkflowError.edited }
         let flow = plan.options.workflow.after
-        let local = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
-                                        separate: plan.options.speakerSeparation || plan.resolveUnknown,
+        let local = plan.options.matchVoices && flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
                                         unresolved: draft == nil && live.unresolved)
-        if plan.compareAstra && flow.canMerge && note.speakers.count > 1 {
-            let result = try await compareWithAstra(note, engine: plan.engine, vault: vault,
-                                                     enhanced: plan.options.workflow.voicesEnhanced)
-            try Task.checkCancellation()
-            guard live.delivering, !screenLocked, meeting(id)?.utterances == note.utterances,
-                  meeting(id)?.speakers == note.speakers, meeting(id)?.recap == note.recap else { throw WorkflowError.edited }
-            change(id) {
-                $0.applySpeakerMerges(result.merges, breakdown: result.breakdown, savePrevious: !preserveLiveDraft)
-                $0.transcriptComplete = draft != nil && $0.warnings.isEmpty && !$0.utterances.isEmpty
-            }
-            vectors[id] = nil
-        } else if local || plan.options.removeEcho || draft?.wordTracks.isEmpty == false {
+        if local || plan.options.removeEcho || draft?.wordTracks.isEmpty == false {
             let contacts = knownVoices
             let refined = try await refineModelDraft(note, draft: draft, settings: plan.options, cues: live.cues, separate: local)
             try Task.checkCancellation()
@@ -276,7 +238,7 @@ extension Workspace {
                           separate: Bool? = nil) async throws -> TranscriptDraft {
         guard let vault else { throw WorkflowError.unavailable }
         var result = try await FileTranscriber(voices: voices).refine(
-            draft?.applying(to: note) ?? note, vault: vault, separateSpeakers: separate ?? (settings.speakerSeparation && preferences.speakerSeparation),
+            draft?.applying(to: note) ?? note, vault: vault, separateSpeakers: separate ?? (settings.matchVoices && preferences.matchVoices && installed.contains(.speakers)),
             profiles: settings.matchVoices && preferences.matchVoices ? knownVoices : [], cues: cues,
             removeEcho: settings.removeEcho, wordTracks: draft?.wordTracks ?? [],
             enhancedVoices: settings.workflow.voicesEnhanced, progress: progress(note.id))

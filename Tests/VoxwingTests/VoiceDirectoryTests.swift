@@ -532,7 +532,6 @@ import Testing
         defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
         app.installed = [.speakers, .turnReview]
         app.preferences.matchVoices = true
-        app.preferences.voiceReview = true
         var note = Meeting(title: "Review", origin: .imported)
         note.tracks = [.imported]
         note.duration = 24
@@ -747,7 +746,6 @@ import Testing
         let app = try scratch()
         let vault = try #require(app.vault)
         defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
-        app.preferences.speakerSeparation = false
         var note = Meeting(title: "audio", origin: .imported)
         note.tracks = [.imported]
         let id = note.addSpeaker(name: "Alex")
@@ -876,7 +874,7 @@ import Testing
         choice.source = .openAI
         #expect(choice.selected.isEmpty && !choice.confirmed && !choice.canImport && choice.usesAPI)
         #expect(throws: IntelligenceFailure.privacy) {
-            _ = try choice.plan(in: Preferences(), contacts: [], speakersInstalled: true)
+            _ = try choice.plan(in: Preferences(), contacts: [])
         }
         choice.confirmed = true
         #expect(choice.canImport)
@@ -965,9 +963,9 @@ import Testing
         defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
         app.hasBooted = true
         app.preferences.lifetime = .day
-        app.preferences.workflow.imported.transcribe = .off
-        app.preferences.workflow.imported.summarize = false
-        app.preferences.workflow.imported.compress = .off
+        app.preferences.workflow.shared.transcribe = .off
+        app.preferences.workflow.shared.summarize = false
+        app.preferences.workflow.shared.compress = .off
         let existing = Meeting(title: "Today", origin: .room)
         try #require(app.insert(existing))
         let older = Meeting(title: "Earlier text", origin: .imported, startedAt: Date(timeIntervalSince1970: 1_650_000_000))
@@ -1095,8 +1093,8 @@ import Testing
             return #"{"overview":"Summary","items":[]}"#
         }
         var options = Preferences()
-        options.workflow.imported.summarize = true
-        app.preferences.workflow.imported.summarize = true
+        options.workflow.shared.summarize = true
+        app.preferences.workflow.shared.summarize = true
         options.audioClipSeconds = 30
         options.template = .custom
         options.instructions = "Test focus"

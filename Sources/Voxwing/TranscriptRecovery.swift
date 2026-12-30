@@ -46,7 +46,7 @@ extension Workspace {
                 }
             } else {
                 let draft = try await refineModelDraft(source, draft: raw, settings: options, cues: [],
-                                                       separate: pending.labels && options.speakerSeparation && preferences.speakerSeparation)
+                                                       separate: pending.labels && options.matchVoices && preferences.matchVoices && installed.contains(.speakers))
                 try Task.checkCancellation()
                 guard !screenLocked, meeting(id) == source, !dirty.contains(id) else { throw WorkflowError.edited }
                 updateTranscript(id, draft, replacing: !source.utterances.isEmpty || !source.recap.isEmpty,

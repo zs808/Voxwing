@@ -194,7 +194,6 @@ extension Workspace {
         if updated != knownVoices {
             try vault.saveVoices(updated)
             knownVoices = updated
-            preferences.matchVoices = true
         }
         return count
     }

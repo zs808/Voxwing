@@ -6,7 +6,7 @@ extension Workspace {
     /// Fill untranscribed pieces independently and persist each completed piece for retry.
     func processEditedRecording(_ source: Meeting, job: RecordingWorkflow,
                                 engine: NotebookIntelligence? = nil, recapEngine: NotebookIntelligence? = nil,
-                                recapWriter: Writer? = nil, comparisonEngine: NotebookIntelligence? = nil) async throws {
+                                recapWriter: Writer? = nil) async throws {
         guard let vault, let edit = source.recordingEdit else { throw WorkflowError.unavailable }
         var expected = source
         var options = job.settings
@@ -35,7 +35,7 @@ extension Workspace {
             }
         }
         try await finishEditProcessing(source, expected: expected, job: job, options: options,
-                                       engine: recapEngine ?? engine, comparisonEngine: comparisonEngine)
+                                       engine: recapEngine ?? engine)
     }
 
     func transcriptionSlice(_ source: Meeting, index: Int) throws -> Meeting {
@@ -74,24 +74,23 @@ extension Workspace {
         let options = job.settings
         if let engine {
             return try await engine.transcribe(slice, vault: vault, clipSize: Double(options.transcriptionSeconds),
-                enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: job.flow.separate,
+                enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: job.flow.canMatch,
                 continuePairs: options.continuePairs, checkpointOwner: owner, pieceIndex: index, progress: progress(owner))
         }
         return try await localDraft(slice, preferences: options, cues: [])
     }
 
     private func finishEditProcessing(_ source: Meeting, expected: Meeting, job: RecordingWorkflow,
-                                      options: Preferences, engine: NotebookIntelligence?,
-                                      comparisonEngine: NotebookIntelligence?) async throws {
+                                      options: Preferences, engine: NotebookIntelligence?) async throws {
         try Task.checkCancellation()
         guard !screenLocked, meeting(source.id) == expected, !dirty.contains(source.id) else { throw WorkflowError.edited }
         guard !expected.utterances.isEmpty else { return }
-        try await alignWorkflowSpeakers(expected, job: job, comparisonEngine: comparisonEngine)
+        try await alignWorkflowSpeakers(expected, job: job)
         if job.identification, let latest = meeting(source.id) {
             try await recognize(latest, answers: [], show: true)
         } else { try await finishVoices(source.id, settings: options) }
         try Task.checkCancellation()
-        if !job.identification, !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
+        if !job.identification, try await checkBoundary(source.id, settings: options, engine: engine) { return }
         if job.summarize, preferences.workflow.file(for: source).summarize, let current = meeting(source.id) {
             busy[source.id] = String(localized: "Writing recap")
             var choice = AnalysisChoice(options, for: current)
@@ -119,15 +118,14 @@ extension Workspace {
         // on the resume sheet, including local transcription with a model recap.
         let plan = live.delivering && !joined.localOnly ? live.plan : nil
         var settings = plan?.options ?? live.settings
-        settings.workflow.liveEngine = .device
-        settings.workflow.after.engine = .device
-        if let plan, plan.mode == .after || plan.fullPass {
-            settings.workflow.after.engine = plan.options.writer == .codex ? .codex :
+        settings.workflow.shared.engine = .device
+        if let plan, plan.fullPass {
+            settings.workflow.shared.engine = plan.options.writer == .codex ? .codex :
                 (plan.options.writer == .openAI ? .openAI : .device)
         }
         let job = RecordingWorkflow(joined, settings: settings)
-        let audio = plan?.fullPass == true ? (plan?.refinementEngine ?? plan?.engine) : nil
-        let references = plan?.refinementEngine == nil && audio != nil ? (plan?.references ?? []) : []
+        let audio = plan?.fullPass == true ? (plan?.engine) : nil
+        let references = audio != nil ? (plan?.references ?? []) : []
         if !references.isEmpty { referenceJobs.insert(joined.id) }
         run(joined.id, String(localized: "Running workflow")) { [self] in
             defer { referenceJobs.remove(joined.id) }
@@ -135,8 +133,7 @@ extension Workspace {
             guard references.isEmpty || (preferences.matchVoices && references.allSatisfy(knownVoices.containsEnrollment))
             else { throw IntelligenceFailure.privacy }
             try await processEditedRecording(joined, job: job, engine: audio, recapEngine: plan?.engine,
-                                              recapWriter: plan?.options.writer,
-                                              comparisonEngine: plan?.compareAstra == true ? plan?.engine : nil)
+                                              recapWriter: plan?.options.writer)
         }
     }
 }

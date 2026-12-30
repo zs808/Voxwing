@@ -20,6 +20,15 @@ struct ProviderSettings: View {
     private var changed: Bool { provider.editableEndpoint && app.preferences.endpoint.baseURL != address.trimmed }
 
     var body: some View {
+        Section(String(localized: "Transcription")) {
+            Picker(String(localized: "Transcription engine"), selection: $app.preferences.workflow.shared.engine) {
+                ForEach(WorkflowEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Toggle(String(localized: "Transcribe recordings and imports"), isOn: Binding(
+                get: { app.preferences.workflow.shared.transcribe != .off },
+                set: { app.preferences.workflow.shared.transcribe = $0 ? .automatic : .off }))
+            Hint(String(localized: "Recordings and imports use the same engine. Completed live text is reused. Select the matching provider below to edit its model."))
+        }
         Section {
             ProviderPicker(writer: $app.preferences.writer)
             Hint(explanation)

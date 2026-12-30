@@ -47,15 +47,15 @@ Under **Settings → Recording** you can include unfamiliar apps, ignore selecte
 
 **Settings → Recording → Automatic recording allowlist** lets you select Tencent Meeting, Feishu (Lark), DingTalk, WeCom or WeChat, choose another Mac app or enter its bundle ID. The five presets can trigger prompts without automatic recording. Custom entries are detected even when unfamiliar apps are disabled. Ignored apps take priority. An empty list allows no automatic recordings. Upgrades preserve the previous built-in list only for users who already enabled automatic recording. Changes do not stop a recording in progress.
 
-Under **Settings → Workflow → After recording**, select a transcription provider and enable **Process automatic calls** for your current allowlist. The setting also follows the live provider when one is selected. Countdown recordings only connect to the provider after recording ends. Changing providers, changing the eligible apps or disabling detection turns the switch off. The **After recording** row in Recording settings shows the current destination.
+Choose the transcription engine in **Settings → Intelligence**. In **Voice recognition → Recognition settings**, enable **Process automatic calls** for your current allowlist. Countdown recordings reuse available local captions and can connect to the provider only after recording ends. Changing providers, changing the eligible apps or disabling detection turns the switch off.
 
-## Run a saved recording through the workflow
+## Identify speakers and summarize a meeting
 
-Recaps are manual by default, including after upgrading. Review and name speakers in **Transcript**, then open **Summary → Summarize**. To opt back into automatic recaps, enable **Automatically generate recap** separately under **After recording** or **On import**. Turning it off before the recap step skips that step. An already submitted request must be cancelled separately.
+Recaps are manual by default. Review and name speakers in **Transcript**, then open **Summary → Summarize**. To automatically summarize both recordings and imports, enable **Automatically generate recap** in **Recognition settings**. Turning it off before the recap step skips that step. Cancel any already submitted request separately.
 
-Click **Run workflow** next to the meeting tabs. Recordings use **After recording** and imported files use **On import**. The button shows the provider when an enabled step can send data. Click it once to start. You can cancel from the progress row.
+Click **Identify speakers** next to the meeting tabs. Voxwing reuses existing text and compares turns with voice contacts and samples from this meeting. When text is missing, review the provider before confirming cloud transcription. Manual identification skips automatic recaps.
 
-Saved transcripts are reused by default. **Full transcription** asks before replacing existing text or a summary. Restore the prior version from **More**. A new transcript is saved before speaker comparison and summarization so a later failure does not lose the text. The usual audio retention setting applies after successful transcription.
+Switch versions beside the meeting title to compare results. Voxwing saves new text before refining speaker labels so a later failure does not lose the transcript.
 
 ## Make a recording
 
@@ -71,17 +71,17 @@ Locking the Mac, switching users, sleeping or quitting stops capture. On return,
 
 ## Captions and speakers
 
-In **Settings → Voices → Voice contacts**, choose **Set as me** beside your name. **Next steps → Assigned to me** immediately includes past and future tasks owned by that contact. A saved voice match still shows a question mark until confirmed. A confirmed name alone must uniquely identify the contact. An ordinary name suggestion or a mention in the task does not establish ownership. The dedicated call microphone still works without a profile.
+In **Settings → Voice recognition → Voice library**, choose **Set as me** beside your name. **Next steps → Assigned to me** immediately includes past and future tasks owned by that contact. A saved voice match still shows a question mark until confirmed. A confirmed name alone must uniquely identify the contact. An ordinary name suggestion or a mention in the task does not establish ownership. The dedicated call microphone still works without a profile.
 
 Switch contacts or choose **Unset** to change the filter. This leaves original speakers, assignments and recordings intact. If a meeting has no matches or confirmed names, refresh its voice matches or name its speakers first.
 
 - **Settings → Speech** shows which Apple Speech languages are ready. **Enable** can download an Apple language asset after confirmation. Enter names or uncommon terms one per line to help Apple Speech.
-- **Speaker separation** and **Parakeet multilingual** are optional local models for completed recordings. Downloading and enabling are separate actions. Parakeet works on saved audio. Apple Speech or the live provider workflow supplies captions during recording.
+- Install speaker recognition in **Voice recognition → Recognition settings**. Speaker grouping runs automatically when identification is enabled. **Parakeet multilingual** is an optional local transcription model for saved audio. Apple Speech or the live provider supplies captions during recording.
 - Local captions distinguish microphone and call audio. Model captions can also label speakers within a clip. A numbered voice reference can link a speaker across clips. Anonymous labels start over with each clip.
 - Click a colored speaker in the summary, transcript or task list. Play a sample when audio is available. Type a name, choose a previous spelling or review a suggested name and its evidence. **Same person as** merges two labels throughout this meeting.
 - If one line belongs to someone else, use its pencil and choose a different or new speaker. This updates task ownership linked to that line. Review the summary wording afterward.
-- With permission, choose **Remember this voice on this Mac** to save a profile for later suggestions. After reopening a meeting, **Prepare voice from saved audio** can recompute it locally when speaker separation is on. A usable profile needs at least three seconds of solo speech from a consistent speaker. Forget it in **Settings → Voices**.
-- Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
+- With permission, choose **Remember this voice on this Mac** to save a profile for later suggestions. After reopening a meeting, **Prepare voice from saved audio** can recompute it locally when the speaker model is installed. A usable profile needs at least three seconds of solo speech from a consistent speaker. Forget it in **Settings → Voice recognition → Voice library**.
+- Choose **New contact** or add a sample to an existing contact. **Settings → Voice recognition → Voice library** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **Identify speakers** to refresh local matches.
 - To let the selected Codex model compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
 
 ### Check a speaker group by listening
@@ -96,7 +96,7 @@ Both voice models must agree before another turn moves. Confirmed examples and m
 
 ### Find a speaker within one recording
 
-Open a speaker above the transcript or next to a turn. Enable **Check the entire meeting with all selected voices**. Listen to the excerpts and save only those you recognize. Use **Assign selected samples to** to identify the voice as an existing speaker. Only the checked excerpts get that assignment immediately. You can also edit a single turn, choose the right speaker and enable **Add this sample and check all speakers in this meeting**. One participant is enough. Install the local CAM++ and ERes2NetV2 models under **Settings → Voices**.
+Open a speaker above the transcript or next to a turn. Enable **Check the entire meeting with all selected voices**. Listen to the excerpts and save only those you recognize. Use **Assign selected samples to** to identify the voice as an existing speaker. Only the checked excerpts get that assignment immediately. You can also edit a single turn, choose the right speaker and enable **Add this sample and check all speakers in this meeting**. One participant is enough. Install the local CAM++ and ERes2NetV2 models under **Settings → Voice recognition → Recognition settings**.
 
 **More → Regroup by voice → This meeting** lets you select several speakers or remove their samples. Pick at least 1.5 seconds of solo speech per sample. Each time you add a voice, Voxwing compares eligible turns throughout the recording against everyone selected for this meeting. This includes named groups and the groups that supplied the samples. A turn can move in either direction when both models confidently agree.
 
@@ -120,7 +120,7 @@ The transcript keeps these replies in chronological order. Select **Short turns*
 
 ### Filter quiet background noise
 
-**Settings → Workflow → After recording** and **On import** each have a **Mark quiet background noise** switch, enabled by default. Run **More → Detect background noise** on an existing recording to scan locally without sending audio or transcribing again.
+Automatic identification filters quiet background noise on this Mac. Use **Identify speakers** to check a saved transcript.
 
 Voxwing checks unnamed groups with at most two turns, six seconds and 16 characters in total. Every turn must be quiet even in its loudest 100 ms window (at most −40 dBFS and at least 18 dB below typical speech on the same original track). At least three reference turns are required. These thresholds are heuristics. A soft-spoken participant can also meet them.
 
@@ -128,19 +128,13 @@ Listen in **Noise** and choose **Restore as speaker** to exempt the group from l
 
 ### Import a recording
 
-Choose **Import files** (Command-O) or drop one audio or video file into the library. **Settings → Workflow → On import** sets the defaults. Multiple files, text and subtitles import locally. Single recordings can use **On this Mac**, **Codex** or **OpenAI API**. Select optional voice references only for Codex. For cloud transcription, choose **Skip merging**, **Local voice clustering** or **Audio model**. The last option sends short audio samples in additional requests to the selected provider and requires an audio-capable main model. You can use a separate model for the recap.
+Choose **Import files** (Command-O) or drop one audio or video file into the library. **Settings → Intelligence** sets the transcription engine. Multiple files, text and subtitles import locally. Single recordings can use **On this Mac**, **Codex** or **OpenAI API**. Compatible cloud models can receive selected voice references after confirmation. Speaker grouping and verification run locally. You can use a separate model for the recap.
 
 For API billing, select **OpenAI API** and save your project key to Keychain. To send only text to the API, choose **Use OpenAI API for the recap only** with Codex or an available local speech engine. Changing the route clears confirmation. Review the models and confirm for this file only. See [provider settings](providers.md#openai-api).
 
 For compatible audio models through Codex or OpenAI Responses, **Transcript** shows timed phrases as they arrive. Click a timestamp to listen. Gaps can fill in later as other clips finish. Each preview speaker number is local to its clip. The final transcript can change wording and speaker labels.
 
-For a saved recording with audio, choose **More → Align speakers across clips…**. Pick **Local voice clustering** to analyze the full recording on your Mac, or **Audio model** to compare short audio samples through Codex or the OpenAI API. Confirm each cloud request for that meeting. Only the selected method runs. Cancellation, failure and uncertain matches never trigger the other method.
-
-Leave **Participants** empty for automatic detection. A number limits local clustering or adds a hint to the model request for this merge only. Uncertain or conflicting labels may remain separate. Voxwing skips named, suggested and manually edited groups. It keeps the transcript text, timing, citations and summary and updates speaker references. **Transcript** shows the change in label count, the number of reassigned turns and a link to the first change. Numbers stay stable, so gaps are normal. A successful merge uses the single previous-transcript slot. Choose **Restore Previous Transcript and Summary** before trying a different method on the same original transcript.
-
-Voxwing shows the elapsed time for the comparison, including preparation and waiting. A single batch shows its sample count. For larger recordings, the checked count advances only after each batch passes validation. The provider may omit the reasoning event, in which case the waiting message stays visible until output arrives.
-
-After a successful model merge, **Transcript** shows the number of groups that passed the checks, uncertain labels, conflicting labels and skipped labels. These add up to the remaining label count. Unresolved labels can belong to the same person. Older merges only have before and after totals. The encrypted undo copy stores aggregate counts without any voice samples or provider responses.
+If a participant is uncertain, listen to a suggested sample before confirming their name. Use **Voice library** to manage saved examples.
 
 **Local excerpts** uses keywords and quotes, with a sample of up to eight questions. To analyze a saved transcript with a model, choose **Summarize**, pick your provider and leave audio and personal notes off. The summary uses the existing text and remains separate from transcription. Model-generated decisions, actions, risks and open questions can link back to the original lines.
 

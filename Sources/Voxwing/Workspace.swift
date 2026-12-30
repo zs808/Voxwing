@@ -41,10 +41,14 @@ enum Presentation: Identifiable {
     case organizeLibrary, classifyMeeting(UUID)
     case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
+    indirect case confirmRecognition(RecognitionRequest)
     case importRecording(URL), recognition(UUID), enrollVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String, line: UUID? = nil), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
-    var id: String { String(describing: self) }
+    var id: String {
+        if case .confirmRecognition(let request) = self { return request.id.uuidString }
+        return String(describing: self)
+    }
 }
 
 enum DestructiveAction: Identifiable {
@@ -514,7 +518,6 @@ final class Workspace {
                                              department: String(department.trimmed.prefix(80)).nonEmpty) else { return nil }
         try vault.saveVoices(updated)
         knownVoices = updated
-        preferences.matchVoices = true
         notify(String(format: String(localized: "Saved %@’s voice on this Mac."), "\(name)"))
         return id
     }
@@ -553,8 +556,7 @@ final class Workspace {
                 Task {
                     do {
                         try await voices.remove(model)
-                        if model == .speakers { preferences.speakerSeparation = false }
-                        else if model == .parakeet { preferences.parakeet = false }
+                        if model == .parakeet { preferences.parakeet = false }
                         await refreshModels()
                     } catch { report(error) }
                 }

@@ -17,13 +17,11 @@ struct RecordingWorkflowTests {
         p.finishedSetup = true
         p.autoStart = true
         p.automaticApps = [bundle]
-        p.workflow.after.engine = .codex
-        p.workflow.after.summarize = true
-        p.workflow.after.inspect = false
-        p.workflow.after.enhance = .off
-        p.workflow.after.compress = .off
-        p.workflow.imported = p.workflow.after
-        p.workflow.imported.engine = .openAI
+        p.workflow.shared.engine = .codex
+        p.workflow.shared.summarize = true
+        p.workflow.shared.inspect = false
+        p.workflow.shared.enhance = .off
+        p.workflow.shared.compress = .off
         return p
     }
 
@@ -129,6 +127,40 @@ struct RecordingWorkflowTests {
         }
     }
 
+    @Test func cloudIdentificationWaitsForApprovalAndRejectsChangedSettings() async throws {
+        try await fixture { app, note, _ in
+            app.installed = [.speakers, .turnReview]
+            app.preferences.matchVoices = false
+            app.startRecognition(note)
+            guard case .confirmRecognition(let request) = app.sheet else {
+                Issue.record("Expected confirmation before sending audio")
+                return
+            }
+            #expect(request.job.provider == .codex && !request.job.summarize)
+            #expect(app.jobs[note.id] == nil)
+            app.confirmRecognition(UUID())
+            #expect(app.sheet != nil && app.jobs[note.id] == nil)
+            app.preferences.workflow.shared.engine = .openAI
+            app.confirmRecognition(request.id)
+            #expect(app.sheet == nil && app.jobs[note.id] == nil)
+        }
+    }
+
+    @Test func countdownReusesLocalCaptionsWithSharedCloudProvider() async throws {
+        try await fixture { app, note, live in
+            #expect(live.usesLocalCaptions)
+            #expect(live.settings.automaticEngine == .codex)
+            app.preferences.workflow.shared.summarize = false
+            app.change(note.id) { record in
+                let speaker = record.addSpeaker()
+                record.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Local", track: .system)]
+            }
+            let calls = Calls()
+            try await app.finishCapture(live, workflowEngine: engine(calls))
+            #expect(calls.values.withLock { $0 }.isEmpty)
+        }
+    }
+
     @Test func automaticRecordingAloneDoesNotAuthorizeDelivery() throws {
         var p = settings()
         let saved = try JSONEncoder().encode(p)
@@ -143,7 +175,7 @@ struct RecordingWorkflowTests {
         p.automaticCloudEnabled = false
         p.automaticCloudEnabled = true
         #expect(!restored.permitsAutomaticWorkflow(for: bundle, startedWith: p))
-        p.workflow.after.transcribe = .off
+        p.workflow.shared.transcribe = .off
         #expect(!p.automaticCloudEnabled)
     }
 
@@ -151,7 +183,6 @@ struct RecordingWorkflowTests {
         try await fixture { app, _, _ in
             let vault = try #require(app.vault)
             var legacy = settings()
-            legacy.automaticallySummarize = true
             legacy.workflow.summarizeDiscussion = true
             let encoded = try JSONEncoder().encode(legacy)
             var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -161,11 +192,11 @@ struct RecordingWorkflowTests {
             var upgraded = try Preferences.read(from: vault)
             #expect(!upgraded.workflow.after.summarize && !upgraded.workflow.imported.summarize)
             #expect(!upgraded.workflow.summarizeDiscussion)
-            #expect(upgraded.workflow.after.engine == .codex && upgraded.workflow.imported.engine == .openAI)
-            upgraded.workflow.imported.summarize = true
+            #expect(upgraded.workflow.after.engine == .codex && upgraded.workflow.imported.engine == .codex)
+            upgraded.workflow.shared.summarize = true
             try upgraded.save(to: vault)
             let restored = try Preferences.read(from: vault)
-            #expect(!restored.workflow.after.summarize && restored.workflow.imported.summarize)
+            #expect(restored.workflow.after.summarize && restored.workflow.imported.summarize)
         }
     }
 
@@ -175,8 +206,7 @@ struct RecordingWorkflowTests {
             var source = note
             source.origin = origin
             app.change(note.id) { $0 = source }
-            app.preferences.workflow.after.summarize = Preferences().workflow.after.summarize
-            app.preferences.workflow.imported.summarize = Preferences().workflow.imported.summarize
+            app.preferences.workflow.shared.summarize = Preferences().workflow.after.summarize
             let job = RecordingWorkflow(source, settings: app.preferences)
             #expect(job.transcribe && !job.summarize)
             let calls = Calls()
@@ -202,7 +232,7 @@ struct RecordingWorkflowTests {
         try await fixture { app, note, _ in
             let job = RecordingWorkflow(note, settings: app.preferences)
             #expect(job.summarize)
-            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.shared.summarize = false
             let calls = Calls()
             try await app.processRecording(note, job: job, engine: engine(calls))
             #expect(calls.values.withLock { $0 } == ["audio"])
@@ -247,14 +277,15 @@ struct RecordingWorkflowTests {
         }
         var p = settings()
         p.matchVoices = true
-        p.workflow.imported.merge = .astra
         #expect(RecordingWorkflow(note, settings: p).settings.matchVoices)
-        p.workflow.imported.transcribe = .off
-        p.workflow.imported.summarize = false
+        p.workflow.shared.transcribe = .off
+        p.workflow.shared.summarize = false
         let job = RecordingWorkflow(note, settings: p)
-        #expect(job.provider == .device && !job.flow.canMerge && !job.settings.matchVoices)
+        #expect(job.provider == .device && !job.flow.canMatch && !job.settings.matchVoices)
         #expect(!job.transcribe && !job.summarize)
-        p.workflow.liveEngine = .openAI
+        p.workflow.shared.engine = .openAI
+        p.workflow.shared.transcribe = .automatic
+        p.workflow.shared.summarize = true
         p.liveCaptions = true
         note.origin = .call
         #expect(RecordingWorkflow(note, settings: p).provider == .openAI)
@@ -336,7 +367,7 @@ struct RecordingWorkflowTests {
             #expect(live.automaticProcessingCancelled)
             #expect(!app.canProcessAutomaticCall(live, app: bundle))
             let saved = app.preferences
-            app.preferences.workflow.after.engine = .openAI
+            app.preferences.workflow.shared.engine = .openAI
             #expect(app.preferences.automaticCallWorkflow == nil)
             app.preferences = saved
             app.preferences.automaticApps.insert("new.app")
@@ -369,7 +400,7 @@ struct RecordingWorkflowTests {
             result.restoreRecap()
             #expect(result.recap == edited.recap)
             edited.origin = .imported
-            #expect(RecordingWorkflow(edited, settings: app.preferences).provider == .openAI)
+            #expect(RecordingWorkflow(edited, settings: app.preferences).provider == .codex)
             edited.localOnly = true
             #expect(RecordingWorkflow(edited, settings: app.preferences).provider == .device)
         }
@@ -377,7 +408,7 @@ struct RecordingWorkflowTests {
 
     @Test func fullPassRetainsTheOldVersionEvenIfRecapFails() async throws {
         try await fixture { app, note, _ in
-            app.preferences.workflow.after.transcribe = .always
+            app.preferences.workflow.shared.transcribe = .always
             var old = note
             let speaker = old.addSpeaker()
             old.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Prior text", track: .system)]
@@ -400,8 +431,8 @@ struct RecordingWorkflowTests {
 
     @Test func buttonRunsLocalStepsAndIgnoresASecondPress() async throws {
         try await fixture { app, note, _ in
-            app.preferences.workflow.after.engine = .device
-            app.preferences.workflow.after.transcribe = .off
+            app.preferences.workflow.shared.engine = .device
+            app.preferences.workflow.shared.transcribe = .off
             var existing = note
             let speaker = existing.addSpeaker()
             existing.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Keep this", track: .system)]

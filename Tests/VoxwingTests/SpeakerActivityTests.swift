@@ -181,11 +181,11 @@ struct SpeakerActivityTests {
         try writeLevels(Array(repeating: 50, count: 36), to: vault.audio(.microphone, for: note.id))
         let originals = try note.tracks.map { try Data(contentsOf: vault.audio($0, for: note.id)) }
         var options = app.preferences
-        #expect(options.workflow.imported.detectNoise)
-        options.workflow.imported.detectNoise = false
+        #expect(options.detectsNoise(for: note))
+        options.workflow.recognizeImports = false
         #expect(try await app.classifyBackgroundNoise(note.id, settings: options) == 0)
-        options.workflow.imported.detectNoise = true
-        options.workflow.imported.transcribe = .off
+        options.workflow.recognizeImports = true
+        options.workflow.shared.transcribe = .off
         #expect(!options.detectsNoise(for: note))
         #expect(try await app.classifyBackgroundNoise(note.id, settings: options) == 0)
         #expect(try await app.classifyBackgroundNoise(note.id) == 1)

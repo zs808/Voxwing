@@ -250,7 +250,7 @@ private struct LiveCaptionTail: View {
                 }.font(.callout).padding(10)
             } else if empty && live.interim.isEmpty {
                 Text(live.clips == nil && live.settings.liveCaptions
-                         && live.settings.workflow.liveEngine == .device && app.speechStatus == .installed
+                         && live.settings.workflow.shared.engine == .device && app.speechStatus == .installed
                      ? String(localized: "Waiting for speech…") : String(localized: "Audio is being saved on this Mac."))
                     .foregroundStyle(.secondary).padding(10)
             }

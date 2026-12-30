@@ -1,9 +1,9 @@
 import FinchEngine
 import Foundation
 
-enum WorkflowStage: String, CaseIterable, Identifiable {
-    case live = "During recording", after = "After recording", imported = "On import", library = "Voice library"
-    var id: Self { self }
+enum RecognitionTab: String, CaseIterable, Identifiable {
+    case settings = "Recognition settings", library = "Voice library"
+    var id: String { rawValue }
 }
 
 enum WorkflowEngine: String, Codable, CaseIterable {
@@ -15,18 +15,6 @@ enum WorkflowEngine: String, Codable, CaseIterable {
     var title: String { writer?.title ?? String(localized: "On this Mac") }
 }
 
-enum WorkflowMerge: String, Codable, CaseIterable {
-    case off, automatic, local, astra
-
-    func method(installed: Bool, supportsAstra: Bool) -> SpeakerMergeMethod? {
-        switch self {
-        case .off: nil
-        case .automatic, .local: installed ? .local : nil
-        case .astra: supportsAstra ? .astra : nil
-        }
-    }
-}
-
 /// Saved defaults are suggestions, never a grant to send recordings or reference samples.
 struct FileWorkflow: Codable, Equatable {
     typealias Mode = SpeechEnhancement.Mode
@@ -35,29 +23,20 @@ struct FileWorkflow: Codable, Equatable {
     var enhance: Mode = .automatic
     var compress: Mode = .always
     var transcribe: Mode = .automatic
-    var separate = true
-    var merge: WorkflowMerge = .automatic
-    var match = true
-    private var quietNoise: Bool?
-    var detectNoise: Bool {
-        get { quietNoise ?? true }
-        set { quietNoise = newValue }
+    var canMatch = true
+    // Derived per job. The two trigger switches are the only persisted overrides.
+    enum CodingKeys: String, CodingKey {
+        case engine, inspect, enhance, compress, transcribe, summarize
     }
     var summarize = false
 
     var measuresAudio: Bool { inspect || enhance != .off }
-    var canMerge: Bool { separate && merge != .off }
-    var canMatch: Bool { separate && match }
 
-    /// A suggested name has not unified the underlying IDs. In Auto, run
-    /// the selected local merge on fragmented labels even if local ASR is off.
-    func clusterLocally(_ speakers: [Speaker], installed: Bool, separate localSeparation: Bool,
-                        unresolved: Bool = false) -> Bool {
-        guard installed, canMerge else { return false }
-        if merge == .local { return true }
-        guard merge == .automatic else { return false }
+    /// Suggested names do not unify the underlying IDs.
+    func clusterLocally(_ speakers: [Speaker], installed: Bool, unresolved: Bool = false) -> Bool {
+        guard installed, canMatch else { return false }
         if speakers.count(where: \.canAlignByVoice) > 1 { return true }
-        return localSeparation && (unresolved || speakers.contains { $0.needsName && $0.voiceSuggestion != true })
+        return unresolved || speakers.contains { $0.needsName && $0.voiceSuggestion != true }
     }
 
     func shouldArchive(seconds: Double) -> Bool {
@@ -90,18 +69,67 @@ struct ProcessingWorkflow: Codable, Equatable {
         get { extraRecap ?? false }
         set { extraRecap = newValue }
     }
-    var liveEngine: WorkflowEngine = .device
-    var liveLabels = true
-    var liveReferences = true
-    var after = FileWorkflow()
-    var imported = FileWorkflow()
+    var shared = FileWorkflow()
+    var recognizeAfter = true
+    var recognizeImports = true
     var playbackEnhanced = true
     var transcriptionEnhanced = true
     var voicesEnhanced = false
 
+    var after: FileWorkflow { plan(recognizeAfter) }
+    var imported: FileWorkflow { plan(recognizeImports) }
+
+    private func plan(_ enabled: Bool) -> FileWorkflow {
+        var result = shared
+        result.canMatch = enabled
+        return result
+    }
+
     init(migrating old: Preferences) {
-        after.compress = old.compressAudio ? .always : .off
-        imported = after
+        shared.compress = old.compressAudio ? .always : .off
+    }
+
+    // Old settings were independent. Read those keys once, never write them back.
+    private enum Legacy: String, CodingKey {
+        case after, imported, liveEngine, match, separate
+    }
+    private enum CodingKeys: String, CodingKey {
+        case shared, recognizeAfter, recognizeImports, resumePrompts, splitPolicy, extraRecap
+        case playbackEnhanced, transcriptionEnhanced, voicesEnhanced
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        resumePrompts = try values.decodeIfPresent(Bool.self, forKey: .resumePrompts)
+        splitPolicy = try values.decodeIfPresent(SplitMode.self, forKey: .splitPolicy)
+        extraRecap = try values.decodeIfPresent(Bool.self, forKey: .extraRecap)
+        playbackEnhanced = try values.decodeIfPresent(Bool.self, forKey: .playbackEnhanced) ?? true
+        transcriptionEnhanced = try values.decodeIfPresent(Bool.self, forKey: .transcriptionEnhanced) ?? true
+        voicesEnhanced = try values.decodeIfPresent(Bool.self, forKey: .voicesEnhanced) ?? false
+        if let current = try values.decodeIfPresent(FileWorkflow.self, forKey: .shared) {
+            shared = current
+            recognizeAfter = try values.decodeIfPresent(Bool.self, forKey: .recognizeAfter) ?? true
+            recognizeImports = try values.decodeIfPresent(Bool.self, forKey: .recognizeImports) ?? true
+            return
+        }
+        let old = try decoder.container(keyedBy: Legacy.self)
+        let recorded = try old.decode(FileWorkflow.self, forKey: .after)
+        let imported = try old.decode(FileWorkflow.self, forKey: .imported)
+        let live = try old.decodeIfPresent(WorkflowEngine.self, forKey: .liveEngine) ?? .device
+        func enabled(_ key: Legacy) throws -> Bool {
+            let section = try old.nestedContainer(keyedBy: Legacy.self, forKey: key)
+            return try section.decode(Bool.self, forKey: .match) && section.decode(Bool.self, forKey: .separate)
+        }
+        recognizeAfter = try enabled(.after)
+        recognizeImports = try enabled(.imported)
+        shared = recorded
+        // Prefer the previous recording provider. An import still needs explicit cloud consent.
+        if recorded.engine == .device {
+            shared.engine = live != .device ? live : imported.engine
+        }
+        shared.transcribe = recorded.transcribe == .off && imported.transcribe == .off ? .off : .automatic
+        shared.summarize = recorded.summarize && imported.summarize
+        if !shared.summarize { extraRecap = false }
     }
 
     func file(for note: Meeting) -> FileWorkflow { note.origin == .imported ? imported : after }
@@ -122,8 +150,7 @@ struct AutomaticCallWorkflow: Codable, Equatable {
 
 extension Preferences {
     var afterEngine: WorkflowEngine {
-        if liveCaptions && workflow.liveEngine != .device { return workflow.liveEngine }
-        return workflow.after.transcribe == .off ? .device : workflow.after.engine
+        liveCaptions || workflow.shared.transcribe != .off ? workflow.shared.engine : .device
     }
 
     // Countdown recordings never stream to a provider. They need an enabled
@@ -151,7 +178,7 @@ extension Preferences {
 
     func detectsNoise(for note: Meeting) -> Bool {
         let flow = workflow.file(for: note)
-        return flow.detectNoise && (flow.transcribe != .off || (note.origin != .imported && liveCaptions))
+        return matchVoices && flow.canMatch && (flow.transcribe != .off || (note.origin != .imported && liveCaptions))
     }
 
     /// A per-job snapshot keeps settings changes from redirecting an in-flight request.
@@ -159,9 +186,7 @@ extension Preferences {
         var copy = self
         copy.processingWorkflow = workflow
         copy.compressAudio = flow.compress != .off
-        copy.automaticallySummarize = flow.summarize
         copy.matchVoices = matchVoices && flow.canMatch
-        copy.speakerSeparation = speakerSeparation && flow.separate
         return copy
     }
 }

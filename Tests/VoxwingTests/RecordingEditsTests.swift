@@ -129,9 +129,9 @@ import Testing
         let speaker = a.addSpeaker(name: "Named")
         a.utterances = [Utterance(speaker: speaker, start: 0, end: 1, text: "Test", track: .imported)]
         var preferences = Preferences()
-        preferences.workflow.imported.engine = .openAI
-        preferences.workflow.imported.summarize = false
-        preferences.workflow.imported.merge = .off
+        preferences.workflow.shared.engine = .openAI
+        preferences.workflow.shared.summarize = false
+        preferences.workflow.recognizeImports = false
         for local in [false, true] {
             b.localOnly = local
             let joined = try RecordingEdit.join([a, b], title: "Joined", fill: false)
@@ -151,8 +151,8 @@ import Testing
             #expect(app.insert(c))
             try FileManager.default.copyItem(at: vault.audio(.microphone, for: a.id), to: vault.audio(.microphone, for: c.id))
             var settings = Preferences()
-            settings.workflow.after.transcribe = .off
-            settings.workflow.after.summarize = false
+            settings.workflow.shared.transcribe = .off
+            settings.workflow.shared.summarize = false
             let live = LiveSession(id: c.id, app: nil, microphone: true, room: true, settings: settings)
             try await app.finishContinuation(live, parent: b.id)
             let joined = try #require(app.visible.first)
@@ -164,11 +164,10 @@ import Testing
         }
     }
 
-    @Test func joinedRecordingAlignsAfterLastMissingPieceAndCanRetryWithoutTranscribing() async throws {
+    @Test func joinedRecordingOnlySendsMissingPieceAndDoesNotReuploadForAlignment() async throws {
         try await fixture { app, vault, original, b in
-            app.preferences.workflow.after.engine = .codex
-            app.preferences.workflow.after.merge = .astra
-            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.shared.engine = .codex
+            app.preferences.workflow.shared.summarize = false
             app.preferences.workflow.splitMode = .off
             app.change(original.id) { a in
                 let id = a.addSpeaker()
@@ -184,29 +183,20 @@ import Testing
             let calls = Mutex<[String]>([])
             let fake = NotebookIntelligence(config: .init(provider: .codex, model: "fake")) { rules, input, file in
                 let url = try #require(file)
-                if rules.contains("Compare speakers") {
-                    calls.withLock { $0.append("compare") }
-                    #expect(!(rules + input).contains("Provisional"))
-                    #expect(try AudioFiles.duration(url) == 8)
-                    return #"{"labels":{"1":"B","2":"B"},"lowConfidence":[]}"#
-                }
                 calls.withLock { $0.append("transcribe") }
                 #expect(try AudioFiles.duration(url) == 2)
                 return #"{"segments":[{"speaker":"A","start":0,"end":1.6,"text":"Second"}]}"#
             }
             let job = RecordingWorkflow(joined, settings: app.preferences)
             try await app.processRecording(joined, job: job, engine: fake)
-            var saved = try #require(app.meeting(joined.id))
-            #expect(calls.withLock { $0 } == ["transcribe", "compare"])
-            #expect(saved.speakers.count == 2 && saved.speakers.first?.name == "Named")
-            #expect(saved.speakers.last?.suggestedName == "Provisional")
+            let saved = try #require(app.meeting(joined.id))
+            #expect(calls.withLock { $0 } == ["transcribe"])
+            #expect(saved.speakers.count == 3 && saved.speakers.first?.name == "Named")
+            #expect(saved.speakers[1].suggestedName == "Provisional")
             #expect(saved.utterances.map(\.text) == ["Reviewed", "First", "Second"])
             #expect(saved.utterances.map(\.modelClip) == [nil, 0, 1])
-            #expect(saved.utterances.map(\.speaker) == ["p1", "p2", "p2"])
-            saved.restoreTranscript()
-            #expect(saved.speakers.count == 3 && !saved.needsRecordingText)
+            #expect(saved.utterances.map(\.speaker) == ["p1", "p2", "p3"])
             app.change(joined.id) { note in
-                note.restoreTranscript()
                 // Simulate a meeting saved before clip IDs were retained.
                 for i in note.utterances.indices { note.utterances[i].modelClip = nil }
             }
@@ -216,15 +206,14 @@ import Testing
             #expect(app.comparisonSource(oldCopy).recordingEdit?.pieces[0].origin == a.origin)
             #expect(oldCopy.recordingEdit?.pieces[0].origin == nil)
             let retry = RecordingWorkflow(legacy, settings: app.preferences)
-            #expect(!retry.transcribe && !retry.summarize && retry.provider == .codex)
-            #expect(retry.comparisonOnly)
+            #expect(!retry.transcribe && !retry.summarize && retry.provider == .device)
             // A recap-only engine is not a grant for voice comparison on resume.
             try await app.processEditedRecording(legacy, job: retry, recapEngine: fake)
             #expect(app.meeting(joined.id) == legacy)
             try await app.processRecording(legacy, job: retry, engine: fake)
-            #expect(calls.withLock { $0 } == ["transcribe", "compare", "compare"])
+            #expect(calls.withLock { $0 } == ["transcribe"])
             let restored = try #require(try vault.load().meetings.first { $0.id == joined.id })
-            #expect(restored.speakers.count == 2 && restored.utterances.map(\.id) == legacy.utterances.map(\.id))
+            #expect(restored.speakers.count == 3 && restored.utterances.map(\.id) == legacy.utterances.map(\.id))
             #expect(app.meeting(a.id) == a && app.meeting(b.id) == b)
         }
     }
@@ -234,9 +223,7 @@ import Testing
         try await fixture { app, vault, _, _ in
             try #require(await app.voices.isInstalled(.speakers))
             app.installed.insert(.speakers)
-            app.preferences.speakerSeparation = false
-            app.preferences.workflow.after.merge = .automatic
-            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.shared.summarize = false
             app.preferences.workflow.splitMode = .off
             let script = [
                 ("Tingting", "今天我们先确认下周的会议时间，然后再聊一下本月的计划。请大家看一下日历，周五上午是否方便。"),
@@ -325,10 +312,10 @@ import Testing
             return note
         }
         var options = Preferences()
-        options.workflow.after.engine = .openAI
-        options.workflow.after.summarize = false
-        for method in WorkflowMerge.allCases {
-            options.workflow.after.merge = method
+        options.workflow.shared.engine = .openAI
+        options.workflow.shared.summarize = false
+        for enabled in [true, false] {
+            options.workflow.recognizeAfter = enabled
             for local in [true, false] {
                 var second = make(1)
                 second.localOnly = local
@@ -336,12 +323,11 @@ import Testing
                 let joined = try RecordingEdit.join(parts, title: "Joined", fill: false)
                 let job = RecordingWorkflow(joined, settings: options)
                 #expect(job == RecordingWorkflow.mergePreview(parts, settings: options))
-                #expect(job.provider == (local || method != .astra ? .device : .openAI))
+                #expect(job.provider == .device)
                 #expect(!job.transcribe && !job.summarize)
-                #expect(job.flow.clusterLocally(joined.speakers, installed: true, separate: false) ==
-                        (method == .automatic || method == .local))
-                #expect(!job.flow.clusterLocally(joined.speakers, installed: false, separate: true))
-                if method == .local || method == .automatic {
+                #expect(job.flow.clusterLocally(joined.speakers, installed: true) == enabled)
+                #expect(!job.flow.clusterLocally(joined.speakers, installed: false))
+                if enabled {
                     #expect(job.missedLocalMerge(for: joined, installed: false))
                     #expect(!job.missedLocalMerge(for: joined, installed: true))
                 }
@@ -352,9 +338,9 @@ import Testing
 
     @Test func fillsOnlyUntranscribedPiecesOnce() async throws {
         try await fixture { app, _, a, b in
-            app.preferences.workflow.after.engine = .codex
-            app.preferences.workflow.after.summarize = false
-            app.preferences.workflow.after.transcribe = .always
+            app.preferences.workflow.shared.engine = .codex
+            app.preferences.workflow.shared.summarize = false
+            app.preferences.workflow.shared.transcribe = .always
             let result = try RecordingEdit.join([a, b], title: "Joined", fill: false)
             try app.saveRecordingEdit([result], from: [a, b])
             let calls = Mutex(0)
@@ -395,7 +381,7 @@ import Testing
             #expect(!status0)
             #expect(app.meeting(note.id)?.splitSuggestion?.line == note.utterances[4].id)
             app.preferences.workflow.splitMode = .automatic
-            app.preferences.workflow.after.summarize = false
+            app.preferences.workflow.shared.summarize = false
             let status1 = try await app.checkBoundary(note.id, settings: app.preferences, engine: model(false))
             #expect(!status1)
             let didSplit = try await app.checkBoundary(note.id, settings: app.preferences, engine: model(true))

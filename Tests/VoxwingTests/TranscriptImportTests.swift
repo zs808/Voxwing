@@ -79,8 +79,8 @@ struct TranscriptImportTests {
         app.index = try LibraryIndex()
         app.sessionGate = SessionGate(consoleReady: { true })
         app.preferences.writer = .openAI
-        app.preferences.workflow.imported.engine = .codex
-        app.preferences.workflow.imported.transcribe = .always
+        app.preferences.workflow.shared.engine = .codex
+        app.preferences.workflow.shared.transcribe = .always
         app.hasBooted = true
         let url = root.appending(path: "Plan.TXT")
         try sample.write(to: url, atomically: true, encoding: .utf8)
@@ -101,7 +101,7 @@ struct TranscriptImportTests {
         app.query = "小周 review"
         #expect(app.visible.map(\.id) == [saved.id])
         app.query = ""
-        app.preferences.workflow.imported.summarize = true
+        app.preferences.workflow.shared.summarize = true
         app.importURLs([url])
         let automatic = try #require(app.selected)
         #expect(automatic.id != saved.id && automatic.title == "Plan" && automatic.defaultTitle == true)

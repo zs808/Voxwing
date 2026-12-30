@@ -38,7 +38,7 @@ struct CapturePlanTests {
     @Test func optionalLocalProcessingUsesOnlyAnExistingServerAndModel() throws {
         var settings = Preferences()
         settings.writer = .ollama
-        let choice = CaptureChoice(mode: .live, writer: .ollama, refine: true)
+        let choice = CaptureChoice(mode: .after, writer: .ollama)
         #expect(throws: ModelError.missingModel) { _ = try choice.plan(in: settings, localOnly: true) }
         settings.endpoint.model = "already-installed"
         let plan = try #require(try choice.plan(in: settings, localOnly: true))
@@ -88,7 +88,7 @@ extension CapturePlanTests {
         restored.writer = .codex
         #expect(restored.transcriptionSeconds == 900 && restored.continuePairs)
         #expect(try restored.configuration()?.timeout == 1200)
-        restored.workflow.imported.compress = .off
+        restored.workflow.shared.compress = .off
         #expect(restored.forWorkflow(restored.workflow.imported).transcriptionSeconds == 900)
         #expect(restored.forWorkflow(restored.workflow.after).transcriptionSeconds == 900)
         #expect(restored.forWorkflow(restored.workflow.imported).uploadKbps == nil)

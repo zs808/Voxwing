@@ -150,18 +150,12 @@ struct Preferences: Codable, Equatable {
     var locale = Bundle.main.preferredLocalizations.first == "zh-Hans" ? "zh-CN" : "en-US"
     var phrases = ""
     var parakeet = false
-    var speakerSeparation = false
-    var matchVoices = false
+    var matchVoices = true
     var personalVoiceID: UUID?
-    private var reviewTurns: Bool?
     private var reviewBackend: TurnBackend?
     var voiceBackend: TurnBackend {
         get { reviewBackend ?? .neuralEngine }
         set { reviewBackend = newValue }
-    }
-    var voiceReview: Bool {
-        get { reviewTurns ?? true }
-        set { reviewTurns = newValue }
     }
     private var learnOnConfirmation: Bool?
     var learnVoices: Bool {
@@ -182,7 +176,6 @@ struct Preferences: Codable, Equatable {
     var instructions = ""
     var language = ""
     var endpoints: [String: Endpoint] = [:]
-    var automaticallySummarize = false
     // Optional backing fields preserve preferences saved before compression existed.
     private var compressionEnabled: Bool?
     private var compressionRate: Int?
@@ -283,9 +276,7 @@ struct Preferences: Codable, Equatable {
         // Older versions saved default-on flags even without an explicit choice.
         // Keep the existing file format and respect later opt-ins on restart.
         if stored.manualRecapDefaults != true {
-            stored.automaticallySummarize = false
-            stored.processingWorkflow?.after.summarize = false
-            stored.processingWorkflow?.imported.summarize = false
+            stored.processingWorkflow?.shared.summarize = false
             stored.processingWorkflow?.summarizeDiscussion = false
             stored.manualRecapDefaults = true
         }

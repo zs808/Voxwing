@@ -13,6 +13,7 @@ final class LiveSession {
     let plan: CapturePlan?
     let settings: Preferences
     let clips: LiveClipQueue?
+    var usesLocalCaptions: Bool { settings.liveCaptions && clips == nil && plan?.mode != .after }
     var clipSeconds: [AudioSource: Double] = [:]
     var journal: RequestJournal?
     private(set) var delivering: Bool
@@ -141,8 +142,9 @@ extension Workspace {
         player.close()
         if let application, followCall { detector.follow(application) }
         panels.dismissPrompt()
-        let speech = live.clips == nil && preferences.liveCaptions && preferences.workflow.liveEngine == .device &&
-            speechStatus == .installed ? preferences.speech : nil
+        // Countdown and explicitly local recordings never stream. Keep their
+        // local captions so a shared cloud default cannot force a full upload.
+        let speech = live.usesLocalCaptions && speechStatus == .installed ? saved.speech : nil
         let clipHandler: (@Sendable (RecordedClip) -> Void)?
         if let clips = live.clips {
             clipHandler = { [weak self, weak live] clip in
@@ -202,7 +204,7 @@ extension Workspace {
             for line in lines {
                 let label = line.speakerID ?? 0
                 let speaker: String
-                if mine || !live.settings.workflow.liveLabels {
+                if mine || !live.settings.matchVoices {
                     speaker = live.speakerIDs[source] ?? note.addSpeaker(isMe: mine)
                     live.speakerIDs[source] = speaker
                 } else if label < 0 && label >= -references.count {
@@ -219,7 +221,7 @@ extension Workspace {
                 }
                 let item = Utterance(speaker: speaker, start: line.start, end: line.end, text: line.text,
                                      track: source == .microphone ? .microphone : .system, overlap: line.overlap,
-                                     modelClip: !mine && live.settings.workflow.liveLabels && line.modelClip != nil ? clip : nil)
+                                     modelClip: !mine && live.settings.matchVoices && line.modelClip != nil ? clip : nil)
                 let index = note.utterances.lastIndex { $0.start <= item.start }.map { $0 + 1 } ?? 0
                 note.utterances.insert(item, at: index)
                 note.duration = max(note.duration, live.elapsed, line.end)

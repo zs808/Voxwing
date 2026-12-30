@@ -368,19 +368,10 @@ extension Workspace {
 
     /// Use the same identity-only operation for a saved transcript, a joined
     /// recording and a resumed capture. A recap engine alone grants no audio access.
-    func alignWorkflowSpeakers(_ note: Meeting, job: RecordingWorkflow,
-                               comparisonEngine: NotebookIntelligence?) async throws {
-        guard job.flow.canMerge, note.speakers.count(where: \.canAlignByVoice) > 1 else { return }
-        let plan: SpeakerMergePlan
-        if job.flow.merge == .astra {
-            guard let comparisonEngine, !note.localOnly else { return }
-            guard job.settings.endpoint.acceptsAudio else { throw ModelError.audioUnsupported }
-            plan = .astra(comparisonEngine)
-        } else {
-            guard job.flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
-                                          separate: job.settings.speakerSeparation) else { return }
-            plan = .local
-        }
+    func alignWorkflowSpeakers(_ note: Meeting, job: RecordingWorkflow) async throws {
+        guard job.flow.clusterLocally(note.speakers, installed: installed.contains(.speakers)),
+              note.speakers.count(where: \.canAlignByVoice) > 1 else { return }
+        let plan = SpeakerMergePlan.local
         busy[note.id] = plan.status
         _ = try await alignSavedTranscript(note, plan: plan, settings: job.settings, savePrevious: !job.replace)
     }
@@ -434,14 +425,14 @@ extension Workspace {
     /// Matching is independent of the selected cross-clip merge method. A
     /// missing voice sample must not prevent finishing the recap.
     func matchRemainingVoices(_ id: UUID, settings: Preferences) async throws {
-        if var note = meeting(id), note.voiceContactIDs != nil, settings.workflow.file(for: note).separate {
+        if var note = meeting(id), note.voiceContactIDs != nil, settings.workflow.file(for: note).canMatch {
             let original = note.speakers
             note.suggestParticipants()
             if note.speakers != original { change(id) { $0.speakers = note.speakers } }
         }
         guard settings.matchVoices, preferences.matchVoices, installed.contains(.speakers),
               let source = meeting(id), let vault, !source.matchingContacts(knownVoices).isEmpty else { return }
-        let dual = settings.voiceReview && preferences.voiceReview && installed.contains(.turnReview)
+        let dual = installed.contains(.turnReview)
         guard dual || source.hasRepeatedVoiceHints ||
             source.speakers.contains(where: { $0.needsName && $0.voiceSuggestion != true }) else { return }
         let contacts = knownVoices
@@ -457,7 +448,7 @@ extension Workspace {
                   current.recordingEdit == source.recordingEdit else { throw WorkflowError.edited }
             // A change to learned evidence invalidates only the pending
             // suggestions. Let the rest of this meeting's workflow finish.
-            if contacts == knownVoices, !dual || (preferences.voiceReview && installed.contains(.turnReview)) {
+            if contacts == knownVoices, !dual || installed.contains(.turnReview) {
                 _ = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: true,
                                          resolved: result.resolvedChecks, verifiedShorts: result.verifiedShorts)
             }

@@ -13,7 +13,7 @@ public enum VoiceError: LocalizedError, Equatable, Sendable {
         switch self {
         case .notInstalled(.speakers): String(localized: "Install speaker recognition in Settings first.")
         case .notInstalled(.parakeet): String(localized: "Install Parakeet in Settings first.")
-        case .notInstalled(.turnReview): String(localized: "Install voice review in Settings → Voices.")
+        case .notInstalled(.turnReview): String(localized: "Install voice review in Settings → Voice recognition → Recognition settings.")
         case .invalidAudio: String(localized: "Choose a readable local audio file.")
         case .integrity: String(localized: "The model files failed verification. Please reinstall the model.")
         case .busy: String(localized: "This model is already in use. Try again when the current operation finishes.")

@@ -97,8 +97,7 @@ import Testing
         let once = settings.recapOptions(mode: manual.mode, selection: manual.templateID)
         #expect(settings.recapTemplates.preferred == id)
         let plan = CapturePlan(mode: .after, options: settings,
-                               engine: NotebookIntelligence(config: .init(provider: .openAI, model: "test")),
-                               fullPass: true)
+                               engine: NotebookIntelligence(config: .init(provider: .openAI, model: "test")))
         for (choice, expected) in [(automatic, "Personal release prompt"), (plan.summary, "Personal release prompt"),
                                    (once, "Team review prompt")] {
             let engine = NotebookIntelligence(config: .init(provider: .openAI, model: "fixture")) { prompt, _, _ in

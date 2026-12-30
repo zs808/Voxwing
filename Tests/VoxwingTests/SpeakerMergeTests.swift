@@ -61,17 +61,11 @@ import Testing
         #expect(!choice.confirmed)
         choice.countText = "0"
         #expect(!choice.validCount)
-        var file = ImportChoice(source: .codex, merge: .local, confirmed: true)
-        let local = try #require(try file.plan(in: options, contacts: [], speakersInstalled: true))
-        if case .local = local.alignment {} else { Issue.record("Wrong alignment route") }
-        file.merge = .astra
-        #expect(!file.canImport)
-        file.confirmed = true
-        let cloud = try #require(try file.plan(in: options, contacts: [], speakersInstalled: false))
-        #expect(!cloud.primary.options.speakerSeparation)
-        if case .astra = cloud.alignment {} else { Issue.record("Wrong alignment route") }
+        var file = ImportChoice(source: .codex, confirmed: true)
+        let upload = try #require(try file.plan(in: options, contacts: []))
+        #expect(upload.primary.options.matchVoices)
         file.source = .local
-        #expect(file.merge == nil && !file.confirmed && !file.sendsData)
+        #expect(!file.confirmed && !file.sendsData)
     }
 
     @Test func blindMergeUsesOnlySamplesAndRestoresOriginal() async throws {
@@ -204,13 +198,12 @@ import Testing
         #expect(links == ["p5":"p3", "p6":"p4"])
     }
 
-    @Test func failedAstraImportPreservesRawTranscriptWithoutLocalRetry() async throws {
+    @Test func importNeverSendsASecondSpeakerComparison() async throws {
         let (app, vault, note) = try fixture(count: 9)
         defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
         app.change(note.id) { $0.utterances = []; $0.speakers = [] }
         var options = Preferences()
         options.audioClipSeconds = 30
-        options.speakerSeparation = true
         let calls = Mutex(0)
         let engine = NotebookIntelligence(config: .init(provider: .codex, model: "gpt-6.3-astra")) { rules, _, url in
             calls.withLock { $0 += 1 }
@@ -218,11 +211,9 @@ import Testing
             try #require(url != nil)
             return #"{"segments":[{"speaker":"A","start":0,"end":3,"text":"Original"}]}"#
         }
-        await #expect(throws: ModelError.network) {
-            try await app.analyzeImport(note.id, options: options, engine: engine, recapEngine: engine, alignment: .astra(engine))
-        }
+        try await app.analyzeImport(note.id, options: options, engine: engine, recapEngine: engine)
         let saved = try #require(try vault.load().meetings.first)
-        #expect(calls.withLock { $0 } == 3)
+        #expect(calls.withLock { $0 } == 2)
         #expect(saved.utterances.map(\.text) == ["Original", "Original"])
         #expect(saved.speakers.count == 2 && saved.previousTranscript == nil)
     }

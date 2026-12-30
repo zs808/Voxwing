@@ -15,6 +15,15 @@ struct SheetView: View {
         case .importRecording(let url): ImportSheet(app: app, source: url)
         case .enrollVoices(let id):
             if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }
+        case .confirmRecognition(let request):
+            EditorSheet(title: String(localized: "Identify speakers"), icon: "person.wave.2",
+                        action: String(localized: "Send and transcribe"), commit: {
+                app.confirmRecognition(request.id)
+            }) {
+                Text(request.note.title).font(.headline).lineLimit(2)
+                Text(String(format: String(localized: "Send audio for missing text to %@? Speaker identification runs on this Mac. No saved voice references are sent and no recap is generated. Charges may apply."), request.job.provider.title))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .recognition(let id):
             if let session = app.voiceAudit, session.source.id == id, let result = app.recognition {
                 VoiceAuditSheet(app: app, session: session, result: result)
@@ -180,10 +189,9 @@ private struct CaptureSheet: View {
         let prefs = app.preferences
         let flow = prefs.workflow
         var initial = CaptureChoice(writer: prefs.writer.supportsAudio ? prefs.writer : .codex)
-        if prefs.liveCaptions, let provider = flow.liveEngine.writer {
+        if prefs.liveCaptions, let provider = flow.shared.engine.writer {
             initial.mode = .live
             initial.writer = provider
-            initial.refine = flow.after.transcribe == .always
         } else if flow.after.transcribe != .off, let provider = flow.after.engine.writer {
             initial.mode = .after
             initial.writer = provider
@@ -192,10 +200,6 @@ private struct CaptureSheet: View {
     }
 
     private var workflow: ProcessingWorkflow { app.preferences.workflow }
-    private var compareWithModel: Bool {
-        workflow.after.canMerge && workflow.after.merge == .astra && endpoint.acceptsAudio &&
-        (choice.writer == .codex || choice.writer == .openAI) && choice.hasModelLabels(in: workflow)
-    }
     private func modeTitle(_ mode: CaptureMode) -> String {
         if !workflow.after.summarize {
             if mode == .live { return String(localized: "Transcribe in batches while recording") }
@@ -271,7 +275,7 @@ private struct CaptureSheet: View {
                         .help(String(localized: "Block cloud requests and agent access for this meeting."))
                 }
                 if choice.mode == .device {
-                    let live = app.preferences.liveCaptions && workflow.liveEngine == .device && app.speechStatus == .installed
+                    let live = app.preferences.liveCaptions && app.speechStatus == .installed
                     Label(live ? String(format: String(localized: "Live captions · %@"), "\(app.preferences.locale)")
                           : speechReady && workflow.after.transcribe != .off ? String(localized: "Transcribe locally after recording") : String(localized: "Save audio and choose an engine later"),
                           systemImage: live ? "waveform" : "lock.shield")
@@ -288,7 +292,7 @@ private struct CaptureSheet: View {
             guard let job = windowPreview, let config = job.options.configuration(key: "") else { return }
             let engine = NotebookIntelligence(config: config, uploadKbps: job.options.uploadKbps,
                                               references: app.knownVoices.filter { job.references.contains($0.id) })
-            let plan = CapturePlan(mode: .live, options: job.options, engine: engine, fullPass: false)
+            let plan = CapturePlan(mode: .live, options: job.options, engine: engine)
             let limits = await plan.liveWindows(room: job.room, microphone: job.microphone)
             if !Task.isCancelled { windows = limits }
         }
@@ -298,20 +302,17 @@ private struct CaptureSheet: View {
         }
         .onChange(of: choice.mode) { _, mode in
             choice.confirmed = false
-            choice.refine = mode == .live && workflow.after.transcribe == .always
             choice.referenceIDs = []
         }
         .onChange(of: endpoint) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: workflow) { _, _ in
             choice.confirmed = false
             choice.referenceIDs = []
-            choice.refine = choice.mode == .live && workflow.after.transcribe == .always
         }
         .onChange(of: app.preferences.matchVoices) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: choice.writer) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
         .onChange(of: choice.referenceIDs) { _, _ in choice.confirmed = false }
         .onChange(of: app.knownVoices) { _, _ in choice.confirmed = false; choice.referenceIDs = [] }
-        .onChange(of: choice.refine) { _, _ in choice.confirmed = false }
         .onChange(of: source) { _, _ in consent = false; choice.confirmed = false }
         .onChange(of: mic) { _, _ in choice.confirmed = false }
         .onDisappear { app.pendingCalendar = nil; app.pendingApp = nil }
@@ -333,17 +334,9 @@ private struct CaptureSheet: View {
             Hint(String(localized: "Choose a model with audio input in Intelligence."))
         }
         if (choice.writer == .codex || choice.writer == .openAI) && endpoint.acceptsAudio && endpoint.speech == nil && choice.mode != .recap {
-            if app.preferences.matchVoices && (choice.mode == .live
-                ? workflow.liveReferences && workflow.liveLabels : workflow.after.canMatch) {
+            if app.preferences.matchVoices && workflow.after.canMatch {
                 ReferencePicker(contacts: app.knownVoices, selection: $choice.referenceIDs, provider: choice.writer.title)
             }
-        }
-        if choice.mode == .live && workflow.after.transcribe != .off {
-            Toggle(String(localized: "Send the tracks again after recording to refine speech and speakers"), isOn: $choice.refine)
-                .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
-        }
-        if choice.mode == .live && workflow.after.canMerge && workflow.after.merge == .astra && !choice.hasModelLabels(in: workflow) {
-            Hint(String(localized: "Model merging is skipped without live speaker labels or a full transcription."))
         }
         if choice.mode == .recap && !speechReady {
             Text(String(localized: "No local speech engine is ready. Choose audio processing or enable speech in Settings."))
@@ -369,12 +362,10 @@ private struct CaptureSheet: View {
                 parts.append(String(localized: "Send audio in batches while recording."))
             }
         }
-        if choice.mode == .after || (choice.refine && workflow.after.transcribe != .off) {
+        if choice.mode == .after {
             parts.append(String(localized: "Full tracks are sent after recording for transcription."))
         }
-        if compareWithModel {
-            parts.append(String(localized: "The selected model will also receive short anonymous voice samples to merge speakers."))
-        }
+        if workflow.splitMode != .off { parts.append(String(localized: "AI meeting split may also send transcript excerpts to the provider.")) }
         if workflow.after.summarize { parts.append(String(localized: "The transcript is sent for a recap.")) }
         return parts.joined(separator: " ")
     }
@@ -390,11 +381,9 @@ private struct CaptureSheet: View {
             target = .application(chosen)
         }
         app.sheet = nil
-        var request = choice
-        request.compareAstra = compareWithModel
         app.startRecording(target: target, microphone: source == Self.room || mic, title: title, event: event,
                            localOnly: local || previous?.localOnly == true, followCall: app.preferences.detectMeetings && app.preferences.finishedSetup
-                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: request, continuing: previous?.id)
+                           && chosen?.hasInput == true && chosen?.hasOutput == true, choice: choice, continuing: previous?.id)
     }
 }
 

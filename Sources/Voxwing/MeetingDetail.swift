@@ -210,7 +210,7 @@ private struct MeetingToolbar: View {
         Button { app.startRecognition(note) } label: {
             MeetingActionLabel(text: String(localized: "Identify speakers"), symbol: "person.wave.2")
         }
-        .buttonStyle(.glass).controlSize(.large).fixedSize().help(note.utterances.isEmpty ? String(localized: "Transcribe with your configured provider first, then identify speakers locally.") : String(localized: "Compare every turn with voice contacts and meeting samples on this Mac.")).disabled(busy)
+        .buttonStyle(.glass).controlSize(.large).fixedSize().help(note.utterances.isEmpty || note.recordingEdit?.pieces.contains(where: \.needsText) == true ? String(localized: "Transcribe missing audio first. Cloud transcription requires confirmation.") : String(localized: "Compare every turn with voice contacts and meeting samples on this Mac.")).disabled(busy)
     }
 }
 

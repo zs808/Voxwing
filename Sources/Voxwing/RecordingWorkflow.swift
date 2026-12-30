@@ -14,21 +14,21 @@ struct RecordingWorkflow: Equatable {
     let identification: Bool
 
     init(_ note: Meeting, settings source: Preferences, automatic: Bool = false, identification: Bool = false,
-         merge: (hasText: Bool, missing: Bool, local: Bool, candidates: Int)? = nil) {
+         merge: (hasText: Bool, missing: Bool, local: Bool)? = nil) {
         self.automatic = automatic
         self.identification = identification
         var flow = source.workflow.file(for: note)
+        flow.canMatch = source.matchVoices && flow.canMatch
         if identification {
             flow.summarize = false
-            flow.merge = .off
-            flow.separate = true
+            flow.canMatch = true
         }
         let imported = note.origin == .imported
         let hasTextSteps = flow.transcribe != .off || (!imported && source.liveCaptions)
         // Never use an old provider or voice options hidden by the transcription switch.
         if !hasTextSteps {
             flow.engine = .device
-            flow.separate = false
+            flow.canMatch = false
             flow.summarize = imported && flow.summarize
         }
         let configured = imported ? flow.engine : source.afterEngine
@@ -37,9 +37,7 @@ struct RecordingWorkflow: Equatable {
         transcribe = flow.transcribe != .off && (missing ?? (note.utterances.isEmpty || flow.transcribe == .always))
         replace = missing == nil && transcribe && (!note.utterances.isEmpty || !note.recap.isEmpty)
         summarize = flow.summarize && (transcribe || (merge?.hasText ?? !note.utterances.isEmpty))
-        let compare = flow.canMerge && flow.merge == .astra &&
-            (merge?.candidates ?? note.speakers.count(where: \.canAlignByVoice)) > 1
-        provider = (merge?.local ?? note.localOnly) || !(transcribe || summarize || compare) ? .device : configured
+        provider = (merge?.local ?? note.localOnly) || !(transcribe || summarize) ? .device : configured
         var options = source.forWorkflow(flow)
         options.writer = provider.writer ?? (source.writer.isLocal ? source.writer : .extracts)
         settings = options
@@ -50,8 +48,7 @@ struct RecordingWorkflow: Equatable {
         guard let first = ordered.first else { return nil }
         let hasText = ordered.contains { !$0.utterances.isEmpty }
         let missing = ordered.contains(where: \.needsRecordingText)
-        let candidates = ordered.reduce(0) { $0 + $1.speakers.count(where: \.canAlignByVoice) }
-        return Self(first, settings: settings, merge: (hasText, missing, ordered.contains(where: \.localOnly), candidates))
+        return Self(first, settings: settings, merge: (hasText, missing, ordered.contains(where: \.localOnly)))
     }
 
     var label: String {
@@ -59,22 +56,17 @@ struct RecordingWorkflow: Equatable {
             : String(format: String(localized: "Run workflow · %@"), provider.title)
     }
 
-    var comparisonOnly: Bool { provider != .device && !transcribe && !summarize }
-
     func missedLocalMerge(for note: Meeting, installed: Bool) -> Bool {
-        !installed && flow.canMerge && (flow.merge == .local || flow.merge == .automatic)
+        !installed && flow.canMatch
             && note.speakers.count(where: \.canAlignByVoice) > 1
     }
 
     var help: String {
         if provider == .device { return String(localized: "Run the configured steps on this Mac.") }
-        if comparisonOnly {
-            return String(format: String(localized: "Reuse the transcript. Send only short voice clips to %@ to merge speakers. Usage charges may apply."), provider.title)
-        }
         if transcribe {
-            return String(format: String(localized: "Send audio and any enabled speaker clips or summary text to %@. Usage charges may apply."), provider.title)
+            return String(format: String(localized: "Send missing audio to %@ for transcription. Enabled meeting splits and recaps also send transcript text. Charges may apply."), provider.title)
         }
-        return String(format: String(localized: "Reuse the transcript. Send enabled summary text or speaker clips to %@. Usage charges may apply."), provider.title)
+        return String(format: String(localized: "Send transcript text to %@ for a recap and any enabled meeting split. Charges may apply."), provider.title)
     }
 
     func makeEngine() throws -> NotebookIntelligence? {
@@ -111,7 +103,7 @@ extension Workspace {
             return
         }
         guard job.transcribe || job.summarize || job.flow.measuresAudio || job.flow.shouldArchive(seconds: note.duration)
-                || !note.utterances.isEmpty && (job.flow.canMerge || job.settings.matchVoices || job.settings.detectsNoise(for: note)) else {
+                || !note.utterances.isEmpty && job.flow.canMatch else {
             sheet = .settings(.workflow)
             return
         }
@@ -147,7 +139,7 @@ extension Workspace {
         let flow = job.flow
         let engine = try job.provider == .device ? nil : (injected ?? job.makeEngine())
         if source.recordingEdit != nil {
-            try await processEditedRecording(source, job: job, engine: engine, comparisonEngine: engine)
+            try await processEditedRecording(source, job: job, engine: engine)
             return
         }
         let contacts = knownVoices
@@ -159,14 +151,14 @@ extension Workspace {
             let draft: TranscriptDraft
             if let engine {
                 draft = try await engine.transcribe(source, vault: vault, clipSize: Double(options.transcriptionSeconds),
-                    enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: flow.separate,
+                    enhanced: options.workflow.transcriptionEnhanced, labelSpeakers: flow.canMatch,
                     continuePairs: options.continuePairs,
-                    preview: engine.supportsTranscriptPreview ? startPreview(source, labels: flow.separate) : nil,
+                    preview: engine.supportsTranscriptPreview ? startPreview(source, labels: flow.canMatch) : nil,
                     progress: progress(id))
                 raw = draft
             } else {
                 draft = try await localDraft(source, preferences: options, cues: cues)
-                matched = matching && options.speakerSeparation
+                matched = matching
             }
             try validateWorkflowSource(source)
             guard !draft.utterances.isEmpty else { throw IntelligenceFailure.noContent }
@@ -179,11 +171,8 @@ extension Workspace {
             notify(String(localized: "Audio processing complete"))
             return
         }
-        let cluster = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers),
-                                          separate: options.speakerSeparation)
-        if flow.canMerge && flow.merge == .astra, engine != nil, note.speakers.count > 1 {
-            try await alignWorkflowSpeakers(note, job: job, comparisonEngine: engine)
-        } else if (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
+        let cluster = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers))
+        if (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
             let draft = try await refineModelDraft(note, draft: raw, settings: options, cues: cues, separate: cluster)
             try validateWorkflowSource(note)
             matched = cluster && matching
@@ -191,7 +180,7 @@ extension Workspace {
             let changed = draft.utterances != note.utterances || draft.speakers != note.speakers
             updateTranscript(id, draft, complete: false, savePrevious: changed && !job.replace)
         } else if !job.transcribe, cluster {
-            try await alignWorkflowSpeakers(note, job: job, comparisonEngine: nil)
+            try await alignWorkflowSpeakers(note, job: job)
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
         if job.identification, let latest = meeting(id) {
@@ -200,7 +189,7 @@ extension Workspace {
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }
-        if !job.identification, !job.comparisonOnly, try await checkBoundary(id, settings: options, engine: engine) { return }
+        if !job.identification, try await checkBoundary(id, settings: options, engine: engine) { return }
         if job.summarize, preferences.workflow.file(for: source).summarize, let prepared = meeting(id) {
             try validateWorkflowSource(prepared)
             busy[id] = String(localized: "Writing recap")

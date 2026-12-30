@@ -27,7 +27,7 @@ struct RegroupParticipants {
 
 extension Workspace {
     var canRegroupVoices: Bool {
-        !demo && !screenLocked && !voiceStorageError && preferences.matchVoices && preferences.voiceReview &&
+        !demo && !screenLocked && !voiceStorageError && preferences.matchVoices &&
             installed.contains(.turnReview)
     }
 

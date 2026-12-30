@@ -1,23 +1,23 @@
 # Providers and audio
 
-Choose **Settings → Intelligence**. The first selection is **Local excerpts**, which works on any transcript without an account or model. Changing the provider sets a preference. Starting a recording still defaults to **On this Mac**. Voxwing never pulls an Ollama model or starts a model server.
+Choose **Settings → Intelligence**. The first selection is **Local excerpts**, which works on any transcript without an account or model. Changing the provider sets a preference. The shared transcription engine initially defaults to **On this Mac**. Enable automatic recaps separately in **Voice recognition → Recognition settings**. Voxwing never pulls an Ollama model or starts a model server.
 
 ## Choose a recording workflow
 
 | Processing choice | During the call | After you stop |
 |---|---|---|
 | On this Mac | Save the selected tracks. Use Apple Speech for live captions if enabled and available. | Transcribe with available local speech assets. Automatic summaries use the configured local option or local excerpts. |
-| Transcribe in batches while recording + recap | Send each non-silent window as it fills, using the selected provider’s audio settings. | Send any remaining audio, wait for outstanding clips, then summarize the accumulated transcript. A full second pass is optional. |
-| Send audio after recording + recap | Save the tracks locally. Apple Speech can show captions if available. | Send each track in clips, then send the resulting transcript for a recap. |
+| Transcribe in batches while recording + recap | Send each non-silent window as it fills, using the selected provider’s audio settings. | Send any remaining audio, wait for outstanding clips, then summarize the accumulated transcript. |
+| Send audio after recording + recap | Save the tracks locally. | Send each track in clips, then send the resulting transcript for a recap. |
 | Local transcript + model recap | Keep audio here. This choice requires an available local speech engine. | Send the transcript with speaker codes for the recap. |
 
 In the recording sheet, the provider choice applies to one recording. Cloud modes require a second checkbox. **Stop provider requests** keeps local recording running. No setting can retract a completed upload. Calendar reminders and the recording allowlist alone never authorize cloud processing.
 
-**Run workflow** on a saved recording starts one job with the provider shown on the button. For countdown recordings, a separate **Process automatic calls** switch in **Settings → Workflow → After recording** authorizes the selected provider for the current eligible apps. The switch is off by default. These two workflows exclude personal notes and voice contact samples.
+Choose **Identify speakers** to check a saved transcript locally. If audio is needed for missing text, cloud transcription requires confirmation. A separate **Process automatic calls** switch in **Settings → Voice recognition → Recognition settings** authorizes the selected provider for eligible countdown calls. It is off by default. Neither action includes personal notes or saved reference clips.
 
 During recording, **Audio per request** sets the maximum for each track. Automatic uses the same model, upload, context, reference and previously verified limits as file transcription. The starting interval appears on the recording sheet. With a 15-minute window, a 37-minute recording sends two full windows and a seven-minute tail. Pauses do not count. Microphone and system audio use independent queues and separate requests. Silent windows are skipped. The transcript updates as each batch finishes. Open AI request details to see its track, time range and status.
 
-An explicit size or duration rejection can split just that window. A disconnect or overloaded queue stops delivery and preserves the audio and completed text. Enable the second pass only when you want the full tracks transcribed again, which uses additional quota. Automatic call recording still waits until the call ends before any configured cloud processing.
+An explicit size or duration rejection can split just that window. A disconnect or overloaded queue stops delivery and preserves the audio and completed text. Completed live text is reused without uploading the tracks again. Automatic call recording still waits until the call ends before any configured cloud processing.
 
 ## Start with an existing local server
 
@@ -45,13 +45,13 @@ Only `127.0.0.1`, `localhost` and `[::1]` are accepted. Voxwing uses numeric loo
 3. Click **Load models**. The waveform marks models with **Audio input**. Use the audio filter or enter a model ID if the catalog omits capability information. A known text-only model can generate recaps but cannot compare voice samples.
 4. Start a new recording and choose a model workflow. For an existing recording, open **Transcript → Transcribe → Audio model**. Select **Codex** and confirm the disclosure.
 
-Voxwing uses the selected model for import and speaker comparison. The default `gpt-6.3-astra` requests **xhigh** reasoning, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and choose **Codex**. This path and the Codex recording workflows can include up to six approved reference clips. Voxwing sends them in order before the first clip of each independent conversation, excluding the personal microphone track in a call.
+Voxwing uses the shared transcription engine for single-file imports. The default `gpt-6.3-astra` requests **xhigh** reasoning, including captions, transcription and recaps. This can increase latency and quota use. For an audio file outside the library, choose **Import files**, select one recording and choose **Codex**. This path and the Codex recording workflows can include up to six approved reference clips. Voxwing sends them in order before the first clip of each independent conversation, excluding the personal microphone track in a call.
 
 **Continue in pairs** is off by default. Codex can send two consecutive clips in the same temporary conversation if both fit the estimated context and decoded audio budgets. Each clip keeps its own clock. The second turn can reuse the first turn’s speaker labels. A new pair or track starts a fresh conversation. An odd final clip runs alone. If the second turn exceeds the combined input budget, Voxwing can retry it independently without sending the first turn again. Continuity can cost extra tokens. Confirm matches before using speaker names.
 
 Saved recordings and post-call transcription with compatible audio models through Codex or OpenAI Responses can process up to five clips concurrently. Codex and OpenAI API requests share five slots across the app, including recaps and live requests. Quota and rate limits still apply. Cancelling stops queued work and discards the temporary preview. Requests already sent may still count toward usage.
 
-During live model captioning, Voxwing defers local speaker analysis until recording stops. In **Auto**, unresolved labels can trigger local clustering when the speaker model is available. **Audio model** compares eligible labels using short samples. Only an explicitly confirmed full pass sends the tracks to the provider again. Late or failed captions can leave gaps, so review the transcript before deleting audio.
+During live model captioning, Voxwing defers local speaker analysis until recording stops. Voxwing then uses the installed local models to group and verify speakers. Late or failed captions can leave gaps, so review the transcript before deleting audio.
 
 The CLI manages its own sign-in. Voxwing uses its stdio app-server with an ephemeral, read-only session, no execution environments and no approved tools. It checks the binary signature and session properties and stops if isolation cannot be verified. Codex calls use your ChatGPT allowance. This integration depends on experimental app-server fields and macOS `sandbox-exec`. CLI changes can require a Voxwing update. The tested CLI version is `0.177.4`.
 
@@ -102,7 +102,7 @@ After matching, Voxwing combines eligible speaker IDs linked to the same voice c
 
 For previously matched meetings, choose **More → Merge speakers matching the same voice**. This uses saved suggestions without sending audio or transcribing again. Legacy suggestions without a contact ID require a unique name across the entire voice directory. **Restore version before regrouping** restores the previous grouping. Clearing suggestions alone keeps the speaker groups. Neither operation edits the voice directory.
 
-**Settings → Voices → Voice matching processor** applies to local regrouping and individual turn review. When all four verified Core ML packages are installed, the default is Neural Engine (ANE) with CPU assistance. GPU with CPU assistance, Core ML CPU and the original sherpa-onnx CPU are also available. Core ML decides which supported operations to run on the accelerator. Enrollment continues to use the original models so existing profiles stay usable.
+**Settings → Voice recognition → Recognition settings → Learning and acceleration** applies to local regrouping and individual turn review. When all four verified Core ML packages are installed, the default is Neural Engine (ANE) with CPU assistance. GPU with CPU assistance, Core ML CPU and the original sherpa-onnx CPU are also available. Core ML decides which supported operations to run on the accelerator. Enrollment continues to use the original models so existing profiles stay usable.
 
 The two models accept the same unmodified speech intervals used in review, up to ten seconds. The 400- and 1000-frame variants ignore padded time steps. Longer enrollment samples and unavailable acceleration paths use the original CPU runtime. An initial Core ML load can take longer than subsequent runs. The original ONNX files must stay installed.
 

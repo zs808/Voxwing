@@ -18,11 +18,11 @@ struct ProviderCaptureTests {
         settings.writer = .openAI
         settings.transcriptionSeconds = 900
         let engine = NotebookIntelligence(config: .init(provider: .openAI, model: "test", maxAudioSeconds: 600))
-        let plan = CapturePlan(mode: .live, options: settings, engine: engine, fullPass: false)
+        let plan = CapturePlan(mode: .live, options: settings, engine: engine)
         #expect(await plan.liveWindows(room: true, microphone: true) == [.microphone: 600])
         #expect(await plan.liveWindows(room: false, microphone: false) == [.system: 600])
         settings.transcriptionSeconds = 120
-        let manual = CapturePlan(mode: .live, options: settings, engine: engine, fullPass: false)
+        let manual = CapturePlan(mode: .live, options: settings, engine: engine)
         #expect(await manual.liveWindows(room: false, microphone: true) == [.system: 120, .microphone: 120])
         let limited = NotebookIntelligence(config: .init(provider: .codex, model: "test", maxOutputTokens: 4_000))
         #expect(await limited.liveClipSeconds(requested: 0, mine: false) == 180)
@@ -96,9 +96,9 @@ struct ProviderCaptureTests {
         }
         var settings = Preferences()
         settings.writer = .codex
-        settings.workflow.after.summarize = true
-        app.preferences.workflow.after.summarize = true
-        let plan = CapturePlan(mode: mode, options: settings, engine: engine, fullPass: mode == .after)
+        settings.workflow.shared.summarize = true
+        app.preferences.workflow.shared.summarize = true
+        let plan = CapturePlan(mode: mode, options: settings, engine: engine)
         let live = LiveSession(id: note.id, app: nil, microphone: true, room: false, plan: plan)
         app.beginCaptioning(live)
         if let clips = live.clips {
@@ -141,7 +141,7 @@ struct ProviderCaptureTests {
         }
         var settings = Preferences()
         settings.writer = .codex
-        let plan = CapturePlan(mode: .live, options: settings, engine: engine, fullPass: true)
+        let plan = CapturePlan(mode: .live, options: settings, engine: engine)
         let live = LiveSession(id: note.id, app: nil, microphone: true, room: false, plan: plan)
         app.beginCaptioning(live)
         let clips = try #require(live.clips)
