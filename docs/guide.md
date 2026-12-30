@@ -51,6 +51,8 @@ Under **Settings → Workflow → After recording**, select a transcription prov
 
 ## Run a saved recording through the workflow
 
+Recaps are manual by default, including after upgrading. Review and name speakers in **Transcript**, then open **Summary → Summarize**. To opt back into automatic recaps, enable **Automatically generate recap** separately under **After recording** or **On import**. Turning it off before the recap step skips that step. An already submitted request must be cancelled separately.
+
 Click **Run workflow** next to the meeting tabs. Recordings use **After recording** and imported files use **On import**. The button shows the provider when an enabled step can send data. Click it once to start. You can cancel from the progress row.
 
 Saved transcripts are reused by default. **Full transcription** asks before replacing existing text or a summary. Restore the prior version from **More**. A new transcript is saved before speaker comparison and summarization so a later failure does not lose the text. The usual audio retention setting applies after successful transcription.

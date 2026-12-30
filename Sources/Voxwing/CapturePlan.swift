@@ -210,7 +210,7 @@ extension Workspace {
         }
         guard live.delivering, !screenLocked, let current = meeting(id) else { return }
         if try await checkBoundary(id, settings: plan.options, engine: plan.engine) { return }
-        guard flow.summarize, current.recap.isEmpty else {
+        guard flow.summarize, preferences.workflow.after.summarize, current.recap.isEmpty else {
             try cleanupAfterSuccess(id)
             return
         }

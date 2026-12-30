@@ -186,7 +186,7 @@ extension Workspace {
             guard insert(note) else { continue }
             importedRecording = true
             let id = note.id
-            show(id, tab: plan == nil ? .summary : .transcript)
+            show(id, tab: plan == nil && snapshot.workflow.imported.summarize ? .summary : .transcript)
             run(id, String(localized: "Importing audio")) { [self] in
                 let references = plan?.primary.references ?? []
                 if !references.isEmpty { referenceJobs.insert(id) }
@@ -298,7 +298,7 @@ extension Workspace {
         try await matchRemainingVoices(id, settings: options)
         try await classifyBackgroundNoise(id, settings: options)
         if try await checkBoundary(id, settings: options, engine: recapEngine) { return }
-        guard flow.summarize, let prepared = meeting(id) else { return }
+        guard flow.summarize, preferences.workflow.imported.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
         guard let saved = meeting(id) else { return }
         let choice = AnalysisChoice(options, for: saved)
@@ -471,8 +471,9 @@ extension Workspace {
             guard let current = meeting(id), current.utterances == note.utterances, current.speakers == note.speakers,
                   current.recap == note.recap
             else { throw WorkflowError.edited }
-            updateTranscript(id, draft, replacing: true)
-            if try await classifyBackgroundNoise(id, settings: snapshot) > 0 {
+            let excerpt = snapshot.workflow.file(for: note).summarize && preferences.workflow.file(for: note).summarize
+            updateTranscript(id, draft, replacing: true, createExcerpt: excerpt)
+            if try await classifyBackgroundNoise(id, settings: snapshot) > 0, excerpt {
                 change(id) { $0.recap = LocalExtract.recap(for: $0) }
             }
             notify(String(localized: "Transcript updated"))
@@ -491,7 +492,7 @@ extension Workspace {
     }
 
     func updateTranscript(_ id: UUID, _ draft: TranscriptDraft, replacing: Bool = false, complete: Bool = true,
-                          savePrevious: Bool = false, createExcerpt: Bool = true) {
+                          savePrevious: Bool = false, createExcerpt: Bool = false) {
         if meetingVoiceCache?.meetingID == id { meetingVoiceCache = nil }
         previews[id] = nil
         vectors[id] = draft.enrollmentVectors
@@ -574,7 +575,7 @@ extension Workspace {
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
         if try await checkBoundary(id, settings: options, engine: nil) { return }
-        if options.workflow.file(for: result).summarize, result.recap.isEmpty {
+        if options.workflow.file(for: result).summarize, preferences.workflow.file(for: result).summarize, result.recap.isEmpty {
             change(id) { $0.recap = LocalExtract.recap(for: result) }
             if options.writer.isLocal, options.writer != .extracts {
                 try await generateRecap(id, choice: AnalysisChoice(options, for: result), preferences: options)

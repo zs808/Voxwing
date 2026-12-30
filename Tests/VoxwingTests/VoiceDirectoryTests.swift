@@ -1095,6 +1095,8 @@ import Testing
             return #"{"overview":"Summary","items":[]}"#
         }
         var options = Preferences()
+        options.workflow.imported.summarize = true
+        app.preferences.workflow.imported.summarize = true
         options.audioClipSeconds = 30
         options.template = .custom
         options.instructions = "Test focus"

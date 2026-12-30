@@ -928,7 +928,8 @@
 "Full transcription" = "Full transcription";
 "Merge across clips" = "Merge across clips";
 "Match saved voices" = "Match saved voices";
-"Meeting summary" = "Meeting summary";
+"Automatically generate recap" = "Automatically generate recap";
+"Review speakers in the transcript, then choose Summarize in the Summary tab." = "Review speakers in the transcript, then choose Summarize in the Summary tab.";
 "Transcript and summary" = "Transcript and summary";
 "Reuse live text when available. Otherwise transcribe the recording once." = "Reuse live text when available. Otherwise transcribe the recording once.";
 "Enable voice matching in Voices" = "Enable voice matching in Voices";

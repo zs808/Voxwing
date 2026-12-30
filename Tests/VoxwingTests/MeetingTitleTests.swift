@@ -57,6 +57,7 @@ struct MeetingTitleTests {
         app.sessionGate = SessionGate(consoleReady: { true })
         app.bootstrap()
         defer { app.shutdown() }
+        app.preferences.workflow.imported.summarize = true
         try app.importText("Ellis: I'll plant the acorns tomorrow.", title: "Orchard")
         let note = try #require(app.selected)
         var choice = AnalysisChoice(app.preferences, for: note)

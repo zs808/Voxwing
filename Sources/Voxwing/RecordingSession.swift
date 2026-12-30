@@ -305,8 +305,9 @@ extension Workspace {
             }
             session = nil
             if selectedID == id {
-                tab = analyze && live.plan?.fullPass == true && live.plan?.engine.supportsTranscriptPreview == true
-                    ? .transcript : .summary
+                let preview = live.plan?.fullPass == true && live.plan?.engine.supportsTranscriptPreview == true
+                let manual = !live.settings.workflow.after.summarize || !preferences.workflow.after.summarize
+                tab = analyze && (manual || preview) ? .transcript : .summary
             }
             if analyze {
                 if live.plan?.references.isEmpty == false {

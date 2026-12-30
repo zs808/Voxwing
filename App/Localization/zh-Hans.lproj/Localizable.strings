@@ -928,7 +928,8 @@
 "Full transcription" = "全量转写";
 "Merge across clips" = "跨段合并说话人";
 "Match saved voices" = "匹配声纹通讯录";
-"Meeting summary" = "会议总结";
+"Automatically generate recap" = "自动生成纪要";
+"Review speakers in the transcript, then choose Summarize in the Summary tab." = "请先在转写稿中标记说话人，再到「纪要」页点击「生成纪要」。";
 "Transcript and summary" = "转写与总结";
 "Reuse live text when available. Otherwise transcribe the recording once." = "有实时稿时优先复用，缺少转写稿时再转写整场录音。";
 "Enable voice matching in Voices" = "前往「声纹」开启匹配";

@@ -43,7 +43,7 @@ struct FileWorkflow: Codable, Equatable {
         get { quietNoise ?? true }
         set { quietNoise = newValue }
     }
-    var summarize = true
+    var summarize = false
 
     var measuresAudio: Bool { inspect || enhance != .off }
     var canMerge: Bool { separate && merge != .off }
@@ -101,7 +101,6 @@ struct ProcessingWorkflow: Codable, Equatable {
 
     init(migrating old: Preferences) {
         after.compress = old.compressAudio ? .always : .off
-        after.summarize = old.automaticallySummarize
         imported = after
     }
 

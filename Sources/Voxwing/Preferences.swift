@@ -121,6 +121,7 @@ enum MeetingTitlePolicy: String, Codable, CaseIterable {
 
 struct Preferences: Codable, Equatable {
     var processingWorkflow: ProcessingWorkflow?
+    private var manualRecapDefaults: Bool? = true
     var finishedSetup = false
     var detectMeetings = true
     var includeUnknown = false
@@ -181,7 +182,7 @@ struct Preferences: Codable, Equatable {
     var instructions = ""
     var language = ""
     var endpoints: [String: Endpoint] = [:]
-    var automaticallySummarize = true
+    var automaticallySummarize = false
     // Optional backing fields preserve preferences saved before compression existed.
     private var compressionEnabled: Bool?
     private var compressionRate: Int?
@@ -279,6 +280,15 @@ struct Preferences: Codable, Equatable {
 
     static func read(from storage: NotebookVault) throws -> Self {
         var stored = try storage.loadSettings(Self.self) ?? Self()
+        // Older versions saved default-on flags even without an explicit choice.
+        // Keep the existing file format and respect later opt-ins on restart.
+        if stored.manualRecapDefaults != true {
+            stored.automaticallySummarize = false
+            stored.processingWorkflow?.after.summarize = false
+            stored.processingWorkflow?.imported.summarize = false
+            stored.processingWorkflow?.summarizeDiscussion = false
+            stored.manualRecapDefaults = true
+        }
         if stored.allowedRecordingIDs == nil {
             stored.automaticApps = stored.autoStart ? AudioApplication.legacyCallApps : []
         }

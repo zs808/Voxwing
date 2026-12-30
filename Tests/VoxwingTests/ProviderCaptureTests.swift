@@ -96,6 +96,8 @@ struct ProviderCaptureTests {
         }
         var settings = Preferences()
         settings.writer = .codex
+        settings.workflow.after.summarize = true
+        app.preferences.workflow.after.summarize = true
         let plan = CapturePlan(mode: mode, options: settings, engine: engine, fullPass: mode == .after)
         let live = LiveSession(id: note.id, app: nil, microphone: true, room: false, plan: plan)
         app.beginCaptioning(live)

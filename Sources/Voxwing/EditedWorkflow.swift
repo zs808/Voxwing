@@ -91,7 +91,7 @@ extension Workspace {
         try await classifyBackgroundNoise(source.id, settings: options)
         try Task.checkCancellation()
         if !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
-        if job.summarize, let current = meeting(source.id) {
+        if job.summarize, preferences.workflow.file(for: source).summarize, let current = meeting(source.id) {
             busy[source.id] = String(localized: "Writing recap")
             var choice = AnalysisChoice(options, for: current)
             choice.automaticTitle = false

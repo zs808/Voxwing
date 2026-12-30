@@ -49,11 +49,13 @@ extension Workspace {
                                                        separate: pending.labels && options.speakerSeparation && preferences.speakerSeparation)
                 try Task.checkCancellation()
                 guard !screenLocked, meeting(id) == source, !dirty.contains(id) else { throw WorkflowError.edited }
-                updateTranscript(id, draft, replacing: !source.utterances.isEmpty || !source.recap.isEmpty)
+                updateTranscript(id, draft, replacing: !source.utterances.isEmpty || !source.recap.isEmpty,
+                                 createExcerpt: options.workflow.file(for: source).summarize && preferences.workflow.file(for: source).summarize)
                 guard !dirty.contains(id) else { throw WorkflowError.unsaved }
                 try await compressTracks(id, settings: options)
             }
             if try await classifyBackgroundNoise(id, settings: options) > 0, pending.pieceIndex == nil,
+               options.workflow.file(for: source).summarize, preferences.workflow.file(for: source).summarize,
                !source.utterances.isEmpty || !source.recap.isEmpty {
                 change(id) { $0.recap = LocalExtract.recap(for: $0) }
             }

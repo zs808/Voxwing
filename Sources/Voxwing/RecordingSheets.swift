@@ -125,7 +125,8 @@ struct SplitSheet: View {
         _first = State(initialValue: time == nil ? note.splitSuggestion?.first ?? note.title : note.title)
         _second = State(initialValue: (time == nil ? note.splitSuggestion?.second : nil) ?? String(localized: "After the meeting"))
         _recap = State(initialValue: app.preferences.workflow.file(for: note).summarize && !note.utterances.isEmpty)
-        _discussion = State(initialValue: app.preferences.workflow.summarizeDiscussion && !note.utterances.isEmpty)
+        _discussion = State(initialValue: app.preferences.workflow.file(for: note).summarize &&
+                            app.preferences.workflow.summarizeDiscussion && !note.utterances.isEmpty)
     }
 
     var body: some View {

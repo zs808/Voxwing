@@ -193,7 +193,7 @@ extension Workspace {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }
         if !job.comparisonOnly, try await checkBoundary(id, settings: options, engine: engine) { return }
-        if job.summarize, let prepared = meeting(id) {
+        if job.summarize, preferences.workflow.file(for: source).summarize, let prepared = meeting(id) {
             try validateWorkflowSource(prepared)
             busy[id] = String(localized: "Writing recap")
             let choice = AnalysisChoice(options, for: prepared)

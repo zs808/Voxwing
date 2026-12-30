@@ -18,6 +18,7 @@ struct RecordingWorkflowTests {
         p.autoStart = true
         p.automaticApps = [bundle]
         p.workflow.after.engine = .codex
+        p.workflow.after.summarize = true
         p.workflow.after.inspect = false
         p.workflow.after.enhance = .off
         p.workflow.after.compress = .off
@@ -144,6 +145,69 @@ struct RecordingWorkflowTests {
         #expect(!restored.permitsAutomaticWorkflow(for: bundle, startedWith: p))
         p.workflow.after.transcribe = .off
         #expect(!p.automaticCloudEnabled)
+    }
+
+    @Test func upgradeRequiresFreshOptInWithoutLosingOtherWorkflowChoices() async throws {
+        try await fixture { app, _, _ in
+            let vault = try #require(app.vault)
+            var legacy = settings()
+            legacy.automaticallySummarize = true
+            legacy.workflow.summarizeDiscussion = true
+            let encoded = try JSONEncoder().encode(legacy)
+            var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            object.removeValue(forKey: "manualRecapDefaults")
+            let old = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: object))
+            try vault.saveSettings(old)
+            var upgraded = try Preferences.read(from: vault)
+            #expect(!upgraded.workflow.after.summarize && !upgraded.workflow.imported.summarize)
+            #expect(!upgraded.workflow.summarizeDiscussion)
+            #expect(upgraded.workflow.after.engine == .codex && upgraded.workflow.imported.engine == .openAI)
+            upgraded.workflow.imported.summarize = true
+            try upgraded.save(to: vault)
+            let restored = try Preferences.read(from: vault)
+            #expect(!restored.workflow.after.summarize && restored.workflow.imported.summarize)
+        }
+    }
+
+    @Test(arguments: [MeetingOrigin.room, .call, .imported])
+    func workflowWaitsForSpeakerReviewBeforeManualRecap(origin: MeetingOrigin) async throws {
+        try await fixture { app, note, _ in
+            var source = note
+            source.origin = origin
+            app.change(note.id) { $0 = source }
+            app.preferences.workflow.after.summarize = Preferences().workflow.after.summarize
+            app.preferences.workflow.imported.summarize = Preferences().workflow.imported.summarize
+            let job = RecordingWorkflow(source, settings: app.preferences)
+            #expect(job.transcribe && !job.summarize)
+            let calls = Calls()
+            try await app.processRecording(source, job: job, engine: engine(calls))
+            let draft = try #require(app.meeting(note.id))
+            #expect(draft.recap.isEmpty && draft.title == source.title)
+            #expect(calls.values.withLock { $0 } == ["audio"])
+            let who = try #require(draft.speakers.first?.id)
+            app.change(note.id) { $0.rename(who, to: "Lee") }
+            let reviewed = try #require(app.meeting(note.id))
+            let choice = AnalysisChoice(job.settings, for: reviewed)
+            try await app.generateRecap(note.id, choice: choice, preferences: job.settings, engine: engine(calls))
+            #expect(calls.values.withLock { $0 } == ["audio", "summary"])
+            let saved = try #require(app.meeting(note.id))
+            #expect(saved.speaker(who)?.name == "Lee" && !saved.recap.isEmpty)
+            try await app.processRecording(saved, job: RecordingWorkflow(saved, settings: app.preferences), engine: engine(calls))
+            #expect(app.meeting(note.id)?.recap == saved.recap)
+            #expect(calls.values.withLock { $0 } == ["audio", "summary"])
+        }
+    }
+
+    @Test func disablingRecapAfterStartStillKeepsTranscription() async throws {
+        try await fixture { app, note, _ in
+            let job = RecordingWorkflow(note, settings: app.preferences)
+            #expect(job.summarize)
+            app.preferences.workflow.after.summarize = false
+            let calls = Calls()
+            try await app.processRecording(note, job: job, engine: engine(calls))
+            #expect(calls.values.withLock { $0 } == ["audio"])
+            #expect(app.meeting(note.id)?.recap.isEmpty == true)
+        }
     }
 
     @Test func normalCountdownEndTranscribesOnceAndSummarizes() async throws {

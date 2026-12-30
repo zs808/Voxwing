@@ -185,10 +185,10 @@ extension Workspace {
         }
         let parts = try RecordingEdit.split(latest, at: line.start, first: suggestion.first, second: suggestion.second)
         try saveRecordingEdit(parts, from: [latest], running: id)
-        if settings.workflow.file(for: note).summarize {
+        if settings.workflow.file(for: note).summarize && preferences.workflow.file(for: note).summarize {
             let automatic = automaticWorkflowJobs.contains(id)
             recapPart(parts[0], options: settings, engine: engine, automatic: automatic)
-            if settings.workflow.summarizeDiscussion {
+            if settings.workflow.summarizeDiscussion && preferences.workflow.summarizeDiscussion {
                 recapPart(parts[1], options: settings, engine: engine, automatic: automatic)
             }
         }

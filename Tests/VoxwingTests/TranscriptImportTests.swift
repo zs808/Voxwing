@@ -101,6 +101,7 @@ struct TranscriptImportTests {
         app.query = "小周 review"
         #expect(app.visible.map(\.id) == [saved.id])
         app.query = ""
+        app.preferences.workflow.imported.summarize = true
         app.importURLs([url])
         let automatic = try #require(app.selected)
         #expect(automatic.id != saved.id && automatic.title == "Plan" && automatic.defaultTitle == true)

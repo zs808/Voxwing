@@ -55,8 +55,10 @@ struct WorkflowSettings: View {
                 Text(String(localized: "Split automatically")).tag(SplitMode.automatic)
             } label: { row("scissors", String(localized: "AI meeting split")) }
             if app.preferences.workflow.splitMode != .off {
-                toggle("text.alignleft", String(localized: "Summarize after-meeting discussions"),
-                       $app.preferences.workflow.summarizeDiscussion)
+                if file.wrappedValue.summarize {
+                    toggle("text.alignleft", String(localized: "Summarize after-meeting discussions"),
+                           $app.preferences.workflow.summarizeDiscussion)
+                }
                 Hint(String(localized: "Shared by recording and import. Uses the workflow model and transcript only. Unclear endings are always suggestions."))
             }
         } header: { Text(String(localized: "Recording edits")) }
@@ -206,7 +208,7 @@ struct WorkflowSettings: View {
             if stage == .imported && !enabled {
                 toggle("sparkles", String(localized: "Summarize imported text"), file.summarize)
             } else if canProcessText {
-                toggle("sparkles", String(localized: "Meeting summary"), file.summarize)
+                toggle("sparkles", String(localized: "Automatically generate recap"), file.summarize)
             }
             if value.summarize && (canProcessText || stage == .imported) {
                 TitlePolicyPicker(policy: $app.preferences.titlePolicy, showIcon: true)
@@ -215,6 +217,9 @@ struct WorkflowSettings: View {
             Text(String(localized: "Transcript and summary"))
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
+                if !value.summarize && (canProcessText || stage == .imported) {
+                    Hint(String(localized: "Review speakers in the transcript, then choose Summarize in the Summary tab."))
+                }
                 if liveText && !usesLiveProvider && !local && value.transcribe == .automatic {
                     Hint(String(localized: "Automatic calls reuse local captions when available. Starting a recording with cloud transcription sends the full recording afterward."))
                 } else if liveText && !usesLiveProvider && !local {
