@@ -80,7 +80,7 @@ struct SpeakerSheet: View {
         app.knownVoices.first { $0.id == contact && $0.referenceMP3 != nil }
     }
     private var canSaveReference: Bool {
-        guard app.allowsReference(from: note), let sample, sample.end - sample.start >= 3, note.tracks.contains(sample.track),
+        guard app.allowsReference(from: note), let sample, !sample.unsuitableVoice, sample.end - sample.start >= 3, note.tracks.contains(sample.track),
               AudioCompression.lame != nil else { return false }
         let end = min(sample.end, sample.start + 6)
         return !note.utterances.contains { $0.track == sample.track && $0.speaker != speaker.id &&

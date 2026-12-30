@@ -71,7 +71,7 @@ public final class TurnAudio {
     private let converter = AudioConverter()
     public init(_ url: URL) throws { file = try AVAudioFile(forReading: url) }
 
-    public func read(_ range: Range<Double>) throws -> [Float] {
+    public func read(_ range: Range<Double>, filling: Bool = false) throws -> [Float] {
         let rate = file.processingFormat.sampleRate
         let start = range.lowerBound
         let length = min(12, range.upperBound - start, Double(file.length) / rate - start)
@@ -80,6 +80,22 @@ public final class TurnAudio {
                                             frameCapacity: AVAudioFrameCount(length * rate)) else { return [] }
         file.framePosition = AVAudioFramePosition(start * rate)
         try file.read(into: buffer)
+        // A seek into a packet can yield a short first read even for a
+        // lossless CAF. Finish the excerpt before resampling so scoring
+        // and audition hear the same end of the word.
+        if filling, !buffer.format.isInterleaved, let dest = buffer.floatChannelData {
+            while buffer.frameLength > 0, buffer.frameLength < buffer.frameCapacity {
+                let remaining = buffer.frameCapacity - buffer.frameLength
+                guard let tail = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: remaining),
+                      let src = tail.floatChannelData else { break }
+                try file.read(into: tail)
+                guard tail.frameLength > 0 else { break }
+                for channel in 0..<Int(buffer.format.channelCount) {
+                    (dest[channel] + Int(buffer.frameLength)).update(from: src[channel], count: Int(tail.frameLength))
+                }
+                buffer.frameLength += tail.frameLength
+            }
+        }
         if rate == 16000, buffer.format.channelCount == 1, let channel = buffer.floatChannelData?[0] {
             return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         }

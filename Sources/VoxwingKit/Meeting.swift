@@ -102,6 +102,11 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     public var text: String
     public var track: AudioTrack
     public var overlap: Bool
+    /// A local listening decision. Fast exchanges need the same exclusion
+    /// from enrollment as overlap, without claiming simultaneous speech.
+    public enum VoiceIssue: String, Codable, Sendable { case different, overlap, exchange, unclear }
+    public var voiceIssue: VoiceIssue?
+    public var unsuitableVoice: Bool { overlap || voiceIssue != nil }
     public var edited: Bool
     /// A speaker confirmation alone is not a text edit and must not disable the recording workflow.
     public var reviewedSpeaker: String?
@@ -290,6 +295,7 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
     fileprivate struct RegroupState: Codable, Equatable, Sendable {
         let checks: [VoiceCheck]?
         let split: SplitSuggestion?
+        var audit: [Utterance]?
     }
 }
 
@@ -561,6 +567,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
             if meetingVoiceSamples?.isEmpty == true { meetingVoiceSamples = nil }
         }
         utterances[i].speaker = destination
+        if utterances[i].voiceIssue == .different { utterances[i].voiceIssue = nil }
         // A text edit alone does not establish a voice reference.
         utterances[i].reviewedSpeaker = destination
         utterances[i].shortAttribution = nil
@@ -650,6 +657,13 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var canUndoRegroup: Bool { previousTranscript?.regroup != nil }
+    public var canUndoAudit: Bool { previousTranscript?.regroup?.audit != nil }
+
+    /// Record just the edits in this batch. Undo must not replay those same
+    /// confirmations as manual changes made *after* the review.
+    public mutating func finishVoiceAudit(_ ids: Set<UUID>) {
+        previousTranscript?.regroup?.audit = utterances.filter { ids.contains($0.id) }
+    }
 
     public mutating func replaceMeetingSamples(_ selected: Set<UUID>, replacing old: Set<UUID>) {
         var ids = meetingVoiceSamples ?? []
@@ -665,6 +679,10 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func restoreTranscript() {
         guard let old = previousTranscript else { return }
+        if let audit = old.regroup?.audit {
+            undoVoiceAudit(audit, before: old)
+            return
+        }
         voiceChecks = old.regroup?.checks
         let latest = revision
         previousTranscript = latest
@@ -685,6 +703,50 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// An audit never replaces the transcript. Undo just the reviewed fields
+    /// that still have their applied values, preserving subsequent edits.
+    private mutating func undoVoiceAudit(_ applied: [Utterance], before old: TranscriptRevision) {
+        let prior = Dictionary(old.utterances.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let changes = Dictionary(applied.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var reverted = Set<UUID>()
+        for i in utterances.indices {
+            let line = utterances[i]
+            guard let after = changes[line.id], let before = prior[line.id],
+                  line.speaker == after.speaker, line.reviewedSpeaker == after.reviewedSpeaker,
+                  line.shortAttribution == after.shortAttribution, line.voiceIssue == after.voiceIssue,
+                  meetingVoiceSamples?.contains(line.id) != true, confirmedVoiceExamples?.contains(line.id) != true,
+                  speaker(before.speaker) != nil else { continue }
+            utterances[i].speaker = before.speaker
+            utterances[i].reviewedSpeaker = before.reviewedSpeaker
+            utterances[i].shortAttribution = before.shortAttribution
+            utterances[i].voiceIssue = before.voiceIssue
+            if line.text == after.text { utterances[i].edited = before.edited }
+            reverted.insert(line.id)
+        }
+        func restoreOwners(_ summary: inout Recap, from original: Recap?, fallback: Recap?) {
+            let reference = original?.createdAt == summary.createdAt ? original : fallback
+            guard let reference, reference.createdAt == summary.createdAt else { return }
+            let originalItems = Dictionary(reference.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for i in summary.items.indices {
+                let item = summary.items[i]
+                guard let id = item.citation, reverted.contains(id), let was = originalItems[item.id],
+                      was.citation == id, was.owner == prior[id]?.speaker, item.owner == changes[id]?.speaker,
+                      was.owner != item.owner else { continue }
+                summary.items[i].owner = was.owner
+            }
+        }
+        restoreOwners(&recap, from: old.recap, fallback: old.previousRecap)
+        if var previous = previousRecap {
+            restoreOwners(&previous, from: old.previousRecap, fallback: old.recap)
+            previousRecap = previous
+        }
+        for check in old.regroup?.checks ?? [] where reverted.contains(check.id) {
+            if voiceChecks == nil { voiceChecks = [] }
+            if voiceChecks?.contains(where: { $0.id == check.id }) != true { voiceChecks?.append(check) }
+        }
+        previousTranscript = nil
+    }
+
     /// A second pass with no changes keeps the old undo slot. A user may
     /// since have confirmed a moved turn, edited text or added a speaker.
     /// Replay those decisions only for regrouping, never for retranscription.
@@ -692,7 +754,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         let samples = latest.meetingVoiceSamples ?? []
         let confirmed = latest.confirmedVoiceExamples ?? []
         let manual = latest.utterances.filter {
-            $0.edited || $0.reviewedSpeaker == $0.speaker || samples.contains($0.id) || confirmed.contains($0.id)
+            samples.contains($0.id) || confirmed.contains($0.id) ||
+                $0.edited || $0.reviewedSpeaker == $0.speaker || $0.voiceIssue != nil
         }
         let owners = Set(manual.map(\.speaker))
         for person in latest.speakers where owners.contains(person.id) {

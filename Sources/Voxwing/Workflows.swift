@@ -518,7 +518,8 @@ extension Workspace {
             do {
                 try commitGrouping(restored, replacing: current)
                 if destination == .meeting(id) { findText = "" }
-                notify(String(localized: "Restored the version before regrouping"))
+                notify(current.canUndoAudit ? String(localized: "Listening review undone") :
+                       String(localized: "Restored the version before regrouping"))
             } catch { report(error) }
             return
         }

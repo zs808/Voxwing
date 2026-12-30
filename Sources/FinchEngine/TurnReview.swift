@@ -54,7 +54,7 @@ public struct TurnReview: Sendable {
         var previous = 0.0
         for (i, line) in rows.enumerated() {
             defer { previous = max(previous, line.end) }
-            guard people.contains(line.speaker), !line.overlap, !line.edited, note.confirmedVoiceExamples?.contains(line.id) != true,
+            guard people.contains(line.speaker), !line.unsuitableVoice, !line.edited, note.confirmedVoiceExamples?.contains(line.id) != true,
                   note.meetingVoiceSamples?.contains(line.id) != true, line.reviewedSpeaker != line.speaker else { continue }
             let start = max(previous, line.start)
             let end = min(line.end, i+1 < rows.count ? rows[i+1].start : line.end)

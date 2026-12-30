@@ -5,7 +5,7 @@ extension Meeting {
     public var speakerExamples: [String: Utterance] {
         var result: [String: Utterance] = [:]
         let shorts = unconfirmedBriefVoiceIDs
-        for line in utterances where !line.overlap && !shorts.contains(line.id) {
+        for line in utterances where !line.unsuitableVoice && !shorts.contains(line.id) {
             if let best = result[line.speaker],
                min(10, best.end - best.start) >= min(10, line.end - line.start) { continue }
             result[line.speaker] = line
@@ -19,7 +19,7 @@ extension EnrollmentClip {
     /// turns that happen to share its provisional speaker number.
     public static func example(in note: Meeting, speaker: String, preview: UUID? = nil) -> Self? {
         let selected = preview.map { id in note.utterances.first { $0.id == id && $0.speaker == speaker } }
-        guard let line = selected ?? note.speakerExamples[speaker], !line.overlap else { return nil }
+        guard let line = selected ?? note.speakerExamples[speaker], !line.unsuitableVoice else { return nil }
         let end = min(line.end, line.start + 10)
         guard end - line.start >= 3, !note.utterances.contains(where: {
             $0.id != line.id && $0.track == line.track && $0.start < end && $0.end > line.start

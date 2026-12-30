@@ -26,7 +26,9 @@ public struct RecordedClip: Sendable {
     }
 
     /// The recorder's only output format is 16 kHz, mono, signed PCM16 on arm64.
-    public var wav: Data {
+    public var wav: Data { Self.wav(pcm: pcm) }
+
+    public static func wav(pcm: Data) -> Data {
         var file = Data(capacity: 44 + pcm.count)
         func write<T: FixedWidthInteger>(_ number: T) {
             withUnsafeBytes(of: number.littleEndian) { file.append(contentsOf: $0) }

@@ -83,7 +83,7 @@ public struct VoiceRegrouping: Sendable {
         ids.formUnion(note.meetingVoiceSamples ?? [])
         var locked = Set<UUID>()
         for line in note.utterances {
-            if ids.contains(line.id) || line.edited || line.reviewedSpeaker == line.speaker ||
+            if ids.contains(line.id) || line.voiceIssue != nil || line.edited || line.reviewedSpeaker == line.speaker ||
                 ranges[line.track]?.contains(where: { $0.lowerBound < line.end && $0.upperBound > line.start }) == true {
                 locked.insert(line.id)
             }

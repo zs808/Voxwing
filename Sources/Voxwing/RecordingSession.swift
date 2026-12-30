@@ -337,6 +337,7 @@ extension Workspace {
 
     func prepareForSleep() {
         meetingVoiceCache = nil
+        clearAudit()
         server.disconnectClients()
         panels.dismissPrompt()
         for id in jobs.keys { cancel(id) }

@@ -231,6 +231,7 @@ extension Meeting {
                                         modelClip: line.modelClip.flatMap { clips[$0] }))
             if line.reviewedSpeaker == line.speaker { utterances[utterances.count - 1].reviewedSpeaker = code }
             utterances[utterances.count - 1].shortAttribution = line.shortAttribution
+            utterances[utterances.count - 1].voiceIssue = line.voiceIssue
             if other.confirmedVoiceExamples?.contains(line.id) == true, let copied = utterances.last {
                 if confirmedVoiceExamples == nil { confirmedVoiceExamples = [] }
                 confirmedVoiceExamples?.insert(copied.id)

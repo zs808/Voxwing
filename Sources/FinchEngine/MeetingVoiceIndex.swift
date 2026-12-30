@@ -14,7 +14,7 @@ extension Meeting {
                 defer { previous = max(previous, line.end) }
                 let start = max(line.start, previous)
                 let end = min(line.start + 10, line.end, i + 1 < rows.count ? rows[i+1].start : line.end)
-                guard valid.contains(line.speaker), !shorts.contains(line.id), !line.overlap, line.start >= 0,
+                guard valid.contains(line.speaker), !shorts.contains(line.id), !line.unsuitableVoice, line.start >= 0,
                       line.start.isFinite, line.end.isFinite, end - start >= 1.5 else { continue }
                 if let edit = recordingEdit, !edit.pieces.contains(where: {
                     $0.tracks.contains(track) && $0.start <= start && end <= $0.end

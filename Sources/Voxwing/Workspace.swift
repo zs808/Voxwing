@@ -189,6 +189,8 @@ final class Workspace {
     }
     var voiceStorageError = false
     @ObservationIgnored var meetingVoiceCache: MeetingVoiceIndex?
+    var voiceAudit: VoiceAuditSession?
+    var auditing: UUID?
     var busy: [UUID: String] = [:]
     var voiceComparisonStarted: [UUID: Date] = [:]
     var previews: [UUID: TranscriptPreview] = [:]
@@ -567,6 +569,7 @@ final class Workspace {
         if player.meetingID == id { player.close() }
         try vault?.removeAudio(id)
         if meetingVoiceCache?.meetingID == id { meetingVoiceCache = nil }
+        if voiceAudit?.source.id == id { clearAudit() }
         vectors[id] = nil
         change(id) {
             $0.tracks = []; $0.audioQuality = nil; $0.splitSuggestion = nil; $0.voiceChecks = nil
@@ -639,6 +642,7 @@ final class Workspace {
     }
 
     func shutdown() {
+        clearAudit()
         meetingVoiceCache = nil
         session?.revoke()
         for live in pendingVoiceSessions.values { live.revoke() }

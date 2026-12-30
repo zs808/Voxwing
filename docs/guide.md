@@ -84,6 +84,14 @@ Switch contacts or choose **Unset** to change the filter. This leaves original s
 - Choose **New contact** or add a sample to an existing contact. **Settings → Voices → Voice contacts** lets you search or edit names and departments, remove a reference recording, or forget a profile. On a saved meeting with audio, choose **More → Match saved voices again** to refresh local suggestions without changing the transcript or confirmed names. This requires the speaker model and saved voice suggestions.
 - To let the selected Codex model compare voices, listen to a clear excerpt and get permission to save its first three to six seconds. The option requires LAME and an eligible excerpt from a meeting that allows external processing. Select the contacts again for each import or recording. Each relevant request includes the selected audio. See [privacy](privacy.md).
 
+### Check a speaker group by listening
+
+After naming at least two speakers, open **Transcript → Review groups**. This runs on demand on this Mac. It needs speaker recognition and voice review installed, but no saved voice contacts. Voxwing looks for 2.5–4 seconds of clear solo speech and compares each eligible excerpt with an example from each named group. It skips protected turns, noise, mixed groups and the separate call microphone.
+
+**Priority** shows turns where both local models strongly favor the same other group. Listen to the original example **A**, the turn **B**, and the possible match **C**. Use **A → B** and **C → B** for direct comparisons. **Spot checks** offers a random matching turn per eligible group. Some turns cannot be checked, and any example may be wrong.
+
+**Different speaker**, **Overlap**, **Rapid exchange** and **Unclear audio** keep the transcript and speaker label, flag the turn and exclude it from voice samples. Only **Assign turn to … (C)** changes the speaker for the whole turn. Save to apply just the selected decisions. **Undo listening review** restores the version before that batch. This uses the same previous-version slot as regrouping. No contact, original recording or summary is generated or updated by the scan.
+
 ### Find a speaker within one recording
 
 Open a speaker above the transcript or next to a turn. Enable **Check the entire meeting with all selected voices**. Listen to the excerpts and save only those you recognize. Use **Assign selected samples to** to identify the voice as an existing speaker. Only the checked excerpts get that assignment immediately. You can also edit a single turn, choose the right speaker and enable **Add this sample and check all speakers in this meeting**. One participant is enough. Install the local CAM++ and ERes2NetV2 models under **Settings → Voices**.

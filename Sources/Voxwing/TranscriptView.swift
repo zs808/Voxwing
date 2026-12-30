@@ -38,6 +38,7 @@ struct TranscriptView: View {
     @State private var follow = true
     @State private var pointed: UUID?
     @State private var showingChecks = false
+    @State private var audit: VoiceAuditSession?
 
     var body: some View {
         // Keep filtering outside the scroll reader and interim caption updates.
@@ -59,6 +60,19 @@ struct TranscriptView: View {
                     Label(String(localized: "Transcript preview"), systemImage: "waveform")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
+                    if live == nil, !app.demo, !note.tracks.isEmpty, !note.utterances.isEmpty {
+                        Button {
+                            if let ready = app.voiceAudit, ready.source == note {
+                                audit = ready
+                            } else {
+                                app.startVoiceAudit(note)
+                            }
+                        } label: {
+                            Label(String(localized: "Review groups"), systemImage: "headphones")
+                        }
+                        .disabled(app.busy[note.id] != nil || app.auditing != nil || app.session != nil)
+                        .help(String(localized: "Compare clean, single-speaker excerpts locally. No automatic changes."))
+                    }
                     if !people.isEmpty {
                         let all = String(format: String(localized: "All labels (%@)"), people.count.formatted())
                         // Measure just the selected label when the page opens.
@@ -96,7 +110,14 @@ struct TranscriptView: View {
                             .disabled(app.busy[note.id] != nil)
                     }.padding(.bottom, 10)
                 }
-                if let changes = note.speakerChanges {
+                if note.canUndoAudit {
+                    HStack {
+                        Label(String(localized: "Listening review saved"), systemImage: "checkmark.circle")
+                        Spacer()
+                        Button(String(localized: "Undo listening review")) { app.restoreTranscript(note.id) }
+                            .disabled(app.busy[note.id] != nil || note.state == .recording)
+                    }.font(.callout).padding(.bottom, 9)
+                } else if let changes = note.speakerChanges {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(String(format: String(localized: "%@ labels remain (was %@) · Turns reassigned %@"),
@@ -132,6 +153,11 @@ struct TranscriptView: View {
         .onChange(of: group) { _, _ in speaker = nil }
         .onChange(of: people) { _, _ in if selection == nil { speaker = nil } }
         .sheet(isPresented: $showingChecks) { VoiceCheckSheet(app: app, id: note.id) }
+        .onChange(of: app.voiceAudit?.id) {
+            if let ready = app.voiceAudit, ready.source.id == note.id, app.selectedID == note.id,
+               app.tab == .transcript, app.sheet == nil, !showingChecks { audit = ready }
+        }
+        .sheet(item: $audit) { VoiceAuditSheet(app: app, session: $0) }
     }
 
     private func transcript(_ lines: [Utterance]) -> some View {
@@ -305,7 +331,9 @@ private struct TranscriptLine: View {
                         .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(.caption, design: .monospaced))
                         .help(String(localized: "Play from here"))
                 }
-                if line.overlap { Text(String(localized: "Overlap")).foregroundStyle(.orange).font(.caption) }
+                if let issue = line.voiceIssue {
+                    Text(issue.title).foregroundStyle(.orange).font(.caption)
+                } else if line.overlap { Text(String(localized: "Overlap")).foregroundStyle(.orange).font(.caption) }
                 if line.edited { Text(String(localized: "Edited")).foregroundStyle(.tertiary).font(.caption) }
                 Spacer()
                 SmallAction(title: String(localized: "Bookmark"), symbol: "bookmark") {
