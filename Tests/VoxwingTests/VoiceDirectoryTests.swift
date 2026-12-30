@@ -741,6 +741,55 @@ import Testing
         #expect(note.speakers[1].suggestedName == nil && note.speakers[0].name == "小林")
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
+                      ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
+    func recognitionSessionPersistsOneVersionWithoutOldAssignments() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var note = Meeting(title: "Review", origin: .imported)
+        note.tracks = [.imported]
+        let old = note.addSpeaker(name: "Old")
+        let text = "Today we will review the shipment and discuss the project budget and the delivery schedule."
+        note.utterances = [Utterance(speaker: old, start: 0, end: 4, text: text, track: .imported)]
+        note.utterances.append(.init(speaker: old, start: 4.1, end: 4.4, text: "brief", track: .imported))
+        note.speakers[0].isMixed = true
+        try #require(app.insert(note))
+        try await Self.synthesize(text, to: vault.audio(.imported, for: note.id))
+        app.destination = .meeting(note.id)
+        app.installed = [.speakers, .turnReview]
+        app.startRecognition(note, scope: .init(contacts: [], local: [], guests: ["Guest"]))
+        let job = try #require(app.jobs[note.id])
+        await job.value
+        let report = try #require(app.recognition)
+        let prompt = try #require(report.prompts.first)
+        #expect(report.people.isEmpty && report.checked == 1 && prompt.kind == .newVoice)
+        let source = try #require(app.voiceAudit?.source)
+        #expect(source.versionNumber == 2 && source.mixedIDs.isEmpty)
+        try app.submitAnswers(source, answers: [.init(clip: prompt.clip, name: "Guest", contact: nil,
+                                                        enroll: false, useSample: prompt.quality >= 60)])
+        let save = try #require(app.jobs[note.id])
+        await save.value
+        let pending = app.pendingRecognition.removeValue(forKey: note.id)
+        let (partial, enhanced) = try #require(pending)
+        let firstSave = try #require(app.meeting(note.id))
+        #expect(firstSave.versionNumber == 2 && partial.decisions.count == 1)
+        let short = try #require(partial.prompts.first)
+        #expect(short.kind == .insufficient)
+        app.recognition = partial
+        app.voiceAudit = VoiceAuditSession(source: firstSave, report: .empty, enhanced: enhanced)
+        try app.submitAnswers(firstSave, answers: [.init(clip: short.clip, name: "", contact: nil, enroll: false,
+                                                         noise: true, useSample: false)])
+        let secondSave = try #require(app.jobs[note.id])
+        await secondSave.value
+        let current = try #require(try vault.load().meetings.first)
+        #expect(current.versionNumber == 2 && current.versions?.count == 1)
+        #expect(current.speakers.filter(\.isIndividual).map(\.name) == ["Guest"] && current.noiseIDs.count == 1)
+        #expect(current.utterances.first?.text == text)
+        #expect(app.pendingRecognition[note.id]?.0.prompts.isEmpty == true)
+        #expect(app.knownVoices.isEmpty)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local"))
     func syntheticDirectoryRoundTrip() async throws {
         let app = try scratch()

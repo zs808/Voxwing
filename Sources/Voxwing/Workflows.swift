@@ -380,6 +380,7 @@ extension Workspace {
                     previews[id] = nil
                     requestJournals[id] = nil
                     if journal?.writeFailed == true { notify(String(localized: "Could not save all request details.")) }
+                    recognitionPhase[id] = nil
                     busy[id] = nil
                     jobs[id] = nil
                     jobIDs[id] = nil
@@ -414,6 +415,7 @@ extension Workspace {
         previews[id] = nil
         pendingVoiceSessions[id]?.revoke()
         guard let job = jobs[id] else { return }
+        recognitionPhase[id] = nil
         busy[id] = String(localized: "Cancelling…")
         job.cancel()
     }

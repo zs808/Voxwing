@@ -37,7 +37,7 @@ scripts/install.sh
 
 The local build is ad-hoc signed. The installer verifies the app and its helper, copies the app to `/Applications/Voxwing.app` and opens it. If you prefer a personal Applications folder, see the [build guide](CONTRIBUTING.md).
 
-To explore a temporary library without touching your notebook, run `open -n dist/Voxwing.app --args --demo`. Demo mode disables recording, model installation and access to saved credentials.
+To explore a temporary library without touching your notebook, run `open -n /Applications/Voxwing.app --args --demo` after installation. Demo mode disables recording, model installation and access to saved credentials.
 
 ## Screenshots
 
@@ -84,7 +84,7 @@ See the [user guide](docs/guide.md) for recording, keyboard shortcuts and troubl
 
 ## Recording and import workflows
 
-Open **Settings → Voice recognition → Recognition settings** to turn automatic identification on or off for completed recordings and imports. Both use the same local speaker grouping, noise filtering and verification. Choose **Voice library** to manage contacts and samples. Select **Identify speakers** on an existing meeting to review its transcript without generating a recap.
+Open **Settings → Voice recognition → Recognition settings** to turn automatic identification on or off for completed recordings and imports. Both use the same local speaker grouping, noise filtering and verification. Choose **Voice library** to manage contacts and samples. Select **Identify speakers** to choose which local voice samples to use. Additional guest names appear only as manual choices. This rebuilds the roster from individual turns without using previous names, groups, or assignments. Uncertain turns are grouped by voice and candidate identities. Review a single possible match, multiple ranked candidates, or a possible new participant. The two model scores are cosine similarities, not probabilities. Short, overlapping or unavailable audio is listed separately. Listen before applying a decision to a whole group or marking noise. Only the representative excerpt can become a new sample. Starting a run creates one version. Saving the review updates that version and ends the run.
 
 **Intelligence** selects the shared transcription engine. **Recording** controls audio enhancement, storage and meeting splits. Live transcription reuses completed text. Automatic recaps are off by default.
 

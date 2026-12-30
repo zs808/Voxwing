@@ -36,6 +36,25 @@ public struct VoiceRegrouping: Sendable {
     /// original track timeline when a join or split has changed the row IDs.
     static func protectedLines(_ note: Meeting, directory: [KnownVoice],
                                timelines: [UUID: RecordingEdit] = [:]) -> Set<UUID> {
+        let records = directory.flatMap { person in
+            Array((person.evidence ?? [:]).values) + (person.corrections ?? []).compactMap(\.evidence)
+        }
+        var ids = overlappingLines(note, evidence: records, timelines: timelines)
+        for contact in directory {
+            for correction in contact.corrections ?? [] { ids.formUnion(correction.lines) }
+        }
+        // A display name or the longest turn alone is not evidence of a
+        // human decision about a specific utterance.
+        ids.formUnion(note.confirmedVoiceExamples ?? [])
+        ids.formUnion(note.meetingVoiceSamples ?? [])
+        for line in note.utterances where line.voiceIssue != nil || line.edited || line.reviewedSpeaker == line.speaker {
+            ids.insert(line.id)
+        }
+        return ids
+    }
+
+    static func overlappingLines(_ note: Meeting, evidence: [KnownVoice.Evidence],
+                                 timelines: [UUID: RecordingEdit]) -> Set<UUID> {
         var ids = Set<UUID>()
         var ranges: [AudioTrack: [Range<Double>]] = [:]
         func original(_ source: UUID, _ track: AudioTrack, _ interval: Range<Double>) {
@@ -70,25 +89,13 @@ public struct VoiceRegrouping: Sendable {
                 }
             }
         }
-        for contact in directory {
-            for (_, item) in contact.evidence ?? [:] { protect(item) }
-            for correction in contact.corrections ?? [] {
-                ids.formUnion(correction.lines)
-                if let item = correction.evidence { protect(item) }
-            }
+        for item in evidence { protect(item) }
+        for line in note.utterances where ranges[line.track]?.contains(where: {
+            $0.lowerBound < line.end && $0.upperBound > line.start
+        }) == true {
+            ids.insert(line.id)
         }
-        // A display name or the longest turn alone is not evidence of a
-        // human decision about a specific utterance.
-        ids.formUnion(note.confirmedVoiceExamples ?? [])
-        ids.formUnion(note.meetingVoiceSamples ?? [])
-        var locked = Set<UUID>()
-        for line in note.utterances {
-            if ids.contains(line.id) || line.voiceIssue != nil || line.edited || line.reviewedSpeaker == line.speaker ||
-                ranges[line.track]?.contains(where: { $0.lowerBound < line.end && $0.upperBound > line.start }) == true {
-                locked.insert(line.id)
-            }
-        }
-        return locked
+        return ids
     }
 
     /// Reuse a named group first. An anonymous group can become a destination

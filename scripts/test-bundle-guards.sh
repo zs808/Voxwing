@@ -2,11 +2,10 @@
 # Test negative cases on freshly signed, disposable copies. Never modify the source app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-scripts/verify-bundle.sh dist/Voxwing.app
 temp="$(mktemp -d .build/bundle-check.XXXXXX)"
 trap 'rm -rf "$temp"' EXIT
-app="$temp/Voxwing.app"
-ditto dist/Voxwing.app "$app"
+scripts/verify-bundle.sh --unpack "$temp/unpacked"
+app="$temp/unpacked/Voxwing.app"
 expect_rejection() {
     if scripts/verify-bundle.sh "$app" >"$temp/result" 2>&1 || ! grep -F "$1" "$temp/result" >/dev/null; then
         cat "$temp/result" >&2

@@ -10,7 +10,16 @@ root="$PWD"
 derived="$root/.build/Native"
 mkdir -p .build dist
 stage="$(mktemp -d "$root/.build/release.XXXXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+cleanup() {
+    # Xcode registers the unsigned product with Launch Services even in DerivedData.
+    local app="$stage/Products/Voxwing.app"
+    if [[ -d "$app" ]]; then
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+            -u "$app" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 common=(-project Voxwing.xcodeproj -scheme Voxwing -configuration Release -destination 'generic/platform=macOS'
         -derivedDataPath "$derived" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO)
 # Xcode resolves the local package independently of the command-line Swift build.
@@ -46,21 +55,14 @@ if [[ "${VOXWING_EXPORT_DEVELOPER_ID:-0}" == 1 || "${VOXWING_NOTARIZE:-0}" == 1 
     product="$stage/export/Voxwing.app"
     codesign --verify -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$product"
 else
-    xcodebuild "${common[@]}" CODE_SIGNING_ALLOWED=NO build
-    product="$stage/Voxwing.app"
-    ditto "$derived/Build/Products/Release/Voxwing.app" "$product"
+    xcodebuild "${common[@]}" CONFIGURATION_BUILD_DIR="$stage/Products" CODE_SIGNING_ALLOWED=NO build
+    product="$stage/Products/Voxwing.app"
     codesign --force --sign - --options runtime "$product/Contents/MacOS/voxwing-mcp"
     codesign --force --sign - --options runtime --entitlements App/Voxwing.entitlements "$product"
 fi
 scripts/verify-bundle.sh "$product"
 zipname=Voxwing-macOS-arm64.zip
 ditto -c -k --sequesterRsrc --keepParent "$product" "$stage/$zipname"
-if [[ -e dist/Voxwing.app ]]; then
-    oldID="$(plutil -extract CFBundleIdentifier raw dist/Voxwing.app/Contents/Info.plist)"
-    [[ "$oldID" == com.robinvivant.Voxwing && ! -L dist/Voxwing.app ]] || exit 1
-    mv dist/Voxwing.app "$stage/previous.app"
-fi
-mv "$product" dist/Voxwing.app
 mv "$stage/$zipname" dist/
 (cd dist && shasum -a 256 "$zipname" > "$zipname.sha256")
-echo "Built dist/Voxwing.app and dist/$zipname"
+echo "Built dist/$zipname and dist/$zipname.sha256"

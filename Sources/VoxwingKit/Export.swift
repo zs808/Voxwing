@@ -79,6 +79,7 @@ extension Meeting {
             for i in copy.utterances.indices {
                 let line = utterances[i]
                 copy.utterances[i].reviewedSpeaker = nil
+                copy.utterances[i].voiceReference = nil
                 if shorts.contains(line.id) {
                     copy.utterances[i].shortAttribution = .unassigned
                 } else if line.isShortTurnCandidate && (line.reviewedSpeaker == line.speaker ||

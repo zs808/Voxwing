@@ -17,7 +17,7 @@ extension Meeting {
                 return speaker == nil && (group == .voices || group == .all || group == .short)
                     && (term.isEmpty || line.text.localizedStandardContains(term))
             }
-            if filterGroup && !activity.includes(line.speaker, in: group) { return false }
+            if filterGroup && !activity.includes(line.speaker, in: group) && !(group == .voices && activity.includes(line.speaker, in: .pending)) { return false }
             if let speaker, speaker != line.speaker { return false }
             if term.isEmpty { return true }
             if matchesName[line.speaker] == nil {

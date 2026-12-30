@@ -4,13 +4,22 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v magick >/dev/null || { echo "Install ImageMagick with brew install imagemagick." >&2; exit 1; }
 xcodegen generate
+mkdir -p .build
+stage="$(mktemp -d "$PWD/.build/examples.XXXXXX")"
+app="$stage/Products/Voxwing.app"
+cleanup() {
+    if [[ -d "$app" ]]; then
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+            -u "$app" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 xcodebuild -project Voxwing.xcodeproj -scheme Voxwing -configuration Debug \
-    -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/Native CODE_SIGNING_ALLOWED=NO build
+    -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/Native \
+    CONFIGURATION_BUILD_DIR="$stage/Products" CODE_SIGNING_ALLOWED=NO build
 output="${1:-dist/screenshots}"
 mkdir -p "$output"
-stage="$(mktemp -d "$PWD/.build/examples.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
-app="$PWD/.build/Native/Build/Products/Debug/Voxwing.app"
 open -n -W --env "VOXWING_PREVIEW_OUTPUT=$stage" --stdout "$stage/output" --stderr "$stage/errors" \
     "$app" --args --demo --render-examples -ApplePersistenceIgnoreState YES
 if [[ -f "$stage/output" ]]; then cat "$stage/output"; fi

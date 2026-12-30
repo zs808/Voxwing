@@ -3,14 +3,71 @@ import Foundation
 /// No persistent embeddings outside the directory. The group on a transcript
 /// row is never a vote in the identity ranking.
 public struct SpeakerRecognition: Sendable {
-    typealias Pair = MeetingVoiceIndex.Pair
-    public struct Prompt: Identifiable, Sendable {
-        public let clip: VoiceAudit.Clip
-        public var id: UUID { clip.id }
-        public let count: Int
-        public let quality: Int
-        public let conflict: Bool
+    public enum Phase: Equatable, Sendable {
+        case comparing(current: Int, total: Int)
+        case organizing
+
+        public var status: String {
+            switch self {
+            case let .comparing(current, total):
+                String(format: String(localized: "Comparing voices · %@/%@"), current.formatted(), total.formatted())
+            case .organizing:
+                String(localized: "Organizing speaker matches")
+            }
+        }
     }
+
+    typealias Pair = MeetingVoiceIndex.Pair
+    public struct Identity: Sendable, Hashable, Identifiable {
+        public let name: String
+        public let contact: UUID?
+        public let displayName: String
+        public var id: String { contact?.uuidString ?? "local:" + name }
+        public init(_ name: String, contact: UUID?, displayName: String? = nil) {
+            self.name = name
+            self.contact = contact
+            self.displayName = displayName ?? name
+        }
+    }
+
+    public struct Candidate: Sendable, Identifiable {
+        public let person: Identity
+        public let primary: Float
+        public let verifier: Float
+        public var id: String { person.id }
+    }
+
+    public struct Prompt: Identifiable, Sendable {
+        public enum Kind: Sendable, CaseIterable { case one, multiple, newVoice, insufficient }
+        public let clips: [VoiceAudit.Clip]
+        public var clip: VoiceAudit.Clip { clips[0] }
+        public var id: UUID { clip.id }
+        public var count: Int { clips.count }
+        public let quality: Int
+        public let candidates: [Candidate]
+        public var suggestedNoise = false
+        public var kind: Kind {
+            if quality < 0 { return .insufficient }
+            if candidates.isEmpty { return .newVoice }
+            return candidates.count == 1 ? .one : .multiple
+        }
+    }
+
+    public enum Answer: Sendable { case person(Identity), noise }
+    public struct Scope: Sendable, Equatable {
+        public var contacts: Set<UUID>?
+        public var local: Set<String>?
+        public var guests: [String]
+        public var approvedClips: Set<UUID> = []
+        public init(contacts: Set<UUID>? = nil, local: Set<String>? = nil, guests: [String] = []) {
+            self.contacts = contacts
+            self.local = local
+            self.guests = guests
+        }
+    }
+    public var scope = Scope()
+    public private(set) var version = 0
+    public private(set) var decisions: [UUID: Answer] = [:]
     public struct Person: Identifiable, Sendable {
         public let id: String
         public let name: String
@@ -18,11 +75,10 @@ public struct SpeakerRecognition: Sendable {
         public let example: VoiceAudit.Clip
     }
     public let people: [Person]
-    public let prompts: [Prompt]
+    public private(set) var prompts: [Prompt]
     public let checked: Int
     public let assignedIDs: Set<UUID>
     public var assigned: Int { assignedIDs.count }
-    public let changed: Int
     public let excluded: Int
     public let missingProfiles: Int
     public let total: Int
@@ -39,25 +95,36 @@ public struct SpeakerRecognition: Sendable {
     struct Bank {
         var directory: [String: [Pair]] = [:]
         var local: [String: [(UUID, Pair)]] = [:]
-        var negative: [String: [Pair]] = [:]
+        var identities: [String: Identity] = [:]
+        var overlaps: [UUID: Set<UUID>] = [:]
 
-        func rank(_ item: Reading) -> (winner: String?, conflict: Bool) {
+        func rank(_ item: Reading) -> (winner: String?, candidates: [Candidate]) {
             var all = directory
             for (id, entries) in local {
-                let others = entries.filter { $0.0 != item.clip.id }.map(\.1)
+                let others = entries.filter {
+                    $0.0 != item.clip.id && overlaps[$0.0]?.contains(item.clip.id) != true
+                }.map(\.1)
                 if !others.isEmpty { all[id, default: []].append(contentsOf: others) }
             }
             let decision = MeetingVoiceIndex.decision(item.vector, bank: all, duration: item.length,
-                shortTurn: item.strong, negatives: negative)
-            if let winner = decision.winner { return (winner, false) }
-            // An inconclusive ranking can suggest a question, never an assignment.
-            let similar = all.values.filter { samples in
-                samples.contains {
-                    (VoiceQuality.cosine($0.first, item.vector.first) ?? 0) >= 0.42 ||
-                    (VoiceQuality.cosine($0.second, item.vector.second) ?? 0) >= 0.36
+                                                       shortTurn: item.strong)
+            if let winner = decision.winner { return (winner, []) }
+            // Use the same top-three means as the two independent decision gates.
+            // Similarities are not probabilities. Weak scores can only suggest a question.
+            let candidates = all.compactMap { id, samples -> Candidate? in
+                func score(_ select: (Pair) -> [Float]) -> Float {
+                    let top = samples.compactMap { VoiceQuality.cosine(select($0), select(item.vector)) }
+                        .sorted(by: >).prefix(3)
+                    return top.reduce(0, +) / Float(max(1, top.count))
                 }
+                let a = score { $0.first }, b = score { $0.second }
+                guard a >= 0.42 || b >= 0.36, let identity = identities[id] else { return nil }
+                return Candidate(person: identity, primary: a, verifier: b)
+            }.sorted {
+                let left = $0.primary + $0.verifier, right = $1.primary + $1.verifier
+                return left == right ? $0.id < $1.id : left > right
             }
-            return (nil, similar.count > 1 || decision.suspect)
+            return (nil, candidates)
         }
     }
 
@@ -102,29 +169,45 @@ public struct SpeakerRecognition: Sendable {
         return result
     }
 
-    @concurrent public static func analyze(_ source: Meeting, vault: NotebookVault, directory: [KnownVoice],
+    public static func analyze(_ source: Meeting, vault: NotebookVault, directory: [KnownVoice],
         personal: UUID?, enhanced: Bool, backend: TurnBackend, timelines: [UUID: RecordingEdit],
-        fresh: Set<UUID> = [], detectNoise: Bool = true, progress: NotebookIntelligence.Progress) async throws -> (Meeting, Self) {
+        answers: [UUID: Answer] = [:], scope: Scope? = nil, detectNoise: Bool = true, progress: NotebookIntelligence.Progress) async throws -> (Meeting, Self) {
+        try await analyzeWithProgress(source, vault: vault, directory: directory, personal: personal, enhanced: enhanced,
+            backend: backend, timelines: timelines, answers: answers, scope: scope, detectNoise: detectNoise) { await progress($0.status) }
+    }
+
+    @concurrent public static func analyzeWithProgress(_ source: Meeting, vault: NotebookVault, directory: [KnownVoice],
+        personal: UUID?, enhanced: Bool, backend: TurnBackend, timelines: [UUID: RecordingEdit],
+        answers: [UUID: Answer] = [:], scope: Scope? = nil, detectNoise: Bool = true,
+        progress: @Sendable (Phase) async -> Void) async throws -> (Meeting, Self) {
         let primary = try TurnExtractor(backend: backend)
         let verifier = try TurnExtractor(verify: true, backend: backend)
         let detector = try SoloSpeech()
-        let roster = source.matchingContacts(directory)
-        let index = VoiceIdentityIndex(directory)
+        var clean = source
+        let selection = scope ?? Scope(contacts: source.voiceContactIDs)
+        clean.voiceContactIDs = selection.contacts
+        clean.prepareRecognition(directory: directory, personal: personal)
+        let roster = clean.matchingContacts(directory)
         let profiles = try TurnReview.profiles(roster, primary: primary, verifier: verifier)
-        let people = Dictionary(uniqueKeysWithValues: roster.map { ($0.id.uuidString, $0) })
         var bank = Bank()
+        var indexed = Set<UUID>()
         for profile in profiles {
-            bank.directory[profile.id.uuidString] = zip(profile.primary, profile.verifier).map { Pair(first: $0, second: $1) }
+            guard let person = roster.first(where: { $0.id == profile.id }) else { continue }
+            let key = profile.id.uuidString
+            bank.identities[key] = Identity(person.name, contact: person.id, displayName: person.displayName)
+            let evidence = (person.evidence ?? [:]).sorted { $0.key < $1.key }.map(\.value).filter(\.ready)
+            for (i, vectors) in zip(profile.primary, profile.verifier).enumerated() {
+                let pair = Pair(first: vectors.0, second: vectors.1)
+                let record = evidence.indices.contains(i) ? evidence[i] : person.referenceSample.flatMap { person.evidence?[$0] }
+                if let record {
+                    let overlap = VoiceRegrouping.overlappingLines(clean, evidence: [record], timelines: timelines)
+                    bank.overlaps[record.line, default: []].formUnion(overlap)
+                    indexed.insert(record.line)
+                    bank.local[key, default: []].append((record.line, pair))
+                } else { bank.directory[key, default: []].append(pair) }
+            }
         }
-        var keys: [String: String] = [:]
-        var destinations: [String: String] = [:]
-        for speaker in source.speakers where speaker.isIndividual {
-            let contact = speaker.confirmedVoiceID ?? (speaker.isMe ? personal : index.unique(speaker.name)?.id)
-            let key = contact?.uuidString ?? speaker.id
-            keys[speaker.id] = key
-            if destinations[key] == nil || speaker.confirmedVoiceID != nil { destinations[key] = speaker.id }
-        }
-        let lines = Dictionary(source.utterances.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let lines = Dictionary(clean.utterances.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var readers: [URL: TurnAudio] = [:]
         func extract(_ clip: VoiceAudit.Clip) throws -> (Pair, [Float])? {
             guard let location = VoiceAudit.location(source, clip: clip) else { return nil }
@@ -135,31 +218,33 @@ public struct SpeakerRecognition: Sendable {
                   let a = primary.embedding(audio), let b = verifier.embedding(audio) else { return nil }
             return (Pair(first: a, second: b), audio)
         }
-        let selected = (source.confirmedVoiceExamples ?? []).union(source.meetingVoiceSamples ?? [])
-        var samples = Set<UUID>()
-        for line in source.utterances {
+        for line in clean.utterances {
             try Task.checkCancellation()
-            let rejected = line.voiceIssue == .different
-            guard let owner = keys[line.speaker], !line.overlap,
-                  line.voiceIssue == nil || rejected,
-                  selected.contains(line.id) || (line.reviewExcerpt != nil && (line.reviewedSpeaker == line.speaker || rejected))
-            else { continue }
-            let lo = line.start + (line.reviewExcerpt?.lowerBound ?? 0)
-            let hi = min(line.end, line.start + (line.reviewExcerpt?.upperBound ?? 10))
-            guard lo >= line.start, hi - lo >= 1.5, hi - lo <= 10.001,
-                  let (pair, _) = try extract(.init(line: line, range: lo..<hi)) else { continue }
-            if rejected { bank.negative[owner, default: []].append(pair) }
-            else {
-                bank.local[owner, default: []].append((line.id, pair))
-                samples.insert(line.id)
+            guard let ref = line.voiceReference, !line.overlap, !indexed.contains(line.id) else { continue }
+            let owner: Identity
+            if let id = ref.contact {
+                guard let person = roster.first(where: { $0.id == id }) else { continue }
+                owner = Identity(person.name, contact: id, displayName: person.displayName)
+            } else {
+                guard selection.local?.contains(ref.name) != false || selection.approvedClips.contains(line.id) else { continue }
+                owner = Identity(ref.name, contact: nil)
             }
+            let lo = line.start + ref.offsets.lowerBound, hi = line.start + ref.offsets.upperBound
+            guard lo >= line.start, hi <= line.end + 0.001, hi - lo >= 1.5, hi - lo <= 10.001,
+                  let (pair, _) = try extract(.init(line: line, range: lo..<hi)) else { continue }
+            let evidence = KnownVoice.Evidence(source: clean.id, line: line.id, track: line.track, start: lo,
+                                               seconds: hi - lo, enhanced: enhanced)
+            bank.overlaps[line.id] = VoiceRegrouping.overlappingLines(clean, evidence: [evidence], timelines: timelines)
+            bank.identities[owner.id] = owner
+            bank.local[owner.id, default: []].append((line.id, pair))
         }
-        let windows = windows(source)
+        let windows = windows(clean)
+        let interval = min(12, max(1, windows.count / 100))
         var readings: [Reading] = []
         for (i, window) in windows.enumerated() {
             try Task.checkCancellation()
-            if i % 12 == 0 || i+1 == windows.count {
-                await progress(String(format: String(localized: "Comparing voices · %@/%@"), (i+1).formatted(), windows.count.formatted()))
+            if i % interval == 0 || i+1 == windows.count {
+                await progress(.comparing(current: i + 1, total: windows.count))
             }
             guard let line = lines[window.id] else { continue }
             let length = window.range.upperBound - window.range.lowerBound
@@ -168,139 +253,166 @@ public struct SpeakerRecognition: Sendable {
             let clip = clean ?? window
             guard let (pair, pcm) = try extract(clip) else { continue }
             let rating = VoiceQuality.rank(pcm, embedding: nil, contact: nil, directory: [], source: source.id, line: line.id)
-            let suitable = clean != nil && !rating.issue && clip.range.upperBound - clip.range.lowerBound >= 3
+            let suitable = !line.overlap && clean != nil && !rating.issue && clip.range.upperBound - clip.range.lowerBound >= 3
             readings.append(Reading(clip: clip, vector: pair, quality: suitable ? rating.score : 0,
                                     strong: line.requiresStrongVoiceMatch || clean == nil || line.unsuitableVoice))
         }
         try Task.checkCancellation()
-        var note = source
-        note.resetVoiceMatches()
-        note.previousTranscript = nil
-        var targets: [UUID: String] = [:]
-        var unknown: [Reading] = []
-        var conflicts = Set<UUID>()
-        var examples: [String: Reading] = [:]
+        await progress(.organizing)
+        let resolved = try resolve(clean, readings: readings, bank: bank, personal: personal,
+                                         answers: answers, missing: roster.count - profiles.count)
+        let note = resolved.0
+        var report = resolved.1
+        report.scope = selection
+        report.version = clean.versionNumber
+        report.decisions = answers
+        if detectNoise {
+            let noise = try await BackgroundNoise.detect(note, vault: vault, directory: roster, timelines: timelines)
+            let ids = Set(note.utterances.filter { noise[$0.speaker] != nil }.map(\.id))
+            for i in report.prompts.indices where ids.contains(report.prompts[i].id) {
+                report.prompts[i].suggestedNoise = true
+            }
+        }
+        return (note, report)
+    }
+
+    static func resolve(_ clean: Meeting, readings: [Reading], bank: Bank, personal: UUID?,
+                        answers: [UUID: Answer], missing: Int) throws -> (Meeting, Self) {
+        var note = clean
+        let byID = Dictionary(uniqueKeysWithValues: readings.map { ($0.clip.id, $0) })
+        var named: [String: String] = [:]
+        var examples: [String: VoiceAudit.Clip] = [:]
         var counts: [String: Int] = [:]
-        for item in readings {
-            try Task.checkCancellation()
-            let id = item.clip.id
-            guard let line = lines[id] else { continue }
-            let result = bank.rank(item)
-            let key = keys[line.speaker]
-            // Confirmed reference recordings remain anchors. Score them too,
-            // without treating the query itself as a second vote.
-            let winner = fresh.contains(id) ? key : result.winner
-            if samples.contains(id), !fresh.contains(id), winner != key, item.quality >= 60 {
-                // A prior sample and independent evidence disagree. Do not
-                // learn a new identity for the old reference by accident.
-                if winner != nil {
-                    conflicts.insert(id)
-                    unknown.append(item)
-                }
-                continue
-            }
-            if let winner, !line.overlap, line.voiceIssue == nil || line.voiceIssue == .different {
-                if destinations[winner] == nil, let contact = people[winner] {
-                    let destination = note.addSpeaker(name: contact.name)
-                    note.rename(destination, to: contact.name, voiceID: contact.id)
-                    destinations[winner] = destination
-                }
-                guard let target = destinations[winner] else { continue }
-                targets[id] = target
-                counts[target, default: 0] += 1
-                if examples[target] == nil || item.quality > (examples[target]?.quality ?? 0) { examples[target] = item }
-            } else if item.quality >= 60, !line.unsuitableVoice, !line.requiresStrongVoiceMatch, !samples.contains(id) {
-                unknown.append(item)
-                if result.conflict { conflicts.insert(id) }
-            }
-        }
-        let assignedIDs = Set(targets.keys)
-        let clusters = try groups(unknown)
-        let anonymous = Set(source.speakers.filter(\.needsName).map(\.id))
-        let members = Dictionary(grouping: source.utterances, by: \.speaker).mapValues { Set($0.map(\.id)) }
+        var assigned = Set<UUID>()
+        var unverified: [Reading] = []
+        var candidates: [UUID: [Candidate]] = [:]
+        var targets: [UUID: String] = [:]
         var prompts: [Prompt] = []
-        for cluster in clusters {
-            let item = cluster[0]
-            let unclaimed = cluster.filter { anonymous.contains($0.clip.speaker) && !samples.contains($0.clip.id) }
-            if unclaimed.count >= 2 {
-                let target = note.anonymousDestination(for: Set(unclaimed.map(\.clip.id)), members: members)
-                for reading in unclaimed { targets[reading.clip.id] = target }
+        var noise: String?
+        var noiseCount = 0
+        for line in clean.utterances {
+            try Task.checkCancellation()
+            let item = byID[line.id]
+            let clip = item?.clip ?? VoiceAudit.Clip(line: line, range: line.start..<min(line.end, line.start + 10))
+            let scores = item.map { bank.rank($0) }
+            let identity: Identity?
+            switch answers[line.id] {
+            case .noise:
+                if noise == nil {
+                    noise = note.addSpeaker()
+                    note.speakers[note.speakers.count - 1].isNoise = true
+                }
+                targets[line.id] = noise
+                noiseCount += 1
+                continue
+            case .person(let person): identity = person
+            case nil: identity = line.overlap ? nil : scores?.winner.flatMap { bank.identities[$0] }
             }
-            if prompts.count < 8 {
-                prompts.append(Prompt(clip: item.clip, count: cluster.count, quality: item.quality,
-                                      conflict: conflicts.contains(item.clip.id)))
+            if let person = identity {
+                if named[person.id] == nil {
+                    let id = note.addSpeaker(name: person.name, isMe: personal != nil && person.contact == personal)
+                    note.rename(id, to: person.name, voiceID: person.contact)
+                    named[person.id] = id
+                }
+                guard let id = named[person.id] else { continue }
+                targets[line.id] = id
+                assigned.insert(line.id)
+                counts[id, default: 0] += 1
+                if (examples[id].flatMap({ byID[$0.id]?.quality }) ?? -1) < (item?.quality ?? 0) { examples[id] = clip }
+            } else if let item, !line.overlap {
+                unverified.append(item)
+                candidates[line.id] = scores?.candidates
+            } else {
+                // Too short, overlapping, or unavailable. Don't invent a shared voice.
+                prompts.append(Prompt(clips: [clip], quality: -1, candidates: []))
             }
         }
-        let changed = note.applyRecognition(targets, samples: selected.union(samples))
-        let noise = detectNoise ? try await BackgroundNoise.detect(note, vault: vault, directory: directory, timelines: timelines) : [:]
-        for i in note.speakers.indices {
-            if let gap = noise[note.speakers[i].id], counts[note.speakers[i].id] == nil {
-                note.speakers[i].markBackgroundNoise(gapDB: gap)
+        var clustered: [Prompt] = []
+        // A shared acoustic cluster cannot change a turn's ambiguity category.
+        let partitions = Dictionary(grouping: unverified) { item in
+            (candidates[item.clip.id] ?? []).map(\.id).sorted()
+        }
+        for rows in partitions.values {
+            for group in try groups(rows) {
+                let anchor = group[0]
+                clustered.append(Prompt(clips: group.map(\.clip), quality: anchor.quality,
+                                        candidates: candidates[anchor.clip.id] ?? []))
             }
         }
-        let excluded = note.noiseIDs
-        let shorts = note.shortTurnIDs
-        let ignored = Set(note.utterances.filter { excluded.contains($0.speaker) || shorts.contains($0.id) }.map(\.id))
-        prompts.removeAll { ignored.contains($0.id) }
+        clustered.sort {
+            if $0.count != $1.count { return $0.count > $1.count }
+            if $0.quality != $1.quality { return $0.quality > $1.quality }
+            return $0.clip.range.lowerBound < $1.clip.range.lowerBound
+        }
+        prompts = clustered + prompts
+        for (index, group) in prompts.enumerated() {
+            let destination = note.addSpeaker()
+            note.speakers[note.speakers.count - 1].pendingVoice = index + 1
+            for clip in group.clips { targets[clip.id] = destination }
+        }
+        for i in note.utterances.indices {
+            let line = note.utterances[i]
+            guard let id = targets[line.id] else { throw VoiceError.invalidAudio }
+            note.utterances[i].speaker = id
+            if assigned.contains(line.id) {
+                if line.requiresStrongVoiceMatch { note.utterances[i].shortAttribution = .verified }
+                if answers[line.id] != nil { note.utterances[i].reviewedSpeaker = id }
+            } else if id != noise && line.isShortTurnCandidate {
+                note.utterances[i].shortAttribution = .unassigned
+            }
+        }
         let details = counts.compactMap { id, count -> Person? in
             guard let example = examples[id] else { return nil }
-            return Person(id: id, name: note.label(id), count: count, example: example.clip)
-        }.sorted { $0.count > $1.count }
-        return (note, Self(people: details, prompts: prompts, checked: readings.count, assignedIDs: assignedIDs.subtracting(ignored),
-                           changed: changed, excluded: ignored.count, missingProfiles: roster.count - profiles.count,
-                           total: source.utterances.count))
+            return Person(id: id, name: note.label(id), count: count, example: example)
+        }.sorted { $0.count == $1.count ? $0.id < $1.id : $0.count > $1.count }
+        return (note, Self(people: details, prompts: prompts, checked: readings.count, assignedIDs: assigned,
+                           excluded: noiseCount, missingProfiles: missing,
+                           total: clean.utterances.count))
     }
 }
 
 extension Meeting {
-    mutating func anonymousDestination(for ids: Set<UUID>, members: [String: Set<UUID>]) -> String {
-        // Reusing a partial source group would pull unrelated turns into this cluster.
-        if let existing = members.first(where: { $0.value == ids }) { return existing.key }
-        return addSpeaker()
+    /// Capture legacy, explicitly selected positive audio once. Later changes to
+    /// a row's predicted speaker must never change the owner of that recording.
+    public func sampleReferences(directory: [KnownVoice], personal: UUID?) -> [UUID: Utterance.VoiceReference] {
+        let selected = meetingVoiceSamples ?? []
+        var refs: [UUID: Utterance.VoiceReference] = [:]
+        for line in utterances {
+            if let existing = line.voiceReference { refs[line.id] = existing; continue }
+            guard selected.contains(line.id) || (line.reviewExcerpt != nil && line.reviewedSpeaker == line.speaker),
+                  !line.unsuitableVoice, let speaker = speaker(line.speaker), speaker.isIndividual else { continue }
+            let contact = speaker.confirmedVoiceID ?? (speaker.isMe ? personal : nil)
+            guard let name = speaker.name.nonEmpty ?? directory.first(where: { $0.id == contact })?.name else { continue }
+            refs[line.id] = .init(name: name, contact: contact,
+                                  offsets: line.reviewExcerpt ?? 0..<min(10, line.end - line.start))
+        }
+        return refs
     }
 
-    @discardableResult mutating func applyRecognition(_ targets: [UUID: String], samples: Set<UUID> = []) -> Int {
-        // No previous label counts as biometric evidence. Separate unresolved
-        // turns from the named speaker, retaining explicit reference links.
-        let named = Set(speakers.filter { $0.isIndividual && !$0.needsName }.map(\.id))
-        var pending = speakers.first { $0.isMixed && $0.name.isEmpty }?.id
-        var brief: String?
-        var changed = 0
-        var moves: [UUID: (String,String)] = [:]
-        for i in utterances.indices {
-            let line = utterances[i]
-            guard let target = targets[line.id] else {
-                guard !samples.contains(line.id) else { continue }
-                utterances[i].reviewedSpeaker = nil
-                if line.isShortTurnCandidate { utterances[i].shortAttribution = .unassigned }
-                guard named.contains(line.speaker) else { continue }
-                if line.isShortTurnCandidate {
-                    if brief == nil { brief = addSpeaker() }
-                    if let brief { utterances[i].speaker = brief }
-                } else {
-                    if pending == nil {
-                        pending = addSpeaker()
-                        speakers[speakers.count - 1].isMixed = true
-                    }
-                    if let pending { utterances[i].speaker = pending }
-                }
-                changed += 1
-                continue
-            }
-            if line.requiresStrongVoiceMatch { utterances[i].shortAttribution = .verified }
-            guard target != line.speaker else { continue }
-            moves[line.id] = (line.speaker, target)
-            utterances[i].speaker = target
-            utterances[i].reviewedSpeaker = nil
-            if !samples.contains(line.id) { utterances[i].reviewExcerpt = nil }
-            utterances[i].voiceIssue = nil
-            changed += 1
-        }
+    mutating func prepareRecognition(directory: [KnownVoice], personal: UUID?) {
+        let references = sampleReferences(directory: directory, personal: personal)
+        // Keep the existing written recap readable when p1, p2, ... are recycled.
+        recap.overview = render(recap.overview)
         for i in recap.items.indices {
-            guard let id = recap.items[i].citation, let move = moves[id], recap.items[i].owner == move.0 else { continue }
-            recap.items[i].owner = move.1
+            recap.items[i].body = render(recap.items[i].body)
+            if let owner = recap.items[i].owner {
+                recap.items[i].body = label(owner) + " · " + recap.items[i].body
+                recap.items[i].owner = nil
+            }
         }
+        discardLegacyUndo()
         voiceChecks = nil
-        return changed
+        splitSuggestion = nil
+        speakers.removeAll()
+        meetingVoiceSamples = nil
+        confirmedVoiceExamples = nil
+        for i in utterances.indices {
+            utterances[i].voiceReference = references[utterances[i].id]
+            utterances[i].speaker = ""
+            utterances[i].reviewedSpeaker = nil
+            utterances[i].voiceIssue = nil
+            utterances[i].shortAttribution = nil
+            utterances[i].reviewExcerpt = nil
+        }
     }
 }

@@ -85,9 +85,9 @@ extension Workspace {
         try Task.checkCancellation()
         guard !screenLocked, meeting(source.id) == expected, !dirty.contains(source.id) else { throw WorkflowError.edited }
         guard !expected.utterances.isEmpty else { return }
-        try await alignWorkflowSpeakers(expected, job: job)
+        if !job.identification { try await alignWorkflowSpeakers(expected, job: job) }
         if job.identification, let latest = meeting(source.id) {
-            try await recognize(latest, answers: [], show: true)
+            try await recognize(latest, answers: [], show: true, scope: job.scope)
         } else { try await finishVoices(source.id, settings: options) }
         try Task.checkCancellation()
         if !job.identification, try await checkBoundary(source.id, settings: options, engine: engine) { return }

@@ -11,10 +11,10 @@ brew install xcodegen shellcheck
 xcodebuild -version
 swift --version
 scripts/build.sh
-open -n dist/Voxwing.app --args --demo
+scripts/verify-bundle.sh
 ```
 
-Demo mode uses a new temporary notebook with fictional meetings. It prevents real capture, voice downloads, credential storage, agent sharing and model processing. Close it before installing another build.
+After installation, run `open -n /Applications/Voxwing.app --args --demo` for a temporary notebook with fictional meetings. Demo mode prevents real capture, voice downloads, credential storage, agent sharing and model processing. Close it before installing another build.
 
 To run from Xcode, run `bash scripts/prepare-voice-runtime.sh` followed by `xcodegen generate`, open `Voxwing.xcodeproj` and select the **Voxwing** scheme and **My Mac**. Add `--demo` to the run arguments for a disposable notebook. Make project changes in `project.yml`. The generated project is ignored.
 
@@ -38,7 +38,7 @@ mkdir -p "$HOME/Applications"
 VOXWING_APPLICATIONS="$HOME/Applications" scripts/install.sh
 ```
 
-The installer keeps the previous app under `.build/previous.*`. It never removes your library. Changing signing identities can cause Keychain and privacy prompts. Keep the original key and the original signed app available when testing an upgrade. Never grant a new build Keychain access unless you trust it.
+The build and installer use temporary app bundles so macOS only lists the installed copy after cleanup. The installer verifies the ZIP checksum and app signature before replacing the app. It keeps the previous app in `.build/previous.*/Voxwing.app.zip` and leaves your library untouched. Changing signing identities can cause Keychain and privacy prompts. Keep the original key and the original signed app available when testing an upgrade. Never grant a new build Keychain access unless you trust it.
 
 ## Test
 

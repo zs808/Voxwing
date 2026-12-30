@@ -26,6 +26,8 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     /// An explicit directory selection survives clearing the provisional hint.
     public var confirmedVoiceID: UUID?
     public var color: Int
+    /// Zero denotes turns without enough audio to cluster.
+    public var pendingVoice: Int?
     public var isMe: Bool
     // Optional on disk so pre-existing notes and transcript revisions decode unchanged.
     private var markedNoise: Bool?
@@ -76,6 +78,10 @@ public struct Speaker: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var label: String {
+        if let number = pendingVoice, name.isEmpty, !isMixed, !isNoise {
+            return number == 0 ? String(localized: "Insufficient audio")
+                : String(format: String(localized: "Pending voice %lld"), number)
+        }
         if isMixed { return String(format: String(localized: "Mixed group %@"), "\(color + 1)") }
         if !name.isEmpty { return name }
         return isMe ? String(localized: "You") : String(format: String(localized: "Speaker %@"), "\(color + 1)")
@@ -109,6 +115,18 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     /// Offsets from this turn's start. Only the audio actually heard in
     /// review can be positive or negative evidence for this meeting.
     public var reviewExcerpt: Range<Double>?
+    /// The owner of an explicitly saved sample is independent of subsequent recognition.
+    public struct VoiceReference: Codable, Equatable, Sendable {
+        public let name: String
+        public let contact: UUID?
+        public let offsets: Range<Double>
+        public init(name: String, contact: UUID?, offsets: Range<Double>) {
+            self.name = name
+            self.contact = contact
+            self.offsets = offsets
+        }
+    }
+    public var voiceReference: VoiceReference?
     public var unsuitableVoice: Bool { overlap || voiceIssue != nil }
     public var edited: Bool
     /// A speaker confirmation alone is not a text edit and must not disable the recording workflow.
@@ -407,6 +425,8 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     private struct Snapshot: Codable {
         let title: SavedTitle
         let transcript: TranscriptRevision
+        var contactIDs: Set<UUID>?
+        var capturesRoster: Bool?
     }
 
     public mutating func discardLegacyUndo() {
@@ -422,7 +442,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         var state = revision
         state.regroup = .init(checks: voiceChecks, split: splitSuggestion)
         let value = Snapshot(title: SavedTitle(value: title, wasDefault: defaultTitle, includesNotes: titleIncludesNotes),
-                             transcript: state)
+                             transcript: state, contactIDs: voiceContactIDs, capturesRoster: true)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let data = try encoder.encode(value)
@@ -452,6 +472,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         restoreTranscript()
         previousTranscript = nil
         title = state.title.value
+        if state.capturesRoster == true { voiceContactIDs = state.contactIDs }
         defaultTitle = state.title.wasDefault
         titleIncludesNotes = state.title.includesNotes
         previousRecapTitle = old.previousRecapTitle
@@ -558,6 +579,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
             speakers[i].confirmedVoiceID = label.isEmpty ? nil : voiceID
         }
         speakers[i].name = label
+        if !label.isEmpty { speakers[i].pendingVoice = nil }
         speakers[i].suggestedName = nil
         speakers[i].suggestionReason = nil
         speakers[i].voiceSuggestion = nil
@@ -646,6 +668,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         let wasUnassigned = utterances[i].isShortTurnCandidate && shortTurnIDs.contains(lineID)
         let source = utterances[i].speaker
         if source != destination {
+            utterances[i].voiceReference = nil
             utterances[i].reviewExcerpt = nil
             meetingVoiceSamples?.remove(lineID)
             if meetingVoiceSamples?.isEmpty == true { meetingVoiceSamples = nil }
@@ -675,11 +698,33 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         return text.replacing(/\[\[(p[0-9]+)\]\]/) { label(String($0.output.1)) }
     }
 
-    mutating func removeHistoryForExport() {
+    /// Explicit, local maintenance only. Do not discard a historical transcript
+    /// with distinct words, order, timestamps or source tracks. IDs and analysis
+    /// flags can differ after regrouping the very same transcript.
+    @discardableResult public mutating func pruneDuplicateTranscripts() throws -> Int {
+        guard let history = versions, !history.isEmpty else { return 0 }
+        let retained = try history.filter { version in
+            let data = try (version.payload as NSData).decompressed(using: .lzfse) as Data
+            let snapshot = try PropertyListDecoder().decode(Snapshot.self, from: data)
+            let old = snapshot.transcript
+            guard old.utterances.count == utterances.count else { return true }
+            return !zip(old.utterances, utterances).allSatisfy { a, b in
+                a.text.utf8.elementsEqual(b.text.utf8) && a.start == b.start && a.end == b.end && a.track == b.track
+            }
+        }
+        if retained.isEmpty { discardVersionHistory() } else { versions = retained }
+        return history.count - retained.count
+    }
+
+    private mutating func discardVersionHistory() {
         versions = nil
         currentVersion = nil
         versionDate = nil
         versionKind = nil
+    }
+
+    mutating func removeHistoryForExport() {
+        discardVersionHistory()
         meetingVoiceSamples = nil
         recordingEdit = nil
         splitSuggestion = nil
@@ -796,6 +841,9 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func replaceMeetingSamples(_ selected: Set<UUID>, replacing old: Set<UUID>) {
+        for i in utterances.indices where old.contains(utterances[i].id) || selected.contains(utterances[i].id) {
+            utterances[i].voiceReference = nil
+        }
         var ids = meetingVoiceSamples ?? []
         ids.subtract(old)
         ids.formUnion(selected)

@@ -1,6 +1,21 @@
 #!/bin/bash
 set -euo pipefail
-app="${1:-dist/Voxwing.app}"
+if [[ $# == 0 || "$1" == --unpack ]]; then
+    archive="$(cd "$(dirname "$0")/.." && pwd)/dist/Voxwing-macOS-arm64.zip"
+    if [[ $# == 0 ]]; then
+        unpack="$(mktemp -d)"
+        trap 'rm -rf "$unpack"' EXIT
+    else
+        unpack="${2:?Provide a new directory for the verified app}"
+        mkdir "$unpack"
+    fi
+    (cd "$(dirname "$archive")" && shasum -a 256 -c Voxwing-macOS-arm64.zip.sha256)
+    ditto -x -k "$archive" "$unpack"
+    app="$unpack/Voxwing.app"
+else
+    app="$1"
+fi
+[[ -d "$app" && ! -L "$app" ]] || { echo "Expected a Voxwing app bundle." >&2; exit 1; }
 contents="$app/Contents"
 codesign --verify --deep --strict --verbose=2 "$app"
 for binary in Voxwing voxwing-mcp; do

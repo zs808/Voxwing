@@ -2,10 +2,11 @@ import FinchEngine
 import SwiftUI
 
 enum SpeakerGroup: Hashable {
-    case voices, main, brief, short, mixed, noise, all
+    case voices, pending, main, brief, short, mixed, noise, all
 
     var title: String {
         switch self {
+        case .pending: String(localized: "Pending review")
         case .voices: String(localized: "Speakers")
         case .main: String(localized: "Main")
         case .brief: String(localized: "Occasional")
@@ -71,13 +72,14 @@ struct SpeakerActivity {
         for person in speakers {
             let group: SpeakerGroup
             if person.isNoise { group = .noise }
+            else if person.pendingVoice != nil && person.needsName { group = .pending }
             else if person.isMixed { group = .mixed }
             else { group = (stats[person.id] ?? Stats()).isBrief ? .brief : .main }
             categories[person.id] = group
             counts[group, default: 0] += 1
         }
         counts[.all] = speakers.count
-        counts[.voices] = speakers.count - count(.noise)
+        counts[.voices] = speakers.count - count(.noise) - count(.pending)
     }
 
     func count(_ group: SpeakerGroup) -> Int { counts[group, default: 0] }
@@ -87,6 +89,7 @@ struct SpeakerActivity {
         var result: [SpeakerGroup] = [.voices]
         if count(.main) > 0 && (count(.brief) > 0 || count(.mixed) > 0) { result.append(.main) }
         if count(.brief) > 0 && count(.voices) > 1 { result.append(.brief) }
+        if count(.pending) > 0 { result.append(.pending) }
         if !shorts.isEmpty { result.append(.short) }
         if count(.mixed) > 0 { result.append(.mixed) }
         if count(.noise) > 0 {
@@ -103,19 +106,20 @@ struct SpeakerActivity {
     func includes(_ id: String, in group: SpeakerGroup) -> Bool {
         switch group {
         case .all: true
-        case .voices: categories[id] != .noise
+        case .voices: categories[id] != .noise && categories[id] != .pending
         default: categories[id] == group
         }
     }
 
     func members(_ group: SpeakerGroup) -> [Speaker] {
         if group == .short { return [] }
-        if group == .all || group == .voices && count(.noise) == 0 { return speakers }
+        if group == .all || group == .voices && count(.pending) == 0 && count(.noise) == 0 { return speakers }
         return speakers.filter { includes($0.id, in: group) }
     }
 
     func revealing(_ id: String, from group: SpeakerGroup) -> SpeakerGroup {
         if includes(id, in: group) { return group }
+        if categories[id] == .pending { return .pending }
         return categories[id] == .noise ? .noise : .voices
     }
 
@@ -131,7 +135,7 @@ struct SpeakerActivity {
     func label(_ group: SpeakerGroup) -> String {
         if group == .short { return String(format: String(localized: "%@ short turns"), shorts.count.formatted()) }
         if group == .voices && !shorts.isEmpty && count(.voices) == 0 { return String(localized: "Transcript") }
-        let title = group == .voices && count(.noise) == 0 && shorts.isEmpty ? SpeakerGroup.all.title : group.title
+        let title = group == .voices && count(.pending) == 0 && count(.noise) == 0 && shorts.isEmpty ? SpeakerGroup.all.title : group.title
         return title + " " + count(group).formatted()
     }
 }
@@ -168,7 +172,7 @@ extension Workspace {
               current.state != .recording, current.speakers == note.speakers, current.utterances == note.utterances
         else { return }
         change(note.id) { meeting in
-            if value, meeting.meetingVoiceSamples != nil {
+            if value {
                 let removed = Set(meeting.utterances.filter { ids.contains($0.speaker) }.map(\.id))
                 meeting.replaceMeetingSamples([], replacing: removed)
             }

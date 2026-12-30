@@ -12,6 +12,55 @@ extension Utterance.VoiceIssue {
     }
 }
 
+struct VoiceMatchProgress: View {
+    let phase: SpeakerRecognition.Phase?
+    let cancelling: Bool
+    let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var title: String {
+        if cancelling { return String(localized: "Cancelling…") }
+        switch phase {
+        case .comparing: return String(localized: "Comparing voiceprints")
+        case .organizing: return String(localized: "Organizing speaker matches")
+        case nil: return String(localized: "Preparing voice comparison")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(systemName: "waveform")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(.blue.gradient)
+                .frame(width: 46, height: 46)
+                .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                if case let .comparing(current, total) = phase, total > 0, !cancelling {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(title).font(.headline)
+                        Spacer(minLength: 8)
+                        Text(verbatim: "\(current.formatted()) / \(total.formatted())")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                            .fixedSize().accessibilityHidden(true)
+                    }
+                    ProgressView(value: Double(current), total: Double(total))
+                        .progressViewStyle(.linear)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: current)
+                        .accessibilityLabel(title)
+                        .accessibilityValue("\(current) / \(total)")
+                } else {
+                    Text(title).font(.headline)
+                    ProgressView().progressViewStyle(.linear).accessibilityLabel(title)
+                }
+            }
+            Button(String(localized: "Cancel"), action: cancel)
+                .buttonStyle(.bordered).controlSize(.large).fixedSize()
+                .disabled(cancelling)
+        }
+    }
+}
+
 struct VoiceAuditSheet: View {
     let app: Workspace
     let session: VoiceAuditSession
@@ -24,14 +73,20 @@ struct VoiceAuditSheet: View {
     @State private var failedSave = false
     @State private var name = ""
     @State private var contact: UUID?
-    @State private var enroll = true
+    @State private var enroll = false
+    @State private var wholeGroup = false
+    @State private var completed = false
+    @State private var batchCount = 0
+    @State private var filter: SpeakerRecognition.Prompt.Kind?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if saving || failedSave {
                 if saving {
-                    ProgressView(app.busy[session.source.id] ?? String(localized: "Identify speakers"))
-                    Button(String(localized: "Cancel")) { app.jobs[session.source.id]?.cancel() }
+                    VoiceMatchProgress(phase: app.recognitionPhase[session.source.id],
+                                       cancelling: app.jobs[session.source.id]?.isCancelled == true) {
+                        app.cancel(session.source.id)
+                    }
                 } else {
                     Text(String(localized: "Changes not saved. Your answers are still here."))
                     HStack {
@@ -42,7 +97,7 @@ struct VoiceAuditSheet: View {
             } else if let item = queue.first { review(item) } else { overview }
             if session.failed { Text(String(localized: "Audio unavailable")).foregroundStyle(.orange) }
         }
-        .padding(26).frame(width: 630)
+        .padding(saving ? 22 : 26).frame(width: saving ? 500 : 630)
         .interactiveDismissDisabled(!answers.isEmpty)
         .onChange(of: app.busy[session.source.id]) { _, value in
             guard saving, value == nil else { return }
@@ -52,6 +107,14 @@ struct VoiceAuditSheet: View {
                 app.voiceAudit = VoiceAuditSession(source: note, report: .empty, enhanced: enhanced)
                 app.recognition = updated
                 answers = []
+                queue = []
+                filter = nil
+                name = ""
+                contact = nil
+                wholeGroup = false
+                enroll = false
+                completed = true
+                expanded = true
             } else { failedSave = true }
         }
         .onDisappear { session.stop() }
@@ -70,8 +133,11 @@ struct VoiceAuditSheet: View {
         Group {
             Label(String(localized: "Speaker identification complete"), systemImage: "waveform.badge.checkmark")
                 .font(.title2.bold())
-            Text(String(format: String(localized: "%lld speakers · %lld turns compared · %lld reassigned"),
-                        result.people.count, result.checked, result.changed)).foregroundStyle(.secondary)
+            let people = result.people.count == 1 ? String(localized: "1 speaker") :
+                String(format: String(localized: "%lld speakers"), result.people.count)
+            let checked = result.checked == 1 ? String(localized: "1 turn compared") :
+                String(format: String(localized: "%lld turns compared"), result.checked)
+            Text(verbatim: "\(people) · \(checked) · V\(session.source.versionNumber)").foregroundStyle(.secondary)
             Text(String(format: String(localized: "All turns · %lld"), result.total)).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { index in
@@ -83,30 +149,38 @@ struct VoiceAuditSheet: View {
             HStack(spacing: 18) {
                 stat("Assigned", result.assigned, .cyan)
                 stat("Unverified", result.unresolved, .orange)
-                stat("Short turns & noise", result.excluded, .secondary)
+                stat("Noise", result.excluded, .secondary)
             }
             if result.missingProfiles > 0 {
                 Text(String(format: String(localized: "%lld contacts need reference audio."), result.missingProfiles))
                     .font(.callout).foregroundStyle(.orange)
             }
             Divider()
+            if !completed && !result.prompts.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    groupFilter.pickerStyle(.segmented).fixedSize()
+                    groupFilter.pickerStyle(.menu).frame(maxWidth: 285)
+                }
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if result.prompts.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if completed {
+                        Text(String(localized: "Review saved in this version. Uncertain turns remain unassigned."))
+                            .foregroundStyle(.secondary)
+                    } else if result.prompts.isEmpty {
                         Text(String(localized: "No clear, unidentified excerpts to review.")).foregroundStyle(.secondary)
                     } else {
-                        Text(String(localized: "Recommended for voice contacts")).font(.headline)
-                        ForEach(result.prompts) { item in
+                        ForEach(visiblePrompts) { item in
                             HStack(spacing: 12) {
                                 play(item.clip)
                                 Text(ClockText.time(item.clip.range.lowerBound)).monospacedDigit()
-                                VStack(alignment: .leading) {
-                                    Text(item.conflict ? String(localized: "Similar to multiple speakers") : String(localized: "Unidentified voice"))
-                                    Text(String(format: String(localized: "Quality %lld · %lld similar turns"), item.quality, item.count))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.headline).lineLimit(1).help(item.headline)
+                                    Text(item.kind.title + " · " + (item.count == 1 ? String(localized: "1 turn") : String(format: String(localized: "%@ turns"), item.count.formatted())))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button(String(localized: "Review")) { begin(item) }
+                                Button(String(localized: "Review")) { begin(item, all: false) }
                             }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                         }
                     }
@@ -117,7 +191,7 @@ struct VoiceAuditSheet: View {
                                     play(person.example)
                                     Text(person.name).lineLimit(1)
                                     Spacer()
-                                    Text(String(format: String(localized: "%lld turns"), person.count)).foregroundStyle(.secondary)
+                                    Text(person.count == 1 ? String(localized: "1 turn") : String(format: String(localized: "%@ turns"), person.count.formatted())).foregroundStyle(.secondary)
                                 }.padding(.vertical, 4)
                             }
                         }
@@ -127,9 +201,12 @@ struct VoiceAuditSheet: View {
             Divider()
             HStack {
                 Spacer()
-                if let first = result.prompts.first {
+                if completed && !result.prompts.isEmpty {
+                    Button(String(localized: "Review remaining groups")) { completed = false }
+                }
+                if !completed, let first = visiblePrompts.first {
                     Button(String(localized: "Later")) { dismiss() }
-                    Button(String(format: String(localized: "Start review (%lld)"), result.prompts.count)) { begin(first) }
+                    Button(String(format: String(localized: "Start review (%lld)"), visiblePrompts.count)) { begin(first, all: true) }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Button(String(localized: "Done")) { dismiss() }.buttonStyle(.borderedProminent)
@@ -146,69 +223,182 @@ struct VoiceAuditSheet: View {
         }
     }
 
-    private func begin(_ first: SpeakerRecognition.Prompt) {
+    private var groupFilter: some View {
+        Picker("", selection: $filter) {
+            Text(String(format: String(localized: "All groups (%lld)"), result.prompts.count))
+                .tag(nil as SpeakerRecognition.Prompt.Kind?)
+            ForEach(SpeakerRecognition.Prompt.Kind.allCases, id: \.self) { kind in
+                let count = result.prompts.count { $0.kind == kind }
+                if count > 0 { Text("\(kind.title) \(count)").tag(Optional(kind)) }
+            }
+        }.labelsHidden()
+    }
+
+    private var visiblePrompts: [SpeakerRecognition.Prompt] {
+        guard let filter else { return result.prompts }
+        return result.prompts.filter { $0.kind == filter }
+    }
+
+    private func begin(_ first: SpeakerRecognition.Prompt, all: Bool) {
         session.stop()
-        queue = [first] + result.prompts.filter { $0.id != first.id }
+        queue = all ? visiblePrompts : [first]
+        batchCount = queue.count
     }
 
     @ViewBuilder private func review(_ item: SpeakerRecognition.Prompt) -> some View {
         HStack {
-            Text(String(localized: "Who is speaking?")).font(.title2.bold())
+            Text(item.kind.title).font(.title2.bold())
             Spacer()
-            Text("\(result.prompts.count - queue.count + 1) / \(result.prompts.count)").monospacedDigit()
+            Text("\(batchCount - queue.count + 1) / \(batchCount)").monospacedDigit().foregroundStyle(.secondary)
         }
         HStack {
             play(item.clip)
             Text(ClockText.time(item.clip.range.lowerBound)).monospacedDigit()
-            Text(session.source.utterances.first { $0.id == item.id }?.text ?? "").lineLimit(4)
+            Text(session.source.utterances.first { $0.id == item.id }?.text ?? "").lineLimit(3)
         }.padding().frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        if !item.candidates.isEmpty {
+            VoiceCandidates(item: item, selected: .init(name, contact: contact)) { person in
+                name = person.name
+                contact = person.contact
+            }
+        } else {
+            Text(item.headline).foregroundStyle(.secondary)
+        }
         HStack {
             Menu(String(localized: "Choose name")) {
-                ForEach(app.knownVoices) { person in
+                ForEach(app.knownVoices.filter { result.scope.contacts?.contains($0.id) != false }) { person in
                     Button(person.displayName) { contact = person.id; name = person.name }
                 }
-                let choices = Set(session.source.speakers.filter(\.isIndividual).map(\.name) + answers.map(\.name))
-                ForEach(choices.subtracting(app.knownVoices.map(\.name)).filter { !$0.isEmpty }.sorted(), id: \.self) { value in
+                let choices = Set(result.scope.guests + Array(result.scope.local ?? []) + answers.filter { $0.contact == nil }.map(\.name))
+                ForEach(choices.filter { !$0.isEmpty }.sorted(), id: \.self) { value in
                     Button(value) { contact = nil; name = value }
                 }
             }.fixedSize()
-            TextField(String(localized: "Name"), text: Binding(get: { name }, set: { name = $0; contact = nil }))
+            TextField(String(localized: "Other or new speaker"), text: Binding(get: { name }, set: { name = $0; contact = nil }))
+                .textFieldStyle(.roundedBorder)
         }
-        let matches = app.knownVoices.filter { $0.name == name.trimmed }
-        if matches.count > 1 && contact == nil {
-            Text(String(localized: "Choose a specific contact for this name.")).foregroundStyle(.orange)
+        let collision = contact == nil && app.knownVoices.contains { $0.name == name.trimmed }
+        if collision {
+            Text(String(localized: "This name will stay separate from the same-named contact.")).foregroundStyle(.secondary)
         }
-        Toggle(String(localized: "Also add this excerpt to voice contacts"), isOn: $enroll)
-        Text(String(localized: "Only confirmed excerpts become samples. After the last item, all turns are compared again."))
-            .font(.callout).foregroundStyle(.secondary)
+        if item.count > 1 {
+            HStack {
+                Toggle(String(format: String(localized: "Apply to all %lld similar turns"), item.count), isOn: $wholeGroup)
+                Spacer()
+                Button(String(localized: "Listen to group")) {
+                    if session.playing != nil { session.stop() } else { session.play(item.clips, app: app) }
+                }
+            }
+        }
+        if item.quality >= 60 {
+            Toggle(String(localized: "Also add this excerpt to voice contacts"), isOn: $enroll).disabled(collision)
+            Text(String(localized: "Only the displayed excerpt becomes a sample. Other turns are scored individually unless you select the group."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(String(localized: "This excerpt will not be used as a voice sample.")).foregroundStyle(.secondary)
+        }
         Divider()
+        HStack {
+            Button(String(localized: "Mark as noise")) {
+                answers.append(.init(clip: item.clip, name: "", contact: nil, enroll: false, noise: true, useSample: false,
+                                     additional: wholeGroup ? Array(item.clips.dropFirst()) : []))
+                advance()
+            }
+            Spacer()
+            Button(String(localized: "Skip")) { advance() }
+            Button(queue.count == 1 ? String(localized: "Confirm and save") : String(localized: "Confirm and continue")) {
+                answers.append(.init(clip: item.clip, name: String(name.trimmed.prefix(120)), contact: contact,
+                                     enroll: enroll && !collision && item.quality >= 60, useSample: item.quality >= 60,
+                                     additional: wholeGroup ? Array(item.clips.dropFirst()) : []))
+                advance()
+            }.buttonStyle(.borderedProminent).disabled(name.trimmed.isEmpty)
+        }
         HStack {
             Button(String(localized: "Discard and close")) { dismiss() }
             Spacer()
-            Button(String(localized: "Skip")) { advance() }
-            Button(queue.count == 1 ? String(localized: "Confirm and identify again") : String(localized: "Confirm and continue")) {
-                answers.append(.init(clip: item.clip, name: name.trimmed, contact: contact ?? matches.first?.id, enroll: enroll))
-                advance()
-            }.buttonStyle(.borderedProminent).disabled(name.trimmed.isEmpty || (matches.count > 1 && contact == nil))
-        }
+            if !answers.isEmpty {
+                Button(String(format: String(localized: "Save %lld reviewed groups and finish"), answers.count)) { submit() }
+            }
+        }.buttonStyle(.link)
     }
 
     private func advance() {
         session.stop()
         name = ""
         contact = nil
+        enroll = false
+        wholeGroup = false
         queue.removeFirst()
-        if queue.isEmpty {
-            if answers.isEmpty { dismiss() } else { submit() }
-        }
+        if queue.isEmpty, !answers.isEmpty { submit() }
     }
 
     private func submit() {
+        session.stop()
         do {
             try app.submitAnswers(session.source, answers: answers)
             failedSave = false
             saving = true
         } catch { failedSave = true }
+    }
+}
+
+extension SpeakerRecognition.Prompt.Kind {
+    var title: String {
+        switch self {
+        case .one: String(localized: "One possible match")
+        case .multiple: String(localized: "Multiple matches")
+        case .newVoice: String(localized: "Possible new voice")
+        case .insufficient: String(localized: "Insufficient audio")
+        }
+    }
+}
+
+extension SpeakerRecognition.Prompt {
+    var headline: String {
+        if suggestedNoise { return String(localized: "Possible background noise") }
+        if kind == .insufficient { return String(localized: "Short, overlapping or unavailable audio") }
+        if candidates.isEmpty { return String(localized: "No close reference. Listen to check for a new speaker.") }
+        return candidates.map(\.person.displayName).joined(separator: " · ")
+    }
+}
+
+struct VoiceCandidates: View {
+    let item: SpeakerRecognition.Prompt
+    let selected: SpeakerRecognition.Identity
+    let choose: (SpeakerRecognition.Identity) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(String(localized: "AI candidates")).font(.headline)
+                Spacer()
+                Text(String(localized: "Similarity · primary / verifier")).font(.caption).foregroundStyle(.secondary)
+            }
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(item.candidates) { candidate in
+                        let active = selected.id == candidate.id
+                        Button { choose(candidate.person) } label: {
+                            HStack {
+                                Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                                Text(candidate.person.displayName).lineLimit(1).help(candidate.person.displayName)
+                                Spacer()
+                                Text(verbatim: String(format: "%.2f  /  %.2f", candidate.primary, candidate.verifier))
+                                    .monospacedDigit()
+                            }.padding(.horizontal, 12).frame(height: 36)
+                                .background(active ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.09),
+                                            in: RoundedRectangle(cornerRadius: 9))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.frame(height: CGFloat(min(4, item.candidates.count)) * 42)
+            Text(item.kind == .multiple
+                 ? String(localized: "Several voices are similar. The scores are too close for an automatic match.")
+                 : String(localized: "The similarity is below the automatic match threshold."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

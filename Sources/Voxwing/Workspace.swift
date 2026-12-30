@@ -42,7 +42,7 @@ enum Presentation: Identifiable {
     case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
     indirect case confirmRecognition(RecognitionRequest)
-    case importRecording(URL), recognition(UUID), enrollVoices(UUID)
+    case importRecording(URL), recognitionRoster(UUID), recognition(UUID), enrollVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String, line: UUID? = nil), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String {
@@ -196,6 +196,7 @@ final class Workspace {
     var recognition: SpeakerRecognition?
     @ObservationIgnored var pendingRecognition: [UUID: (SpeakerRecognition, Bool)] = [:]
     var busy: [UUID: String] = [:]
+    var recognitionPhase: [UUID: SpeakerRecognition.Phase] = [:]
     var voiceComparisonStarted: [UUID: Date] = [:]
     var previews: [UUID: TranscriptPreview] = [:]
     var jobIDs: [UUID: UUID] = [:]

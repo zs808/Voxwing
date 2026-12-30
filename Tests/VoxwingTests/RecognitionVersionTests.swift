@@ -16,15 +16,106 @@ struct RecognitionVersionTests {
         return m
     }
 
-    @Test func splitAnonymousClusterNeverKeepsUnverifiedMembers() {
+    @Test func historyComparisonIgnoresOnlyNonTranscriptChanges() throws {
+        var note = fixture()
+        try note.beginVersion(.voices)
+        let old = note.utterances[0]
+        note.utterances[0] = .init(speaker: "p1", start: old.start, end: old.end, text: old.text,
+                                   track: old.track, edited: true, modelClip: 3)
+        let replacement = note.utterances[0]
+        #expect(try note.pruneDuplicateTranscripts() == 1)
+        #expect(note.utterances[0] == replacement)
+        try note.beginVersion(.voices)
+        note.utterances[0].end -= 0.1
+        #expect(try note.pruneDuplicateTranscripts() == 0)
+    }
+
+    @Test func preservesEveryDistinctTranscriptAndCurrentSamples() throws {
+        var note = fixture()
+        let original = note.utterances
+        try note.beginVersion(.transcript)
+        note.utterances[0].text = "corrected"
+        try note.beginVersion(.voices)
+        note.utterances[2].speaker = note.addSpeaker(name: "Taylor")
+        try note.beginVersion(.voices)
+        note.meetingVoiceSamples = [note.utterances[2].id]
+        note.utterances[0].voiceReference = .init(name: "A", contact: nil, offsets: 0..<4)
+        let before = note.utterances
+        #expect(try note.pruneDuplicateTranscripts() == 2)
+        #expect(note.versions?.map(\.id) == [1])
+        #expect(note.utterances == before && note.meetingVoiceSamples?.count == 1)
+        #expect(try note.pruneDuplicateTranscripts() == 0)
+        try note.selectVersion(1)
+        #expect(note.utterances == original)
+        try note.selectVersion(4)
+        #expect(note.utterances == before)
+    }
+
+    @MainActor @Test func rebuildIgnoresLabelsAndRetainsOnlySavedAudio() throws {
         var m = fixture()
-        let old = m.addSpeaker()
-        let ids = Set(m.utterances.map(\.id))
-        let members = [old: ids]
-        let same = m.anonymousDestination(for: ids, members: members)
-        let split = m.anonymousDestination(for: Set(ids.prefix(2)), members: members)
-        #expect(same == old)
-        #expect(split != old)
+        m.speakers[0].isMixed = true
+        let local = m.addSpeaker(name: "Legacy")
+        m.utterances[0].speaker = local
+        m.meetingVoiceSamples = [m.utterances[0].id]
+        m.utterances[1].voiceIssue = .different
+        m.utterances[1].shortAttribution = .unassigned
+        m.confirmedVoiceExamples = [m.utterances[1].id]
+        m.utterances[1].speaker = local
+        #expect(m.sampleReferences(directory: [KnownVoice(name: "Legacy", vector: [1])], personal: nil).count == 1)
+        let text = m.utterances.map(\.text)
+        try m.beginVersion(.voices)
+        m.prepareRecognition(directory: [], personal: nil)
+        #expect(m.speakers.isEmpty && m.utterances.allSatisfy { $0.speaker.isEmpty && $0.voiceIssue == nil })
+        let clips = SpeakerRecognition.windows(m)
+        let alex = SpeakerRecognition.Identity("Alex", contact: UUID())
+        let vector = MeetingVoiceIndex.Pair(first: [1,0], second: [1,0])
+        let other = MeetingVoiceIndex.Pair(first: [0,1], second: [0,1])
+        let bank = SpeakerRecognition.Bank(directory: [alex.id:[vector]], identities: [alex.id:alex])
+        let rows = clips.enumerated().map { i, clip in
+            SpeakerRecognition.Reading(clip: clip, vector: i == 0 ? vector : other, quality: 80, strong: false)
+        }
+        let (first, report) = try SpeakerRecognition.resolve(m, readings: rows, bank: bank, personal: nil, answers: [:], missing: 0)
+        #expect(report.assigned == 1 && report.unresolved == 2 && report.prompts.first?.count == 2)
+        #expect(report.prompts.first?.kind == .newVoice)
+        #expect(first.mixedIDs.isEmpty && first.utterances.map(\.text) == text)
+        #expect(SpeakerActivity(first).count(.voices) == 1 && SpeakerActivity(first).count(.pending) == 1)
+        #expect(SpeakerActivity(first).members(.voices).map(\.name) == ["Alex"])
+        #expect(SpeakerActivity(first).revealing(first.utterances[1].speaker, from: .voices) == .pending)
+        #expect(first.utterances[0].voiceReference?.name == "Legacy")
+        #expect(!first.export(.json).contains("Legacy"))
+        var continuing = first
+        continuing.prepareRecognition(directory: [], personal: nil)
+        let (last, result) = try SpeakerRecognition.resolve(continuing, readings: rows, bank: bank, personal: nil,
+            answers: [clips[1].id:.noise, clips[2].id:.person(.init("Guest", contact: nil))], missing: 0)
+        #expect(last.versionNumber == 2 && last.versions?.count == 1)
+        #expect(result.prompts.isEmpty && result.excluded == 1 && result.assigned == 2)
+        #expect(last.utterances[0].voiceReference?.name == "Legacy")
+        var pruned = last
+        #expect(try pruned.pruneDuplicateTranscripts() == 1)
+        #expect(pruned.versionNumber == 1 && pruned.utterances == last.utterances)
+    }
+
+    @Test func candidatesAreRankedAndUnusableTurnsAreAccountedFor() throws {
+        var m = fixture()
+        let a = SpeakerRecognition.Identity("A", contact: UUID())
+        let b = SpeakerRecognition.Identity("B", contact: UUID())
+        let v = MeetingVoiceIndex.Pair(first: [1,0], second: [1,0])
+        let w = MeetingVoiceIndex.Pair(first: [0,1], second: [0,1])
+        let bank = SpeakerRecognition.Bank(directory: [a.id:[v], b.id:[w]], identities: [a.id:a,b.id:b])
+        for i in 0..<9 {
+            m.utterances.append(.init(speaker: "p1", start: Double(20+i), end: Double(20+i)+0.4,
+                                      text: "brief", track: .microphone))
+        }
+        m.prepareRecognition(directory: [], personal: nil)
+        let clips = SpeakerRecognition.windows(m)
+        let multi = SpeakerRecognition.Reading(clip: clips[0], vector: .init(first: [0.68,0.74], second: [0.68,0.74]), quality: 85, strong: false)
+        let one = SpeakerRecognition.Reading(clip: clips[1], vector: .init(first: [1,0], second: [-1,0]), quality: 75, strong: false)
+        let (_, result) = try SpeakerRecognition.resolve(m, readings: [multi, one], bank: bank, personal: nil, answers: [:], missing: 0)
+        #expect(result.prompts.first?.kind == .multiple)
+        #expect(result.prompts.first?.candidates.map(\.id) == [b.id, a.id])
+        #expect(result.prompts[1].kind == .one)
+        #expect(result.prompts.count == 12 && result.prompts.last?.kind == .insufficient)
+        #expect(result.prompts.reduce(0) { $0 + $1.count } == result.unresolved)
     }
 
     @Test func nonLinearSwitchPersistsAndDoesNotExportHistory() throws {
@@ -67,7 +158,7 @@ struct RecognitionVersionTests {
     }
 
     @Test func reviewedNamesDoNotVoteOrForceAnAssignment() throws {
-        var note = fixture()
+        let note = fixture()
         let clips = SpeakerRecognition.windows(note)
         #expect(clips.count == 3)
         let a = MeetingVoiceIndex.Pair(first: [1,0], second: [1,0])
@@ -76,15 +167,10 @@ struct RecognitionVersionTests {
         let q = SpeakerRecognition.Reading(clip: clips[0], vector: b, quality: 84, strong: false)
         #expect(bank.rank(q).winner == "b")
         let split = SpeakerRecognition.Reading(clip: clips[1], vector: .init(first: b.first, second: a.second), quality: 80, strong: false)
-        #expect(bank.rank(split).winner == nil && bank.rank(split).conflict)
+        #expect(bank.rank(split).winner == nil)
         let repeated = SpeakerRecognition.Reading(clip: clips[2], vector: b, quality: 70, strong: false)
         let groups = try SpeakerRecognition.groups([q,split,repeated])
         #expect(groups.map(\.count) == [2,1])
-        let id = note.addSpeaker(name: "Blair")
-        note.applyRecognition([clips[0].id:id], samples: [clips[2].id])
-        #expect(note.utterances[0].speaker == id && note.utterances[0].reviewedSpeaker == nil)
-        #expect(note.mixedIDs.contains(note.utterances[1].speaker))
-        #expect(note.utterances[2].speaker == clips[2].speaker)
     }
 
     @Test func localEvidenceCannotVoteForItself() {
@@ -95,6 +181,37 @@ struct RecognitionVersionTests {
         #expect(bank.rank(query).winner == nil)
         bank.local["a"]?.append((UUID(),vector))
         #expect(bank.rank(query).winner == "a")
+    }
+
+    @MainActor @Test func recognitionProgressBelongsToTheActiveJob() async throws {
+        let app = Workspace(demo: false)
+        let id = UUID()
+        let step = SpeakerRecognition.Phase.comparing(current: 157, total: 725)
+        app.run(id, "First") {
+            let update = app.recognitionProgress(id)
+            await update(step)
+            #expect(app.recognitionPhase[id] == step)
+            #expect(app.busy[id] == step.status)
+            await update(.organizing)
+            #expect(app.recognitionPhase[id] == .organizing)
+        }
+        let first = try #require(app.jobs[id])
+        let stale = app.recognitionProgress(id)
+        await first.value
+        #expect(app.recognitionPhase[id] == nil)
+        app.run(id, "Second") {
+            await stale(step)
+            #expect(app.recognitionPhase[id] == nil)
+            let update = app.recognitionProgress(id)
+            await update(step)
+            app.cancel(id)
+            await update(.organizing)
+            #expect(app.recognitionPhase[id] == nil)
+            #expect(app.busy[id] == String(localized: "Cancelling…"))
+        }
+        let second = try #require(app.jobs[id])
+        await second.value
+        #expect(app.busy[id] == nil)
     }
 
     @MainActor @Test func staleAnswersCannotStartAJob() {

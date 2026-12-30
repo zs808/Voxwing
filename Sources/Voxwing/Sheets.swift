@@ -15,6 +15,8 @@ struct SheetView: View {
         case .importRecording(let url): ImportSheet(app: app, source: url)
         case .enrollVoices(let id):
             if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }
+        case .recognitionRoster(let id):
+            if let note = app.meeting(id) { RecognitionRoster(app: app, note: note) } else { missing }
         case .confirmRecognition(let request):
             EditorSheet(title: String(localized: "Identify speakers"), icon: "person.wave.2",
                         action: String(localized: "Send and transcribe"), commit: {

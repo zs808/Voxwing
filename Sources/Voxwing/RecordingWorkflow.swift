@@ -12,11 +12,13 @@ struct RecordingWorkflow: Equatable {
     let replace: Bool
     let automatic: Bool
     let identification: Bool
+    let scope: SpeakerRecognition.Scope?
 
     init(_ note: Meeting, settings source: Preferences, automatic: Bool = false, identification: Bool = false,
-         merge: (hasText: Bool, missing: Bool, local: Bool)? = nil) {
+         scope: SpeakerRecognition.Scope? = nil, merge: (hasText: Bool, missing: Bool, local: Bool)? = nil) {
         self.automatic = automatic
         self.identification = identification
+        self.scope = scope
         var flow = source.workflow.file(for: note)
         flow.canMatch = source.matchVoices && flow.canMatch
         if identification {
@@ -98,7 +100,7 @@ extension Workspace {
     func runWorkflow(_ note: Meeting, job: RecordingWorkflow) {
         let id = note.id
         guard !screenLocked, !demo, session?.id != id, note.state != .recording, !note.tracks.isEmpty else { return }
-        guard meeting(id) == note, job == RecordingWorkflow(note, settings: preferences, identification: job.identification) else {
+        guard meeting(id) == note, job == RecordingWorkflow(note, settings: preferences, identification: job.identification, scope: job.scope) else {
             report(WorkflowError.edited)
             return
         }
@@ -172,19 +174,19 @@ extension Workspace {
             return
         }
         let cluster = flow.clusterLocally(note.speakers, installed: installed.contains(.speakers))
-        if (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
+        if !job.identification && (raw != nil || job.automatic) && (cluster || options.removeEcho || raw?.wordTracks.isEmpty == false) {
             let draft = try await refineModelDraft(note, draft: raw, settings: options, cues: cues, separate: cluster)
             try validateWorkflowSource(note)
             matched = cluster && matching
             guard !matched || (contacts.sameEnrollments(as: knownVoices) && preferences.matchVoices) else { throw WorkflowError.edited }
             let changed = draft.utterances != note.utterances || draft.speakers != note.speakers
             updateTranscript(id, draft, complete: false, savePrevious: changed && !job.replace)
-        } else if !job.transcribe, cluster {
+        } else if !job.identification, !job.transcribe, cluster {
             try await alignWorkflowSpeakers(note, job: job)
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
         if job.identification, let latest = meeting(id) {
-            try await recognize(latest, answers: [], show: true)
+            try await recognize(latest, answers: [], show: true, scope: job.scope)
         } else { try await finishVoices(id, settings: options) }
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }

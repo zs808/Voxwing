@@ -207,6 +207,7 @@ extension Meeting {
             mapping[person.id] = id
             let index = speakers.count - 1
             speakers[index].copyClassification(from: person)
+            speakers[index].pendingVoice = person.pendingVoice
             speakers[index].suggestedName = person.suggestedName
             speakers[index].suggestionReason = person.suggestionReason
             speakers[index].voiceSuggestion = person.voiceSuggestion
@@ -233,6 +234,7 @@ extension Meeting {
             utterances[utterances.count - 1].shortAttribution = line.shortAttribution
             utterances[utterances.count - 1].voiceIssue = line.voiceIssue
             utterances[utterances.count - 1].reviewExcerpt = line.reviewExcerpt
+            utterances[utterances.count - 1].voiceReference = line.voiceReference
             if other.confirmedVoiceExamples?.contains(line.id) == true, let copied = utterances.last {
                 if confirmedVoiceExamples == nil { confirmedVoiceExamples = [] }
                 confirmedVoiceExamples?.insert(copied.id)
