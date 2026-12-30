@@ -35,6 +35,9 @@ public struct SpeakerRecognition: Sendable {
         public let primary: Float
         public let verifier: Float
         public var id: String { person.id }
+        public fileprivate(set) var evidenceCount = 1
+        var mean: Float { (primary + verifier) / 2 }
+        var qualifies: Bool { primary >= 0.45 && verifier >= 0.40 }
     }
 
     public struct Prompt: Identifiable, Sendable {
@@ -46,6 +49,11 @@ public struct SpeakerRecognition: Sendable {
         public let quality: Int
         public let candidates: [Candidate]
         public var suggestedNoise = false
+        public fileprivate(set) var unsupportedCandidates = Set<String>()
+        public func canSample(_ identity: Identity) -> Bool {
+            quality >= 60 && !unsupportedCandidates.contains(identity.id)
+        }
+        public var deferred: Bool { kind == .insufficient || suggestedNoise }
         public var kind: Kind {
             if quality < 0 { return .insufficient }
             if candidates.isEmpty { return .newVoice }
@@ -76,6 +84,8 @@ public struct SpeakerRecognition: Sendable {
     }
     public let people: [Person]
     public private(set) var prompts: [Prompt]
+    public var voiceGroups: [Prompt] { prompts.filter { !$0.deferred } }
+    public var deferredGroups: [Prompt] { prompts.filter(\.deferred) }
     public let checked: Int
     public let assignedIDs: Set<UUID>
     public var assigned: Int { assignedIDs.count }
@@ -98,7 +108,12 @@ public struct SpeakerRecognition: Sendable {
         var identities: [String: Identity] = [:]
         var overlaps: [UUID: Set<UUID>] = [:]
 
-        func rank(_ item: Reading) -> (winner: String?, candidates: [Candidate]) {
+        struct Ranking {
+            let winner: String?
+            let scores: [Candidate]
+        }
+
+        func rank(_ item: Reading) -> Ranking {
             var all = directory
             for (id, entries) in local {
                 let others = entries.filter {
@@ -108,24 +123,37 @@ public struct SpeakerRecognition: Sendable {
             }
             let decision = MeetingVoiceIndex.decision(item.vector, bank: all, duration: item.length,
                                                        shortTurn: item.strong)
-            if let winner = decision.winner { return (winner, []) }
-            // Use the same top-three means as the two independent decision gates.
-            // Similarities are not probabilities. Weak scores can only suggest a question.
-            let candidates = all.compactMap { id, samples -> Candidate? in
-                func score(_ select: (Pair) -> [Float]) -> Float {
+            if let winner = decision.winner { return Ranking(winner: winner, scores: []) }
+            // No per-turn shortlist. Keep below-threshold evidence in the group mean.
+            let scores = all.compactMap { id, samples -> Candidate? in
+                func score(_ select: (Pair) -> [Float]) -> Float? {
                     let top = samples.compactMap { VoiceQuality.cosine(select($0), select(item.vector)) }
                         .sorted(by: >).prefix(3)
-                    return top.reduce(0, +) / Float(max(1, top.count))
+                    return top.isEmpty ? nil : top.reduce(0, +) / Float(top.count)
                 }
-                let a = score { $0.first }, b = score { $0.second }
-                guard a >= 0.42 || b >= 0.36, let identity = identities[id] else { return nil }
+                guard let a = score({ $0.first }), let b = score({ $0.second }),
+                      let identity = identities[id] else { return nil }
                 return Candidate(person: identity, primary: a, verifier: b)
-            }.sorted {
-                let left = $0.primary + $0.verifier, right = $1.primary + $1.verifier
-                return left == right ? $0.id < $1.id : left > right
             }
-            return (nil, candidates)
+            return Ranking(winner: nil, scores: scores)
         }
+    }
+
+    /// Require dual support on a majority of independent turns. Each turn has
+    /// one vote regardless of duration or number of reference samples.
+    static func shortlist(_ scores: [[Candidate]]) -> [Candidate] {
+        let grouped = Dictionary(grouping: scores.joined(), by: \.id)
+        let ranked = grouped.values.compactMap { evidence -> Candidate? in
+            guard let first = evidence.first, evidence.count(where: \.qualifies) > scores.count / 2 else { return nil }
+            let count = Float(evidence.count)
+            var candidate = Candidate(person: first.person,
+                                      primary: evidence.reduce(0) { $0 + $1.primary } / count,
+                                      verifier: evidence.reduce(0) { $0 + $1.verifier } / count)
+            candidate.evidenceCount = evidence.count
+            return candidate.qualifies ? candidate : nil
+        }.sorted { $0.mean == $1.mean ? $0.id < $1.id : $0.mean > $1.mean }
+        guard let best = ranked.first else { return [] }
+        return Array(ranked.prefix(3).filter { best.mean - $0.mean <= 0.12 })
     }
 
     // Match directly to a clear exemplar. Never chain A~B~C or propagate a
@@ -143,6 +171,12 @@ public struct SpeakerRecognition: Sendable {
                 guard let a = VoiceQuality.cosine(item.vector.first, anchor.first), a >= 0.56,
                       let b = VoiceQuality.cosine(item.vector.second, anchor.second), b >= 0.48,
                       a + b > score else { continue }
+                // A shared anchor can be removed by independent identification.
+                // Never leave mutually dissimilar turns together in its absence.
+                guard group.dropFirst().allSatisfy({ other in
+                    (VoiceQuality.cosine(item.vector.first, other.vector.first) ?? -1) >= 0.56 &&
+                    (VoiceQuality.cosine(item.vector.second, other.vector.second) ?? -1) >= 0.48
+                }) else { continue }
                 best = i
                 score = a + b
             }
@@ -269,11 +303,19 @@ public struct SpeakerRecognition: Sendable {
         if detectNoise {
             let noise = try await BackgroundNoise.detect(note, vault: vault, directory: roster, timelines: timelines)
             let ids = Set(note.utterances.filter { noise[$0.speaker] != nil }.map(\.id))
-            for i in report.prompts.indices where ids.contains(report.prompts[i].id) {
-                report.prompts[i].suggestedNoise = true
-            }
+            report.separateNoise(ids)
         }
         return (note, report)
+    }
+
+    // BackgroundNoise identifies entire groups. Keep every decision reversible
+    // at turn granularity and never offer a flagged excerpt as training audio.
+    mutating func separateNoise(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        prompts = prompts.flatMap { group -> [Prompt] in
+            guard group.clips.allSatisfy({ ids.contains($0.id) }) else { return [group] }
+            return group.clips.map { Prompt(clips: [$0], quality: -1, candidates: [], suggestedNoise: true) }
+        }
     }
 
     static func resolve(_ clean: Meeting, readings: [Reading], bank: Bank, personal: UUID?,
@@ -284,8 +326,24 @@ public struct SpeakerRecognition: Sendable {
         var examples: [String: VoiceAudit.Clip] = [:]
         var counts: [String: Int] = [:]
         var assigned = Set<UUID>()
-        var unverified: [Reading] = []
-        var candidates: [UUID: [Candidate]] = [:]
+        // Do not let names, rankings or already answered examples define the acoustic groups.
+        var eligible: [Reading] = []
+        var brief: [Reading] = []
+        for line in clean.utterances {
+            guard !line.overlap, answers[line.id] == nil, let item = byID[line.id] else { continue }
+            if line.requiresStrongVoiceMatch || item.length < 1.5 {
+                brief.append(item)
+            } else {
+                eligible.append(item)
+            }
+        }
+        let acoustic = try groups(eligible)
+        var rankings: [UUID: Bank.Ranking] = [:]
+        for item in eligible + brief {
+            try Task.checkCancellation()
+            rankings[item.clip.id] = bank.rank(item)
+        }
+        let groupable = Set(eligible.map { $0.clip.id })
         var targets: [UUID: String] = [:]
         var prompts: [Prompt] = []
         var noise: String?
@@ -294,7 +352,7 @@ public struct SpeakerRecognition: Sendable {
             try Task.checkCancellation()
             let item = byID[line.id]
             let clip = item?.clip ?? VoiceAudit.Clip(line: line, range: line.start..<min(line.end, line.start + 10))
-            let scores = item.map { bank.rank($0) }
+            let scores = rankings[line.id]
             let identity: Identity?
             switch answers[line.id] {
             case .noise:
@@ -319,25 +377,28 @@ public struct SpeakerRecognition: Sendable {
                 assigned.insert(line.id)
                 counts[id, default: 0] += 1
                 if (examples[id].flatMap({ byID[$0.id]?.quality }) ?? -1) < (item?.quality ?? 0) { examples[id] = clip }
-            } else if let item, !line.overlap {
-                unverified.append(item)
-                candidates[line.id] = scores?.candidates
-            } else {
+            } else if !groupable.contains(line.id) {
                 // Too short, overlapping, or unavailable. Don't invent a shared voice.
                 prompts.append(Prompt(clips: [clip], quality: -1, candidates: []))
             }
         }
         var clustered: [Prompt] = []
-        // A shared acoustic cluster cannot change a turn's ambiguity category.
-        let partitions = Dictionary(grouping: unverified) { item in
-            (candidates[item.clip.id] ?? []).map(\.id).sorted()
-        }
-        for rows in partitions.values {
-            for group in try groups(rows) {
-                let anchor = group[0]
-                clustered.append(Prompt(clips: group.map(\.clip), quality: anchor.quality,
-                                        candidates: candidates[anchor.clip.id] ?? []))
+        for group in acoustic {
+            try Task.checkCancellation()
+            var pending = group.filter { !assigned.contains($0.clip.id) }
+            guard !pending.isEmpty else { continue }
+            let candidates = shortlist(pending.map { rankings[$0.clip.id]?.scores ?? [] })
+            func supports(_ item: Reading, _ candidate: Candidate) -> Bool {
+                rankings[item.clip.id]?.scores.contains { $0.id == candidate.id && $0.qualifies } == true
             }
+            // The first turn is the one the user hears, labels and may enroll.
+            if let best = candidates.first, let i = pending.firstIndex(where: { supports($0, best) }) {
+                pending.swapAt(0, i)
+            }
+            let anchor = pending[0]
+            var prompt = Prompt(clips: pending.map(\.clip), quality: anchor.quality, candidates: candidates)
+            prompt.unsupportedCandidates = Set(candidates.filter { !supports(anchor, $0) }.map(\.id))
+            clustered.append(prompt)
         }
         clustered.sort {
             if $0.count != $1.count { return $0.count > $1.count }

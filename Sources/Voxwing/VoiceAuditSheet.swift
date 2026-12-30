@@ -78,6 +78,8 @@ struct VoiceAuditSheet: View {
     @State private var completed = false
     @State private var batchCount = 0
     @State private var filter: SpeakerRecognition.Prompt.Kind?
+    @State private var noiseSelection = Set<UUID>()
+    @State private var confirmNoise = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -109,6 +111,7 @@ struct VoiceAuditSheet: View {
                 answers = []
                 queue = []
                 filter = nil
+                noiseSelection.removeAll()
                 name = ""
                 contact = nil
                 wholeGroup = false
@@ -167,11 +170,17 @@ struct VoiceAuditSheet: View {
                     if completed {
                         Text(String(localized: "Review saved in this version. Uncertain turns remain unassigned."))
                             .foregroundStyle(.secondary)
-                    } else if result.prompts.isEmpty {
+                    } else if visiblePrompts.isEmpty {
                         Text(String(localized: "No clear, unidentified excerpts to review.")).foregroundStyle(.secondary)
                     } else {
                         ForEach(visiblePrompts) { item in
                             HStack(spacing: 12) {
+                                if item.deferred && item.count == 1 {
+                                    Toggle(String(localized: "Select for noise review"), isOn: Binding(
+                                        get: { noiseSelection.contains(item.id) },
+                                        set: { if $0 { noiseSelection.insert(item.id) } else { noiseSelection.remove(item.id) } }
+                                    )).labelsHidden().toggleStyle(.checkbox)
+                                }
                                 play(item.clip)
                                 Text(ClockText.time(item.clip.range.lowerBound)).monospacedDigit()
                                 VStack(alignment: .leading, spacing: 3) {
@@ -181,6 +190,7 @@ struct VoiceAuditSheet: View {
                                 }
                                 Spacer()
                                 Button(String(localized: "Review")) { begin(item, all: false) }
+                                    .disabled(!noiseSelection.isEmpty)
                             }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                         }
                     }
@@ -204,7 +214,20 @@ struct VoiceAuditSheet: View {
                 if completed && !result.prompts.isEmpty {
                     Button(String(localized: "Review remaining groups")) { completed = false }
                 }
-                if !completed, let first = visiblePrompts.first {
+                if !noiseSelection.isEmpty {
+                    Button(String(localized: "Deselect turns")) { noiseSelection.removeAll() }
+                    Button(noiseSelection.count == 1 ? String(localized: "Mark 1 turn as noise")
+                           : String(format: String(localized: "Mark %lld turns as noise"), noiseSelection.count)) {
+                        confirmNoise = true
+                    }.confirmationDialog(String(localized: "Mark selected turns as noise?"), isPresented: $confirmNoise,
+                                         titleVisibility: .visible) {
+                        Button(String(localized: "Mark as noise"), role: .destructive) {
+                            answers = result.deferredGroups.filter { $0.count == 1 && noiseSelection.contains($0.id) }
+                                .map { .init(clip: $0.clip, name: "", contact: nil, enroll: false, noise: true, useSample: false) }
+                            if !answers.isEmpty { submit() }
+                        }
+                    }
+                } else if !completed, let first = visiblePrompts.first {
                     Button(String(localized: "Later")) { dismiss() }
                     Button(String(format: String(localized: "Start review (%lld)"), visiblePrompts.count)) { begin(first, all: true) }
                         .buttonStyle(.borderedProminent)
@@ -224,19 +247,24 @@ struct VoiceAuditSheet: View {
     }
 
     private var groupFilter: some View {
-        Picker("", selection: $filter) {
-            Text(String(format: String(localized: "All groups (%lld)"), result.prompts.count))
-                .tag(nil as SpeakerRecognition.Prompt.Kind?)
-            ForEach(SpeakerRecognition.Prompt.Kind.allCases, id: \.self) { kind in
-                let count = result.prompts.count { $0.kind == kind }
-                if count > 0 { Text("\(kind.title) \(count)").tag(Optional(kind)) }
+        Picker("", selection: Binding(get: { result.voiceGroups.isEmpty ? .insufficient : filter },
+                                      set: { filter = $0 })) {
+            if !result.voiceGroups.isEmpty {
+                Text(String(format: String(localized: "Voice groups (%lld)"), result.voiceGroups.count))
+                    .tag(nil as SpeakerRecognition.Prompt.Kind?)
             }
-        }.labelsHidden()
+            ForEach(SpeakerRecognition.Prompt.Kind.allCases, id: \.self) { kind in
+                let count = kind == .insufficient ? result.deferredGroups.count : result.voiceGroups.count { $0.kind == kind }
+                let label = kind == .insufficient ? String(localized: "Short turns & noise") : kind.title
+                if count > 0 { Text("\(label) \(count)").tag(Optional(kind)) }
+            }
+        }.labelsHidden().disabled(!noiseSelection.isEmpty)
     }
 
     private var visiblePrompts: [SpeakerRecognition.Prompt] {
-        guard let filter else { return result.prompts }
-        return result.prompts.filter { $0.kind == filter }
+        if filter == .insufficient || result.voiceGroups.isEmpty { return result.deferredGroups }
+        guard let filter else { return result.voiceGroups }
+        return result.voiceGroups.filter { $0.kind == filter }
     }
 
     private func begin(_ first: SpeakerRecognition.Prompt, all: Bool) {
@@ -291,7 +319,8 @@ struct VoiceAuditSheet: View {
                 }
             }
         }
-        if item.quality >= 60 {
+        let sampleAllowed = item.canSample(.init(name.trimmed, contact: contact))
+        if sampleAllowed {
             Toggle(String(localized: "Also add this excerpt to voice contacts"), isOn: $enroll).disabled(collision)
             Text(String(localized: "Only the displayed excerpt becomes a sample. Other turns are scored individually unless you select the group."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -309,7 +338,7 @@ struct VoiceAuditSheet: View {
             Button(String(localized: "Skip")) { advance() }
             Button(queue.count == 1 ? String(localized: "Confirm and save") : String(localized: "Confirm and continue")) {
                 answers.append(.init(clip: item.clip, name: String(name.trimmed.prefix(120)), contact: contact,
-                                     enroll: enroll && !collision && item.quality >= 60, useSample: item.quality >= 60,
+                                     enroll: enroll && !collision && sampleAllowed, useSample: sampleAllowed,
                                      additional: wholeGroup ? Array(item.clips.dropFirst()) : []))
                 advance()
             }.buttonStyle(.borderedProminent).disabled(name.trimmed.isEmpty)
@@ -373,7 +402,9 @@ struct VoiceCandidates: View {
             HStack {
                 Text(String(localized: "AI candidates")).font(.headline)
                 Spacer()
-                Text(String(localized: "Similarity · primary / verifier")).font(.caption).foregroundStyle(.secondary)
+                Text(item.count > 1
+                     ? String(localized: "Scored turns · mean primary / verifier")
+                     : String(localized: "Similarity · primary / verifier")).font(.caption).foregroundStyle(.secondary)
             }
             ScrollView {
                 VStack(spacing: 6) {
@@ -385,6 +416,13 @@ struct VoiceCandidates: View {
                                     .foregroundStyle(active ? Color.accentColor : .secondary)
                                 Text(candidate.person.displayName).lineLimit(1).help(candidate.person.displayName)
                                 Spacer()
+                                if item.count > 1 {
+                                    if item.unsupportedCandidates.contains(candidate.id) {
+                                        Text(String(localized: "Weak on this clip")).font(.caption).foregroundStyle(.orange)
+                                    }
+                                    Text("\(candidate.evidenceCount)/\(item.count)").font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary).padding(.trailing, 8)
+                                }
                                 Text(verbatim: String(format: "%.2f  /  %.2f", candidate.primary, candidate.verifier))
                                     .monospacedDigit()
                             }.padding(.horizontal, 12).frame(height: 36)
@@ -394,7 +432,7 @@ struct VoiceCandidates: View {
                         }.buttonStyle(.plain)
                     }
                 }
-            }.frame(height: CGFloat(min(4, item.candidates.count)) * 42)
+            }.frame(height: CGFloat(item.candidates.count) * 42)
             Text(item.kind == .multiple
                  ? String(localized: "Several voices are similar. The scores are too close for an automatic match.")
                  : String(localized: "The similarity is below the automatic match threshold."))

@@ -1499,7 +1499,14 @@
 "Meeting only" = "Meeting only";
 "Guests without samples" = "Guests without samples";
 "Guest names are choices during review only. With no references selected, voices are grouped without assigning names." = "Guest names are choices during review only. With no references selected, voices are grouped without assigning names.";
-"All groups (%lld)" = "All groups (%lld)";
+"Voice groups (%lld)" = "Voice groups (%lld)";
+"Mark 1 turn as noise" = "Mark 1 turn as noise";
+"Scored turns · mean primary / verifier" = "Scored turns · mean primary / verifier";
+"Weak on this clip" = "Weak on this clip";
+"Deselect turns" = "Deselect turns";
+"Select for noise review" = "Select for noise review";
+"Mark %lld turns as noise" = "Mark %lld turns as noise";
+"Mark selected turns as noise?" = "Mark selected turns as noise?";
 "Review saved in this version. Uncertain turns remain unassigned." = "Review saved in this version. Uncertain turns remain unassigned.";
 "Other or new speaker" = "Other or new speaker";
 "Apply to all %lld similar turns" = "Apply to all %lld similar turns";

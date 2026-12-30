@@ -99,8 +99,8 @@ struct RecognitionVersionTests {
         var m = fixture()
         let a = SpeakerRecognition.Identity("A", contact: UUID())
         let b = SpeakerRecognition.Identity("B", contact: UUID())
-        let v = MeetingVoiceIndex.Pair(first: [1,0], second: [1,0])
-        let w = MeetingVoiceIndex.Pair(first: [0,1], second: [0,1])
+        let v = MeetingVoiceIndex.Pair(first: [1,0,0], second: [1,0,0])
+        let w = MeetingVoiceIndex.Pair(first: [0,1,0], second: [0,1,0])
         let bank = SpeakerRecognition.Bank(directory: [a.id:[v], b.id:[w]], identities: [a.id:a,b.id:b])
         for i in 0..<9 {
             m.utterances.append(.init(speaker: "p1", start: Double(20+i), end: Double(20+i)+0.4,
@@ -108,14 +108,110 @@ struct RecognitionVersionTests {
         }
         m.prepareRecognition(directory: [], personal: nil)
         let clips = SpeakerRecognition.windows(m)
-        let multi = SpeakerRecognition.Reading(clip: clips[0], vector: .init(first: [0.68,0.74], second: [0.68,0.74]), quality: 85, strong: false)
-        let one = SpeakerRecognition.Reading(clip: clips[1], vector: .init(first: [1,0], second: [-1,0]), quality: 75, strong: false)
+        let multi = SpeakerRecognition.Reading(clip: clips[0], vector: .init(first: [0.68,0.74,0], second: [0.68,0.74,0]), quality: 85, strong: false)
+        let one = SpeakerRecognition.Reading(clip: clips[1], vector: .init(first: [0.46,0,0.89], second: [0.44,0,0.90]), quality: 75, strong: false)
         let (_, result) = try SpeakerRecognition.resolve(m, readings: [multi, one], bank: bank, personal: nil, answers: [:], missing: 0)
         #expect(result.prompts.first?.kind == .multiple)
         #expect(result.prompts.first?.candidates.map(\.id) == [b.id, a.id])
         #expect(result.prompts[1].kind == .one)
+        #expect(result.voiceGroups.count == 2 && result.deferredGroups.count == 10)
         #expect(result.prompts.count == 12 && result.prompts.last?.kind == .insufficient)
         #expect(result.prompts.reduce(0) { $0 + $1.count } == result.unresolved)
+    }
+
+    @Test func shortlistRequiresBothModelsAndLimitsDistanceAndCount() {
+        func candidate(_ name: String, _ a: Float, _ b: Float) -> SpeakerRecognition.Candidate {
+            .init(person: .init(name, contact: nil), primary: a, verifier: b)
+        }
+        let first = candidate("A", 0.63, 0.67), second = candidate("B", 0.55, 0.53)
+        let weak = candidate("C", 0.34, 0.40), far = candidate("D", 0.46, 0.42)
+        let rows = [weak, second, first, far, candidate("E", 0.90, 0.39), candidate("F", 0.44, 0.90)]
+        #expect(SpeakerRecognition.shortlist([rows]).map(\.id) == [first.id, second.id])
+        #expect(SpeakerRecognition.shortlist([[weak]]).isEmpty)
+        #expect(SpeakerRecognition.shortlist([[candidate("A", 0.45, 0.40)]]).count == 1)
+        #expect(SpeakerRecognition.shortlist([rows + [candidate("G", 0.61, 0.61), candidate("H", 0.6, 0.6)]])
+            .map(\.person.name) == ["A", "G", "H"])
+        let low = candidate("A", 0.44, 0.39)
+        #expect(SpeakerRecognition.shortlist([[first], [low], [low]]).isEmpty)
+        #expect(SpeakerRecognition.shortlist([[first], [], []]).isEmpty)
+        #expect(SpeakerRecognition.shortlist([[first], [], [first]]).first?.evidenceCount == 2)
+        #expect(SpeakerRecognition.shortlist([[first], [first], [candidate("A", -1, -1)]]).isEmpty)
+    }
+
+    @Test func similarTurnsWithDifferentShortlistsVoteTogether() throws {
+        var m = fixture()
+        m.prepareRecognition(directory: [], personal: nil)
+        let a = SpeakerRecognition.Identity("A", contact: UUID())
+        let v = MeetingVoiceIndex.Pair(first: [1,0], second: [1,0])
+        let bank = SpeakerRecognition.Bank(directory: [a.id:[v]], identities: [a.id:a])
+        let clips = SpeakerRecognition.windows(m)
+        func vector(_ score: Float) -> [Float] { [score, sqrt(1 - score * score)] }
+        let rows = [Float(0.35), 0.52, 0.54].enumerated().map { i, score in
+            SpeakerRecognition.Reading(clip: clips[i], vector: .init(first: vector(score), second: vector(score)),
+                                       quality: 90-i, strong: false)
+        }
+        let (_, report) = try SpeakerRecognition.resolve(m, readings: rows, bank: bank, personal: nil, answers: [:], missing: 0)
+        #expect(report.assigned == 0 && report.voiceGroups.count == 1)
+        let group = try #require(report.voiceGroups.first)
+        #expect(group.count == 3 && group.kind == .one)
+        #expect(group.id == clips[1].id && group.canSample(a))
+        var flagged = report
+        flagged.separateNoise(Set(clips.map(\.id)))
+        #expect(flagged.deferredGroups.count == 3 && flagged.voiceGroups.isEmpty)
+        #expect(flagged.deferredGroups.allSatisfy { $0.count == 1 && $0.suggestedNoise && !$0.canSample(a) })
+        let candidate = try #require(group.candidates.first)
+        #expect(abs(candidate.primary - 0.47) < 0.001 && abs(candidate.verifier - 0.47) < 0.001)
+        var changed = rows
+        changed[0] = .init(clip: clips[0], vector: .init(first: vector(0.7), second: vector(0.7)), quality: 95, strong: false)
+        let (_, next) = try SpeakerRecognition.resolve(m, readings: changed, bank: bank, personal: nil, answers: [:], missing: 0)
+        #expect(next.assignedIDs == [clips[0].id] && next.voiceGroups.first?.count == 2)
+        #expect(abs((next.voiceGroups.first?.candidates.first?.primary ?? 0) - 0.53) < 0.001)
+    }
+
+    @Test func alternativeCandidateNeedsSupportOnTheClipBeforeEnrollment() throws {
+        var m = fixture()
+        m.prepareRecognition(directory: [], personal: nil)
+        let a = SpeakerRecognition.Identity("A", contact: UUID())
+        let b = SpeakerRecognition.Identity("B", contact: UUID())
+        let v = MeetingVoiceIndex.Pair(first: [1,0,0], second: [1,0,0])
+        let w = MeetingVoiceIndex.Pair(first: [0,1,0], second: [0,1,0])
+        let bank = SpeakerRecognition.Bank(directory: [a.id:[v], b.id:[w]], identities: [a.id:a,b.id:b])
+        let clips = SpeakerRecognition.windows(m)
+        let rows = [Float(0.41), 0.53, 0.52].enumerated().map { i, score in
+            let vector: [Float] = [0.50, score, sqrt(0.75 - score * score)]
+            return SpeakerRecognition.Reading(clip: clips[i], vector: .init(first: vector, second: vector),
+                                              quality: 90-i, strong: false)
+        }
+        let (_, report) = try SpeakerRecognition.resolve(m, readings: rows, bank: bank, personal: nil, answers: [:], missing: 0)
+        let group = try #require(report.voiceGroups.first)
+        #expect(group.count == 3 && group.candidates.map(\.id) == [a.id, b.id])
+        #expect(group.id == clips[0].id && group.canSample(a) && !group.canSample(b))
+    }
+
+    @Test func sharedAnchorCannotJoinDissimilarVoices() throws {
+        let clips = SpeakerRecognition.windows(fixture())
+        let inputs: [[Float]] = [[1,0], [0.7,0.714], [0.7,-0.714]]
+        let rows = inputs.enumerated().map { i, v in
+            SpeakerRecognition.Reading(clip: clips[i], vector: .init(first: v, second: v), quality: 90-i, strong: false)
+        }
+        #expect(try SpeakerRecognition.groups(rows).map(\.count) == [2,1])
+    }
+
+    @Test func briefAndOverlappingTurnsStaySeparateUntilExplicitlyReviewed() throws {
+        var m = fixture()
+        m.utterances[0].end = 1.1
+        m.utterances[1].overlap = true
+        m.prepareRecognition(directory: [], personal: nil)
+        let rows = SpeakerRecognition.windows(m).map {
+            SpeakerRecognition.Reading(clip: $0, vector: .init(first: [1,0], second: [1,0]), quality: 80, strong: false)
+        }
+        let (_, report) = try SpeakerRecognition.resolve(m, readings: rows, bank: .init(), personal: nil, answers: [:], missing: 0)
+        #expect(report.deferredGroups.count == 2 && report.voiceGroups.count == 1)
+        #expect(report.deferredGroups.allSatisfy { $0.count == 1 && $0.candidates.isEmpty })
+        let answers = Dictionary(uniqueKeysWithValues: report.deferredGroups.map { ($0.id, SpeakerRecognition.Answer.noise) })
+        let (updated, next) = try SpeakerRecognition.resolve(m, readings: rows, bank: .init(), personal: nil, answers: answers, missing: 0)
+        #expect(next.excluded == 2 && next.unresolved == 1 && next.deferredGroups.isEmpty)
+        #expect(updated.utterances.map(\.text) == m.utterances.map(\.text))
     }
 
     @Test func nonLinearSwitchPersistsAndDoesNotExportHistory() throws {

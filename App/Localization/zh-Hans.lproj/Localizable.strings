@@ -1499,7 +1499,14 @@
 "Meeting only" = "仅本场";
 "Guests without samples" = "还没有声纹的参会人";
 "Guest names are choices during review only. With no references selected, voices are grouped without assigning names." = "新增姓名只在确认时供你选择。如果不选任何声纹，系统只按声音分组，不自动分配姓名。";
-"All groups (%lld)" = "全部 (%lld)";
+"Voice groups (%lld)" = "声音分组 (%lld)";
+"Mark 1 turn as noise" = "标记 1 条为杂音";
+"Scored turns · mean primary / verifier" = "有效条数 · 平均相似度（主模型 / 复核模型）";
+"Weak on this clip" = "本句证据弱";
+"Deselect turns" = "取消选择";
+"Select for noise review" = "选中以标记杂音";
+"Mark %lld turns as noise" = "标记 %lld 条为杂音";
+"Mark selected turns as noise?" = "将选中的发言标记为杂音？";
 "Review saved in this version. Uncertain turns remain unassigned." = "确认结果已保存到当前版本。其余无法确定的发言保留为待确认。";
 "Other or new speaker" = "其他人或新参会人姓名";
 "Apply to all %lld similar turns" = "应用到本组全部 %lld 条相似发言";
