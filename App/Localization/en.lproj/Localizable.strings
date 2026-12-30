@@ -1445,3 +1445,15 @@
 "Previous meeting groups restored." = "Previous meeting groups restored.";
 "Could not load meeting groups. Showing meetings by date." = "Could not load meeting groups. Showing meetings by date.";
 "The model returned incomplete or invalid groups. Your previous organization is unchanged." = "The model returned incomplete or invalid groups. Your previous organization is unchanged.";
+"Reviewed %@ of %@" = "Reviewed %@ of %@";
+"Review complete. Save to rematch locally. You can undo both steps together." = "Review complete. Save to rematch locally. You can undo both steps together.";
+"Choose to advance. Finish all excerpts before rematching this meeting." = "Choose to advance. Finish all excerpts before rematching this meeting.";
+"Save & rematch meeting" = "Save & rematch meeting";
+"Listen to this turn" = "Listen to this turn";
+"Play turn then examples" = "Play turn then examples";
+"Who said this?" = "Who said this?";
+"Someone else" = "Someone else";
+"Neither speaker" = "Neither speaker";
+"Confirmed voices train this meeting only. Other choices flag the turn without assigning a new speaker." = "Confirmed voices train this meeting only. Other choices flag the turn without assigning a new speaker.";
+"Suggested speaker" = "Suggested speaker";
+"Confirm %@" = "Confirm %@";

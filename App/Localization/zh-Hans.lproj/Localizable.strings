@@ -1445,3 +1445,15 @@
 "Previous meeting groups restored." = "已恢复上次整理前的会议分类。";
 "Could not load meeting groups. Showing meetings by date." = "无法载入会议分类，已按时间显示。";
 "The model returned incomplete or invalid groups. Your previous organization is unchanged." = "模型返回的分类不完整或格式有误，已保留原分类。";
+"Reviewed %@ of %@" = "已确认 %@ / %@ 条";
+"Review complete. Save to rematch locally. You can undo both steps together." = "全部抽听完成。保存后在本机重新匹配全场，可一键撤销本次确认和匹配。";
+"Choose to advance. Finish all excerpts before rematching this meeting." = "选择后自动进入下一条。全部听完后，统一保存并重新匹配全场。";
+"Save & rematch meeting" = "保存并重新匹配全场";
+"Listen to this turn" = "试听这句话";
+"Play turn then examples" = "连播这句话和示例";
+"Who said this?" = "这句话是谁说的？";
+"Someone else" = "其他人";
+"Neither speaker" = "都不是";
+"Confirmed voices train this meeting only. Other choices flag the turn without assigning a new speaker." = "确认的声音只用于本场匹配。其他选项仅标记这句话，不更改归属。";
+"Suggested speaker" = "AI 建议";
+"Confirm %@" = "确认是%@";
