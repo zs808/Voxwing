@@ -185,7 +185,7 @@ struct VoiceAuditSheet: View {
                                 Text(ClockText.time(item.clip.range.lowerBound)).monospacedDigit()
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.headline).lineLimit(1).help(item.headline)
-                                    Text(item.kind.title + " · " + (item.count == 1 ? String(localized: "1 turn") : String(format: String(localized: "%@ turns"), item.count.formatted())))
+                                    Text((item.conflictingAudio ? String(localized: "Conflicting matches") : item.kind.title) + " · " + (item.count == 1 ? String(localized: "1 turn") : String(format: String(localized: "%@ turns"), item.count.formatted())))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -255,7 +255,7 @@ struct VoiceAuditSheet: View {
             }
             ForEach(SpeakerRecognition.Prompt.Kind.allCases, id: \.self) { kind in
                 let count = kind == .insufficient ? result.deferredGroups.count : result.voiceGroups.count { $0.kind == kind }
-                let label = kind == .insufficient ? String(localized: "Short turns & noise") : kind.title
+                let label = kind == .insufficient ? String(localized: "Other audio") : kind.title
                 if count > 0 { Text("\(label) \(count)").tag(Optional(kind)) }
             }
         }.labelsHidden().disabled(!noiseSelection.isEmpty)
@@ -275,7 +275,7 @@ struct VoiceAuditSheet: View {
 
     @ViewBuilder private func review(_ item: SpeakerRecognition.Prompt) -> some View {
         HStack {
-            Text(item.kind.title).font(.title2.bold())
+            Text(item.conflictingAudio ? String(localized: "Conflicting matches") : item.kind.title).font(.title2.bold())
             Spacer()
             Text("\(batchCount - queue.count + 1) / \(batchCount)").monospacedDigit().foregroundStyle(.secondary)
         }
@@ -385,6 +385,7 @@ extension SpeakerRecognition.Prompt.Kind {
 
 extension SpeakerRecognition.Prompt {
     var headline: String {
+        if conflictingAudio { return String(localized: "Original and enhanced audio disagree. Listen and choose a name.") }
         if suggestedNoise { return String(localized: "Possible background noise") }
         if kind == .insufficient { return String(localized: "Short, overlapping or unavailable audio") }
         if candidates.isEmpty { return String(localized: "No close reference. Listen to check for a new speaker.") }

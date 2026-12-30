@@ -129,7 +129,7 @@ extension Workspace {
         var updated = contacts
         if !rows.isEmpty {
             let batch = try await EnrollmentBatch.prepare(rows, note: draft, voices: voices, vault: vault,
-                                                        enhanced: enhanced, saveReference: false, dual: true)
+                                                        enhanced: false, saveReference: false, dual: true)
             var added: [String: UUID] = [:]
             for entry in batch.entries {
                 var owner = entry.contact
@@ -171,7 +171,7 @@ extension Workspace {
         if selectedID == original.id { speakerGroup = .voices }
         knownVoices = updated
         meetingVoiceCache = nil
-        pendingRecognition[original.id] = (result, enhanced)
+        pendingRecognition[original.id] = (result, false)
     }
 
     func presentRecognition(_ id: UUID) {

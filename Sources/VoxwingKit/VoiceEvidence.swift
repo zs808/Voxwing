@@ -32,6 +32,11 @@ extension Meeting {
 }
 
 extension KnownVoice {
+    /// Measured recording conditions, not a claim about the room or device.
+    public enum RecordingCondition: String, Codable, Sendable, CaseIterable {
+        case balanced, quiet, background, tail, clipped, unusable
+    }
+
     /// Keep the pre-enrollment assessment. Comparing a saved clip against
     /// itself later would count it as a duplicate.
     public struct ClipRank: Codable, Equatable, Sendable {
@@ -58,6 +63,7 @@ extension KnownVoice {
         public var primary: [Float]?
         public var verifier: [Float]?
         public var rating: ClipRank?
+        public var condition: RecordingCondition?
 
         public init(source: UUID, line: UUID, track: AudioTrack, start: Double, seconds: Double, enhanced: Bool) {
             self.source = source

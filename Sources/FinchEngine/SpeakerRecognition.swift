@@ -49,6 +49,7 @@ public struct SpeakerRecognition: Sendable {
         public let quality: Int
         public let candidates: [Candidate]
         public var suggestedNoise = false
+        public fileprivate(set) var conflictingAudio = false
         public fileprivate(set) var unsupportedCandidates = Set<String>()
         public func canSample(_ identity: Identity) -> Bool {
             quality >= 60 && !unsupportedCandidates.contains(identity.id)
@@ -99,6 +100,8 @@ public struct SpeakerRecognition: Sendable {
         let vector: Pair
         let quality: Int
         let strong: Bool
+        var verification: Pair?
+        var requiresVerification = false
         var length: Double { clip.range.upperBound - clip.range.lowerBound }
     }
 
@@ -107,35 +110,73 @@ public struct SpeakerRecognition: Sendable {
         var local: [String: [(UUID, Pair)]] = [:]
         var identities: [String: Identity] = [:]
         var overlaps: [UUID: Set<UUID>] = [:]
+        var sourceIDs: [UUID: UUID] = [:]
 
         struct Ranking {
             let winner: String?
             let scores: [Candidate]
+            var conflict = false
+            var corroborated = false
+            var splitLeaders = false
         }
 
-        func rank(_ item: Reading) -> Ranking {
+        func rank(_ item: Reading, cache shared: Separation.Cache = .init()) -> Ranking {
             var all = directory
+            var sources: [String: Set<UUID>] = [:]
+            var recordings: [String: [UUID: [Pair]]] = [:]
+            var filtered = false
             for (id, entries) in local {
                 let others = entries.filter {
                     $0.0 != item.clip.id && overlaps[$0.0]?.contains(item.clip.id) != true
-                }.map(\.1)
-                if !others.isEmpty { all[id, default: []].append(contentsOf: others) }
-            }
-            let decision = MeetingVoiceIndex.decision(item.vector, bank: all, duration: item.length,
-                                                       shortTurn: item.strong)
-            if let winner = decision.winner { return Ranking(winner: winner, scores: []) }
-            // No per-turn shortlist. Keep below-threshold evidence in the group mean.
-            let scores = all.compactMap { id, samples -> Candidate? in
-                func score(_ select: (Pair) -> [Float]) -> Float? {
-                    let top = samples.compactMap { VoiceQuality.cosine(select($0), select(item.vector)) }
-                        .sorted(by: >).prefix(3)
-                    return top.isEmpty ? nil : top.reduce(0, +) / Float(top.count)
                 }
-                guard let a = score({ $0.first }), let b = score({ $0.second }),
-                      let identity = identities[id] else { return nil }
-                return Candidate(person: identity, primary: a, verifier: b)
+                if others.count != entries.count { filtered = true }
+                for (line, pair) in others {
+                    guard let source = sourceIDs[line] else { continue }
+                    sources[id, default: []].insert(source)
+                    recordings[id, default: [:]][source, default: []].append(pair)
+                }
+                if !others.isEmpty { all[id, default: []].append(contentsOf: others.map(\.1)) }
             }
-            return Ranking(winner: nil, scores: scores)
+            let cache = filtered ? Separation.Cache() : shared
+            func winner(_ pair: Pair) -> String? {
+                Separation.winner(pair, bank: all, duration: item.length, strong: item.strong, sources: sources, cache: cache)
+            }
+            let raw = winner(item.vector)
+            var conflict = false
+            var split = false
+            if let checked = item.verification {
+                let second = winner(checked)
+                if let raw, raw == second { return Ranking(winner: raw, scores: []) }
+                if !item.strong, item.length >= 2.5, item.quality >= 60,
+                   let id = Separation.corroborated(item.vector, checked, bank: all, recordings: recordings, cache: cache) {
+                    return Ranking(winner: id, scores: [], corroborated: true)
+                }
+                // A single encoder can disagree even when no joint candidate passes.
+                // Keep conflicting clips out of future enrollment and batch decisions.
+                func leaders(_ query: Pair) -> Set<String> {
+                    let scores = all.compactMapValues { Separation.score(query, $0) }
+                    var ids = Set<String>()
+                    if let best = scores.values.map(\.a).max(), best >= 0.45 {
+                        ids.formUnion(scores.filter { $0.value.a == best }.keys)
+                    }
+                    if let best = scores.values.map(\.b).max(), best >= 0.40 {
+                        ids.formUnion(scores.filter { $0.value.b == best }.keys)
+                    }
+                    return ids
+                }
+                let first = leaders(item.vector), other = leaders(checked)
+                split = first.count > 1 || other.count > 1
+                conflict = !first.isEmpty && !other.isEmpty && first.isDisjoint(with: other)
+                    || (raw != nil && other.count > 1) || (second != nil && first.count > 1)
+            } else if !item.requiresVerification, let raw {
+                return Ranking(winner: raw, scores: [])
+            }
+            // Keep raw scores for human review. Never select the higher of two paths.
+            let scores = all.compactMap { id, samples -> Candidate? in
+                guard let hit = Separation.score(item.vector, samples), let identity = identities[id] else { return nil }
+                return Candidate(person: identity, primary: hit.a, verifier: hit.b)
+            }
+            return Ranking(winner: nil, scores: scores, conflict: conflict, splitLeaders: split)
         }
     }
 
@@ -223,8 +264,11 @@ public struct SpeakerRecognition: Sendable {
         clean.prepareRecognition(directory: directory, personal: personal)
         let roster = clean.matchingContacts(directory)
         let profiles = try TurnReview.profiles(roster, primary: primary, verifier: verifier)
+        var origins = timelines
+        if let edit = clean.recordingEdit { origins[clean.id] = edit }
         var bank = Bank()
         var indexed = Set<UUID>()
+        var usable = Set<String>()
         for profile in profiles {
             guard let person = roster.first(where: { $0.id == profile.id }) else { continue }
             let key = profile.id.uuidString
@@ -234,23 +278,24 @@ public struct SpeakerRecognition: Sendable {
                 let pair = Pair(first: vectors.0, second: vectors.1)
                 let record = evidence.indices.contains(i) ? evidence[i] : person.referenceSample.flatMap { person.evidence?[$0] }
                 if let record {
+                    indexed.insert(record.line)
+                    guard record.condition != .clipped, record.condition != .unusable else { continue }
                     let overlap = VoiceRegrouping.overlappingLines(clean, evidence: [record], timelines: timelines)
                     bank.overlaps[record.line, default: []].formUnion(overlap)
-                    indexed.insert(record.line)
+                    bank.sourceIDs[record.line] = Separation.originalSource(record, timelines: origins)
                     bank.local[key, default: []].append((record.line, pair))
                 } else { bank.directory[key, default: []].append(pair) }
+                usable.insert(key)
             }
         }
         let lines = Dictionary(clean.utterances.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var readers: [URL: TurnAudio] = [:]
-        func extract(_ clip: VoiceAudit.Clip) throws -> (Pair, [Float])? {
+        func samples(_ clip: VoiceAudit.Clip, enhanced: Bool) throws -> [Float]? {
             guard let location = VoiceAudit.location(source, clip: clip) else { return nil }
             let url = vault.audio(clip.track, for: location.id, enhanced: enhanced)
             if readers[url] == nil { readers[url] = try TurnAudio(url) }
-            guard let reader = readers[url],
-                  let audio = try VoiceAudit.completeSamples(clip, reader: reader, shift: location.shift),
-                  let a = primary.embedding(audio), let b = verifier.embedding(audio) else { return nil }
-            return (Pair(first: a, second: b), audio)
+            guard let reader = readers[url] else { return nil }
+            return try VoiceAudit.completeSamples(clip, reader: reader, shift: location.shift)
         }
         for line in clean.utterances {
             try Task.checkCancellation()
@@ -265,10 +310,14 @@ public struct SpeakerRecognition: Sendable {
             }
             let lo = line.start + ref.offsets.lowerBound, hi = line.start + ref.offsets.upperBound
             guard lo >= line.start, hi <= line.end + 0.001, hi - lo >= 1.5, hi - lo <= 10.001,
-                  let (pair, _) = try extract(.init(line: line, range: lo..<hi)) else { continue }
+                  let audio = try samples(.init(line: line, range: lo..<hi), enhanced: false),
+                  VoiceSignal(audio).reliable,
+                  let a = primary.embedding(audio), let b = verifier.embedding(audio) else { continue }
+            let pair = Pair(first: a, second: b)
             let evidence = KnownVoice.Evidence(source: clean.id, line: line.id, track: line.track, start: lo,
-                                               seconds: hi - lo, enhanced: enhanced)
+                                               seconds: hi - lo, enhanced: false)
             bank.overlaps[line.id] = VoiceRegrouping.overlappingLines(clean, evidence: [evidence], timelines: timelines)
+            bank.sourceIDs[line.id] = Separation.originalSource(evidence, timelines: origins)
             bank.identities[owner.id] = owner
             bank.local[owner.id, default: []].append((line.id, pair))
         }
@@ -282,19 +331,23 @@ public struct SpeakerRecognition: Sendable {
             }
             guard let line = lines[window.id] else { continue }
             let length = window.range.upperBound - window.range.lowerBound
-            let clean = length >= 2.5 ? try VoiceAudit.crop(window, in: source, vault: vault, enhanced: enhanced,
+            let clean = length >= 2.5 ? try VoiceAudit.crop(window, in: source, vault: vault, enhanced: false,
                                                           readers: &readers, detector: detector) : nil
             let clip = clean ?? window
-            guard let (pair, pcm) = try extract(clip) else { continue }
+            guard let pcm = try samples(clip, enhanced: false) else { continue }
+            let alternate = enhanced ? try? samples(clip, enhanced: true) : nil
+            guard let probe = try Probe.extract(pcm, alternate: alternate, primary: primary, verifier: verifier) else { continue }
             let rating = VoiceQuality.rank(pcm, embedding: nil, contact: nil, directory: [], source: source.id, line: line.id)
             let suitable = !line.overlap && clean != nil && !rating.issue && clip.range.upperBound - clip.range.lowerBound >= 3
-            readings.append(Reading(clip: clip, vector: pair, quality: suitable ? rating.score : 0,
-                                    strong: line.requiresStrongVoiceMatch || clean == nil || line.unsuitableVoice))
+            readings.append(Reading(clip: clip, vector: probe.original,
+                                    quality: suitable && probe.enhanced != nil ? rating.score : 0,
+                                    strong: line.requiresStrongVoiceMatch || clean == nil || line.unsuitableVoice,
+                                    verification: probe.enhanced, requiresVerification: true))
         }
         try Task.checkCancellation()
         await progress(.organizing)
         let resolved = try resolve(clean, readings: readings, bank: bank, personal: personal,
-                                         answers: answers, missing: roster.count - profiles.count)
+                                         answers: answers, missing: roster.count - usable.count)
         let note = resolved.0
         var report = resolved.1
         report.scope = selection
@@ -331,7 +384,7 @@ public struct SpeakerRecognition: Sendable {
         var brief: [Reading] = []
         for line in clean.utterances {
             guard !line.overlap, answers[line.id] == nil, let item = byID[line.id] else { continue }
-            if line.requiresStrongVoiceMatch || item.length < 1.5 {
+            if line.requiresStrongVoiceMatch || item.length < 1.5 || (item.requiresVerification && item.verification == nil) {
                 brief.append(item)
             } else {
                 eligible.append(item)
@@ -339,9 +392,10 @@ public struct SpeakerRecognition: Sendable {
         }
         let acoustic = try groups(eligible)
         var rankings: [UUID: Bank.Ranking] = [:]
+        let cache = Separation.Cache()
         for item in eligible + brief {
             try Task.checkCancellation()
-            rankings[item.clip.id] = bank.rank(item)
+            rankings[item.clip.id] = bank.rank(item, cache: cache)
         }
         let groupable = Set(eligible.map { $0.clip.id })
         var targets: [UUID: String] = [:]
@@ -385,7 +439,14 @@ public struct SpeakerRecognition: Sendable {
         var clustered: [Prompt] = []
         for group in acoustic {
             try Task.checkCancellation()
-            var pending = group.filter { !assigned.contains($0.clip.id) }
+            var pending: [Reading] = []
+            for item in group where !assigned.contains(item.clip.id) {
+                if rankings[item.clip.id]?.conflict == true {
+                    var conflict = Prompt(clips: [item.clip], quality: -1, candidates: [])
+                    conflict.conflictingAudio = true
+                    clustered.append(conflict)
+                } else { pending.append(item) }
+            }
             guard !pending.isEmpty else { continue }
             let candidates = shortlist(pending.map { rankings[$0.clip.id]?.scores ?? [] })
             func supports(_ item: Reading, _ candidate: Candidate) -> Bool {
@@ -396,7 +457,8 @@ public struct SpeakerRecognition: Sendable {
                 pending.swapAt(0, i)
             }
             let anchor = pending[0]
-            var prompt = Prompt(clips: pending.map(\.clip), quality: anchor.quality, candidates: candidates)
+            let quality = rankings[anchor.clip.id]?.splitLeaders == true ? 0 : anchor.quality
+            var prompt = Prompt(clips: pending.map(\.clip), quality: quality, candidates: candidates)
             prompt.unsupportedCandidates = Set(candidates.filter { !supports(anchor, $0) }.map(\.id))
             clustered.append(prompt)
         }

@@ -147,6 +147,7 @@ struct AudioProcessingSettings: View {
                 source(String(localized: "Playback source"), $app.preferences.workflow.playbackEnhanced)
                 source(String(localized: "Transcription source"), $app.preferences.workflow.transcriptionEnhanced)
                 source(String(localized: "Voice comparison source"), $app.preferences.workflow.voicesEnhanced)
+                Hint(String(localized: "Identification checks the original against an adaptive copy. Choosing enhanced audio prefers an existing enhanced track for the second check."))
                 Hint(String(localized: "Enhanced audio falls back to the original when no enhanced track exists."))
                 Picker(String(localized: "Audio quality"), selection: $app.preferences.compressionKbps) {
                     Text(String(localized: "Compact · 24 kbps")).tag(24)

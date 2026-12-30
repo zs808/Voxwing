@@ -58,6 +58,18 @@ extension EnrollmentClip {
         return result
     }
 
+    @concurrent public static func condition(_ item: KnownVoice.Evidence, note: Meeting,
+                                               vault: NotebookVault) async -> KnownVoice.RecordingCondition? {
+        guard !Task.isCancelled, note.id == item.source, note.tracks.contains(item.track),
+              item.start.isFinite, item.start >= 0, (0.8...12).contains(item.seconds) else { return nil }
+        let clip = Self(id: item.line, speaker: "", track: item.track,
+                        range: item.start..<(item.start + item.seconds), text: "")
+        guard let (url, range) = clip.excerpt(note, vault: vault, enhanced: item.enhanced),
+              let pcm = try? TurnAudio(url).read(range, filling: true),
+              abs(Double(pcm.count) - item.seconds * 16_000) <= 320 else { return nil }
+        return VoiceSignal(pcm).condition
+    }
+
     @concurrent public static func rating(_ item: KnownVoice.Evidence, note: Meeting, vault: NotebookVault,
                                          person: KnownVoice, directory: [KnownVoice]) async -> VoiceQuality.Rank? {
         if let rating = item.rating { return rating }
@@ -91,6 +103,7 @@ extension EnrollmentClip {
             if let (url, range) = clip.excerpt(note, vault: vault, enhanced: enhanced), let primary, let verifier {
                 if readers[url] == nil { readers[url] = try TurnAudio(url) }
                 let pcm = try readers[url]?.read(range) ?? []
+                item.condition = VoiceSignal(pcm).condition
                 item.primary = primary.embedding(pcm)
                 item.verifier = verifier.embedding(pcm)
                 if item.rating == nil, !pcm.isEmpty {
