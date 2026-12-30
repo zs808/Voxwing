@@ -126,11 +126,9 @@ struct VoiceAuditSheet: View {
         let text = session.source.utterances.first(where: { $0.id == row.id })?.text ?? ""
         Text(text).lineLimit(3).frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
             .textSelection(.enabled).help(text)
-        HStack {
-            choice(.keep, String(localized: "Same speaker"), row.id)
-            ForEach([Utterance.VoiceIssue.different, .overlap, .exchange, .unclear], id: \.rawValue) { issue in
-                choice(.flag(issue), issue.title, row.id)
-            }
+        ViewThatFits(in: .horizontal) {
+            reviewChoices(row.id, compact: false)
+            reviewChoices(row.id, compact: true)
         }
         HStack {
             if let other = row.alternate {
@@ -142,10 +140,19 @@ struct VoiceAuditSheet: View {
         }
     }
 
-    private func choice(_ value: VoiceAudit.Decision, _ title: String, _ id: UUID) -> some View {
+    private func reviewChoices(_ id: UUID, compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 6) {
+            choice(.keep, String(localized: "Same speaker"), id, compact: compact)
+            ForEach([Utterance.VoiceIssue.different, .overlap, .exchange, .unclear], id: \.rawValue) { issue in
+                choice(.flag(issue), issue.title, id, compact: compact)
+            }
+        }
+    }
+
+    private func choice(_ value: VoiceAudit.Decision, _ title: String, _ id: UUID, compact: Bool = false) -> some View {
         Toggle(isOn: Binding(get: { decisions[id] == value }, set: { decisions[id] = $0 ? value : nil })) {
-            Text(title).lineLimit(1).truncationMode(.middle).help(title)
-        }.toggleStyle(.button).tint(.accentColor)
+            Text(title).lineLimit(1).truncationMode(.middle)
+        }.toggleStyle(ReviewChoiceStyle(compact: compact)).help(title)
     }
 
     private func clip(_ clip: VoiceAudit.Clip, _ letter: String, _ title: String, highlight: Bool = false) -> some View {
@@ -168,5 +175,32 @@ struct VoiceAuditSheet: View {
                             in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(name)
+    }
+}
+
+private struct ReviewChoiceStyle: ToggleStyle {
+    let compact: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let selected = configuration.isOn
+        let dark = scheme == .dark
+        let fill = dark ? Color(red: 0.22, green: 0.81, blue: 0.99) : Color(red: 0, green: 0.40, blue: 0.59)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: compact ? 3 : 5) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 15).accessibilityHidden(true)
+                configuration.label.font((compact ? Font.caption : .callout).weight(.semibold))
+            }
+            .foregroundStyle(selected ? (dark ? Color.black : Color.white) : Color.primary)
+            .padding(.horizontal, compact ? 5 : 9).frame(height: 30)
+            .background(selected ? fill : Color.primary.opacity(0.07), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(selected ? 0 : 0.14)))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
