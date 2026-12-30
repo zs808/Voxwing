@@ -53,8 +53,18 @@ struct VoiceDirectory: View {
     @State private var status = ""
     private var preview: VoiceReferencePlayer { app.referencePlayer }
 
+    @State private var needsWorkOnly = false
+
+    private func needsWork(_ person: KnownVoice) -> Bool {
+        guard let info = coverage[person.id] else { return false }
+        return info.needsReview || info.confirmed == 0 || info.distinct < 3 || info.meetings < 2 || info.score < 80
+    }
+
     private var people: [KnownVoice] {
-        app.knownVoices.filter { filter.trimmed.isEmpty || $0.displayName.localizedStandardContains(filter.trimmed) }
+        app.knownVoices.filter {
+            (!needsWorkOnly || needsWork($0)) &&
+            (filter.trimmed.isEmpty || $0.displayName.localizedStandardContains(filter.trimmed))
+        }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
@@ -88,6 +98,7 @@ struct VoiceDirectory: View {
         }
         .onDisappear { preview.stop(); filling?.cancel() }
         .onChange(of: app.screenLocked) { if app.screenLocked { filling?.cancel() } }
+        .onChange(of: needsWorkOnly) { _, _ in preview.stop() }
         .onChange(of: filter) { _, _ in preview.stop() }
         .onChange(of: app.knownVoices) { _, _ in preview.stop() }
         .sheet(item: $editing) { person in
@@ -120,12 +131,26 @@ struct VoiceDirectory: View {
         if app.knownVoices.isEmpty {
             Hint(String(localized: "There are no saved voices on this Mac."))
         } else {
-            Hint(String(localized: "Set one contact as yourself. Assigned to me uses saved voice matches and confirmed names, including in past meetings."))
-            TextField(String(localized: "Search by name or department"), text: $filter)
-            ForEach(people) { person in
+            let pending = app.knownVoices.filter { needsWork($0) }.count
+            let visible = people
+            HStack(spacing: 12) {
+                Picker(String(localized: "Voice contacts"), selection: $needsWorkOnly) {
+                    Text(String(format: String(localized: "All contacts (%@)"), app.knownVoices.count.formatted())).tag(false)
+                    Text(String(format: String(localized: "Needs attention (%@)"), pending.formatted())).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                TextField(String(localized: "Search by name or department"), text: $filter)
+                    .textFieldStyle(.roundedBorder)
+            }
+            if visible.isEmpty {
+                Hint(needsWorkOnly && filter.trimmed.isEmpty ? String(localized: "No voices need attention.") :
+                    String(localized: "No matching contacts."))
+            }
+            ForEach(visible) { person in
                 let selected = app.personalVoice?.id == person.id
                 HStack {
-                    Image(systemName: selected ? "person.crop.circle.badge.checkmark" : "person.wave.2").foregroundStyle(.tint)
+                    Image(systemName: selected ? "person.crop.circle.badge.checkmark" : "person.wave.2")
+                        .foregroundStyle(.tint).frame(width: 34, height: 34)
+                        .background(Color.accentColor.opacity(0.10), in: .circle)
                     VStack(alignment: .leading) {
                         HStack(spacing: 8) {
                             Text(person.displayName).fontWeight(.medium).lineLimit(2)
@@ -134,15 +159,10 @@ struct VoiceDirectory: View {
                                     .padding(.horizontal, 6).padding(.vertical, 2)
                                     .background(Color.accentColor.opacity(0.12), in: .capsule)
                             }
-                            Button(selected ? String(localized: "Unset") : String(localized: "Set as me")) {
-                                do { try app.setPersonalVoice(selected ? nil : person.id) }
-                                catch { app.report(error) }
-                            }.buttonStyle(.borderless).font(.caption).fixedSize()
-                                .disabled(app.demo || app.voiceStorageError || app.screenLocked)
                         }
                         if let info = coverage[person.id] {
-                            Text(String(format: String(localized: "Coverage %@/100"), "\(info.score)") + " · " + info.advice)
-                                .font(.caption).foregroundStyle(info.needsReview ? Color.orange : Color.secondary)
+                            Text(info.advice).font(.callout)
+                                .foregroundStyle(info.needsReview ? Color.orange : Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         HStack {
@@ -158,7 +178,15 @@ struct VoiceDirectory: View {
                             }
                         }.font(.caption).foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
+                    if let info = coverage[person.id] {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(String(format: String(localized: "Coverage %@/100"), info.score.formatted()))
+                                .font(.caption.monospacedDigit())
+                            ProgressView(value: Double(info.score), total: 100)
+                                .tint(info.needsReview ? Color.orange : Color.accentColor)
+                        }.frame(width: 110).help(String(localized: "Coverage measures sample variety and consistency, not identification accuracy."))
+                    }
                     if person.referenceMP3 != nil {
                         let playing = preview.contactID == person.id
                         Button(playing ? String(localized: "Stop") : String(localized: "Listen"),
@@ -181,18 +209,29 @@ struct VoiceDirectory: View {
                         .disabled(filling != nil || app.demo || app.voiceStorageError || AudioCompression.lame == nil)
                     }
                     Button(String(localized: "Samples…")) { preview.stop(); managing = person }
-                    Button(String(localized: "Edit…")) { preview.stop(); editing = person }
-                    Button(String(localized: "Forget…"), role: .destructive) {
-                        preview.stop()
-                        app.confirmation = .voice(person.id)
-                    }
-                }
+                    Menu {
+                            Button(selected ? String(localized: "Unset") : String(localized: "Set as me")) {
+                                do { try app.setPersonalVoice(selected ? nil : person.id) }
+                                catch { app.report(error) }
+                            }
+                                .disabled(app.demo || app.voiceStorageError || app.screenLocked)
+                        Button(String(localized: "Edit…")) { preview.stop(); editing = person }
+                        Divider()
+                        Button(String(localized: "Forget…"), role: .destructive) {
+                            preview.stop()
+                            app.confirmation = .voice(person.id)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").font(.title3)
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel(person.displayName)
+                }.padding(.vertical, 4)
             }
             if app.knownVoices.contains(where: { $0.referenceMP3 == nil }) {
                 Hint(String(localized: "Use the original recording to fill gaps. Existing references stay unchanged. Private recordings are skipped."))
             }
         }
-        Hint(String(localized: "After editing voices, use More → Refresh from voice contacts. Your recording, transcript and confirmed names are kept."))
+        Hint(String(localized: "After updating contacts, choose Identify speakers in a meeting. Switch versions beside the title."))
     }
 
     private func fill(_ people: [KnownVoice]) {
@@ -429,44 +468,6 @@ extension Workspace {
         }
     }
 
-    func rematchVoices(_ id: UUID) {
-        guard let note = meeting(id), let vault, !demo, !screenLocked, note.state != .recording,
-              installed.contains(.speakers), preferences.matchVoices, !knownVoices.isEmpty else { return }
-        guard !note.matchingContacts(knownVoices).isEmpty else {
-            notify(String(localized: "Choose participants with saved voices first."))
-            return
-        }
-        let contacts = knownVoices
-        run(id, String(localized: "Matching saved voices locally")) { [self] in
-            let dual = preferences.voiceReview && installed.contains(.turnReview)
-            let result = try await FileTranscriber(voices: voices).reviewVoices(note, vault: vault, contacts: contacts,
-                enhanced: preferences.workflow.voicesEnhanced, dual: dual, refreshing: true,
-                backend: preferences.voiceBackend, progress: progress(id))
-            try Task.checkCancellation()
-            guard !screenLocked, preferences.matchVoices, installed.contains(.speakers),
-                  contacts == knownVoices, let current = meeting(id), current.speakers == note.speakers,
-                  current.utterances == note.utterances, current.tracks == note.tracks,
-                  current.recordingEdit == note.recordingEdit, current.voiceContactIDs == note.voiceContactIDs,
-                  current.voiceChecks == note.voiceChecks, dual == (preferences.voiceReview && installed.contains(.turnReview))
-            else { throw WorkflowError.edited }
-            let merged = try saveVoiceMatches(current, speakers: result.speakers, checks: result.checks, automatic: false,
-                                              resolved: result.resolvedChecks, verifiedShorts: result.verifiedShorts)
-            try await classifyBackgroundNoise(id, settings: preferences)
-            let pendingCount = meeting(id)?.pendingVoiceChecks().count ?? 0
-            if merged > 0 {
-                notifyVoiceConsolidation(merged)
-            } else if dual && result.profiles < 2 {
-                notify(String(localized: "Refreshed locally. Confirm samples for two participants to review individual turns."))
-            } else if dual && result.profiles < note.matchingContacts(contacts).count {
-                notify(String(format: String(localized: "%@ voices available for review · %@ turns to check"),
-                              "\(result.profiles)", "\(pendingCount)"))
-            } else {
-                notify(String(format: String(localized: "Refreshed · %@ name suggestions · %@ turns to review"),
-                              "\(result.count)", "\(pendingCount)"))
-            }
-        }
-    }
-
     /// Explicit refresh saves the state from before matching. An automatic
     /// workflow may already have saved a hand-edited transcript for undo.
     func saveVoiceMatches(_ source: Meeting, speakers: [Speaker], checks: [VoiceCheck],
@@ -509,20 +510,5 @@ extension Workspace {
             guard !dirty.contains(source.id) else { throw WorkflowError.unsaved }
         }
         return merges.count
-    }
-
-    func consolidateExistingVoices(_ id: UUID) {
-        guard !demo, !screenLocked, !voiceStorageError, busy[id] == nil,
-              let source = meeting(id), source.state != .recording else { return }
-        do {
-            let count = try saveVoiceMatches(source, speakers: source.speakers, checks: source.voiceChecks ?? [],
-                                             automatic: false, includeLegacy: true)
-            if count > 0 { notifyVoiceConsolidation(count) }
-            else { notify(String(localized: "No unambiguous voice matches to merge. Check namesakes and disputed turns.")) }
-        } catch { report(error) }
-    }
-
-    private func notifyVoiceConsolidation(_ count: Int) {
-        notify(String(format: String(localized: "Merged %@ duplicate speaker IDs. Undo in transcript."), count.formatted()))
     }
 }

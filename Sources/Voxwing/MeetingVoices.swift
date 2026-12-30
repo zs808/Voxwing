@@ -26,6 +26,10 @@ extension Workspace {
             if meetingVoiceCache?.meetingID == id { meetingVoiceCache = nil }
             return
         }
+        if installed.contains(.speakers) {
+            startRecognition(source)
+            return
+        }
         let index: MeetingVoiceIndex
         if let cached = meetingVoiceCache, cached.meetingID == id, cached.backend == backend {
             index = cached

@@ -53,11 +53,12 @@ struct SettingsPanel: View {
                             stage = .after
                             page = .workflow
                         }
-                    case .workflow: WorkflowSettings(app: app, stage: stage, page: $page)
+                    case .workflow:
+                        if stage == .library { VoiceSettings(app: app) }
+                        else { WorkflowSettings(app: app, stage: $stage, page: $page) }
                     case .models: SpeechSettingsPage(app: app)
                     case .intelligence: ProviderSettings(app: app)
                     case .privacy: PrivacySettings(app: app)
-                    case .voices: VoiceSettings(app: app)
                     case .agents: AgentSettings(app: app)
                     case .about: AboutView(app: app)
                     }
@@ -160,7 +161,7 @@ private struct RecordingSettings: View {
                                 Text(app.preferences.automaticCloudEnabled ? app.preferences.automaticEngine.title : WorkflowEngine.device.title)
                                 Image(systemName: "chevron.right").font(.caption)
                             }
-                        }.buttonStyle(.link).help(String(localized: "Workflow"))
+                        }.buttonStyle(.link).help(String(localized: "Voice recognition"))
                     }
                     Hint(String(localized: "Requires an authorized microphone and captures the app’s entire audio output, including other browser tabs."))
                 }
@@ -251,29 +252,40 @@ private struct VoiceSettings: View {
     @Bindable var app: Workspace
     @State private var accelerationReady = false
     var body: some View {
+        let ready = app.installed.contains(.turnReview) && app.installed.contains(.speakers)
         Section {
-            Toggle(String(localized: "Suggest names from saved voices"), isOn: $app.preferences.matchVoices)
-            Hint(String(localized: "Add voices from a meeting with named speakers. Matches appear as suggestions until you confirm them."))
-            if app.installed.contains(.turnReview) {
-                Toggle(String(localized: "Review individual turns locally"), isOn: $app.preferences.voiceReview)
-                    .disabled(!app.preferences.matchVoices)
-                    .task { accelerationReady = TurnBackend.accelerationInstalled }
-                if accelerationReady {
-                    VoiceBackendPicker(backend: $app.preferences.voiceBackend)
+            Toggle(String(localized: "Automatically match voices"), isOn: $app.preferences.matchVoices)
+                .toggleStyle(.switch)
+            Hint(String(localized: "Automatic matching follows the recording and import tabs. Identify speakers checks every turn against voice contacts and this meeting’s samples, even for named speakers."))
+            if !ready {
+                if app.installing != nil {
+                    ProgressView(value: app.installProgress)
+                } else if !app.installed.contains(.speakers) {
+                    Button(String(localized: "Install speaker recognition")) { app.install(.speakers) }
+                        .disabled(app.demo)
                 } else {
-                    Hint(String(localized: "Using the original CPU engine. The optional Core ML models are not installed."))
+                    Button(String(localized: "Download CAM++ and ERes2NetV2 (100 MB)")) { app.install(.turnReview) }
+                        .disabled(app.demo)
                 }
-            } else if app.installing == VoiceModel.turnReview.rawValue {
-                ProgressView(value: app.installProgress)
-            } else {
-                Button(String(localized: "Download CAM++ and ERes2NetV2 (100 MB)")) { app.install(.turnReview) }
-                    .disabled(app.installing != nil || app.demo)
             }
-            Hint(String(localized: "After transcription, CAM++ checks each turn. ERes2NetV2 verifies conflicts. Review suggestions before making changes."))
-            Toggle(String(localized: "Learn from confirmed speakers on this Mac"), isOn: $app.preferences.learnVoices)
-                .disabled(!app.preferences.matchVoices)
-            Hint(String(localized: "Choose to learn the preview when confirming a name. Up to six learned voiceprints per contact stay on this Mac."))
-            if !app.installed.contains(.speakers) { Hint(String(localized: "Install speaker recognition in Settings first.")) }
+            DisclosureGroup {
+                Toggle(String(localized: "Learn from confirmed speakers on this Mac"), isOn: $app.preferences.learnVoices)
+                    .disabled(!app.preferences.matchVoices)
+                Hint(String(localized: "Choose to learn the preview when confirming a name. Up to six learned voiceprints per contact stay on this Mac."))
+                if app.installed.contains(.turnReview) {
+                    if !app.installed.contains(.speakers) {
+                        Toggle(String(localized: "Review individual turns locally"), isOn: $app.preferences.voiceReview)
+                            .disabled(!app.preferences.matchVoices)
+                    }
+                    if accelerationReady {
+                        VoiceBackendPicker(backend: $app.preferences.voiceBackend)
+                    } else {
+                        Hint(String(localized: "Using the original CPU engine. The optional Core ML models are not installed."))
+                    }
+                }
+            } label: {
+                Label(String(localized: "Learning and acceleration"), systemImage: "slider.horizontal.3")
+            }.task(id: ready) { accelerationReady = TurnBackend.accelerationInstalled }
         }
         VoiceDirectory(app: app)
     }

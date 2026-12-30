@@ -11,11 +11,18 @@ struct RecordingWorkflow: Equatable {
     let summarize: Bool
     let replace: Bool
     let automatic: Bool
+    let identification: Bool
 
-    init(_ note: Meeting, settings source: Preferences, automatic: Bool = false,
+    init(_ note: Meeting, settings source: Preferences, automatic: Bool = false, identification: Bool = false,
          merge: (hasText: Bool, missing: Bool, local: Bool, candidates: Int)? = nil) {
         self.automatic = automatic
+        self.identification = identification
         var flow = source.workflow.file(for: note)
+        if identification {
+            flow.summarize = false
+            flow.merge = .off
+            flow.separate = true
+        }
         let imported = note.origin == .imported
         let hasTextSteps = flow.transcribe != .off || (!imported && source.liveCaptions)
         // Never use an old provider or voice options hidden by the transcription switch.
@@ -99,7 +106,7 @@ extension Workspace {
     func runWorkflow(_ note: Meeting, job: RecordingWorkflow) {
         let id = note.id
         guard !screenLocked, !demo, session?.id != id, note.state != .recording, !note.tracks.isEmpty else { return }
-        guard meeting(id) == note, job == RecordingWorkflow(note, settings: preferences) else {
+        guard meeting(id) == note, job == RecordingWorkflow(note, settings: preferences, identification: job.identification) else {
             report(WorkflowError.edited)
             return
         }
@@ -187,12 +194,13 @@ extension Workspace {
             try await alignWorkflowSpeakers(note, job: job, comparisonEngine: nil)
         }
         guard !dirty.contains(id) else { throw WorkflowError.unsaved }
-        if matching { try await matchRemainingVoices(id, settings: options) }
-        try await classifyBackgroundNoise(id, settings: options)
+        if job.identification, let latest = meeting(id) {
+            try await recognize(latest, answers: [], show: true)
+        } else { try await finishVoices(id, settings: options) }
         if job.transcribe {
             change(id) { $0.transcriptComplete = $0.warnings.isEmpty && !$0.utterances.isEmpty }
         }
-        if !job.comparisonOnly, try await checkBoundary(id, settings: options, engine: engine) { return }
+        if !job.identification, !job.comparisonOnly, try await checkBoundary(id, settings: options, engine: engine) { return }
         if job.summarize, preferences.workflow.file(for: source).summarize, let prepared = meeting(id) {
             try validateWorkflowSource(prepared)
             busy[id] = String(localized: "Writing recap")

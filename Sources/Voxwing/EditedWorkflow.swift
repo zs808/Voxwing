@@ -23,7 +23,7 @@ extension Workspace {
                 } catch IntelligenceFailure.noContent {
                     try Task.checkCancellation()
                     guard meeting(source.id) == expected else { throw WorkflowError.edited }
-                    change(source.id) { $0.warn(String(localized: "No speech recognized in one segment. You can retry it with Run workflow.")) }
+                    change(source.id) { $0.warn(String(localized: "No speech recognized in one segment. Retry with Identify speakers.")) }
                     guard let updated = meeting(source.id) else { throw WorkflowError.edited }
                     expected = updated
                     continue
@@ -87,10 +87,11 @@ extension Workspace {
         guard !screenLocked, meeting(source.id) == expected, !dirty.contains(source.id) else { throw WorkflowError.edited }
         guard !expected.utterances.isEmpty else { return }
         try await alignWorkflowSpeakers(expected, job: job, comparisonEngine: comparisonEngine)
-        try await matchRemainingVoices(source.id, settings: options)
-        try await classifyBackgroundNoise(source.id, settings: options)
+        if job.identification, let latest = meeting(source.id) {
+            try await recognize(latest, answers: [], show: true)
+        } else { try await finishVoices(source.id, settings: options) }
         try Task.checkCancellation()
-        if !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
+        if !job.identification, !job.comparisonOnly, try await checkBoundary(source.id, settings: options, engine: engine) { return }
         if job.summarize, preferences.workflow.file(for: source).summarize, let current = meeting(source.id) {
             busy[source.id] = String(localized: "Writing recap")
             var choice = AnalysisChoice(options, for: current)

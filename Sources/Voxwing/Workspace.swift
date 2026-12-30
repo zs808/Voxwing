@@ -20,18 +20,17 @@ enum CollectionFilter: String, CaseIterable, Identifiable {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General", recording = "Recording", workflow = "Workflow", models = "Speech", intelligence = "Intelligence"
-    case privacy = "Privacy", voices = "Voices", agents = "Agent access", about = "About"
+    case general = "General", recording = "Recording", workflow = "Voice recognition", models = "Speech", intelligence = "Intelligence"
+    case privacy = "Privacy", agents = "Agent access", about = "About"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .recording: "record.circle"
-        case .workflow: "point.3.connected.trianglepath.dotted"
+        case .workflow: "person.wave.2"
         case .models: "waveform"
         case .intelligence: "sparkles"
         case .privacy: "lock.shield"
-        case .voices: "person.wave.2"
         case .agents: "terminal"
         case .about: "info.circle"
         }
@@ -42,7 +41,7 @@ enum Presentation: Identifiable {
     case organizeLibrary, classifyMeeting(UUID)
     case requestDetails(UUID)
     case joinRecordings([UUID]), splitRecording(UUID, Double?), resume(UUID)
-    case importRecording(URL), mergeSpeakers(UUID), enrollVoices(UUID), regroupVoices(UUID)
+    case importRecording(URL), recognition(UUID), enrollVoices(UUID)
     case capture, settings(SettingsPage), speaker(UUID, String, line: UUID? = nil), editLine(UUID, UUID)
     case recap(UUID), editItem(UUID, UUID?), organize(UUID), importTranscript, transcribe(UUID), editRecap(UUID)
     var id: String { String(describing: self) }
@@ -190,7 +189,8 @@ final class Workspace {
     var voiceStorageError = false
     @ObservationIgnored var meetingVoiceCache: MeetingVoiceIndex?
     var voiceAudit: VoiceAuditSession?
-    var auditing: UUID?
+    var recognition: SpeakerRecognition?
+    @ObservationIgnored var pendingRecognition: [UUID: (SpeakerRecognition, Bool)] = [:]
     var busy: [UUID: String] = [:]
     var voiceComparisonStarted: [UUID: Date] = [:]
     var previews: [UUID: TranscriptPreview] = [:]
@@ -317,6 +317,7 @@ final class Workspace {
             let read = try storage.load()
             vault = storage
             meetings = demo ? Example.library() : read.meetings
+            for i in meetings.indices { meetings[i].discardLegacyUndo() }
             if !demo {
                 do { organization = try storage.loadOrganization(LibraryOrganization.self) ?? LibraryOrganization() }
                 catch {

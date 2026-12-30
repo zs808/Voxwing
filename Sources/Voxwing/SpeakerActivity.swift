@@ -163,14 +163,6 @@ extension Workspace {
         return matches.count
     }
 
-    func scanBackgroundNoise(_ id: UUID) {
-        run(id, String(localized: "Checking for quiet background noise")) { [self] in
-            let count = try await classifyBackgroundNoise(id)
-            notify(count == 0 ? String(localized: "No additional background noise found.")
-                   : String(format: String(localized: "Moved %@ speaker labels to Noise. Listen or restore there."), count.formatted()))
-        }
-    }
-
     func markNoise(_ value: Bool, speakers ids: Set<String>, in note: Meeting) {
         guard !ids.isEmpty, !screenLocked, busy[note.id] == nil, let current = meeting(note.id),
               current.state != .recording, current.speakers == note.speakers, current.utterances == note.utterances

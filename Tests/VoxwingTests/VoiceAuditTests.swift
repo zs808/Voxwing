@@ -23,26 +23,6 @@ import Testing
         return (source, VoiceAudit(checked: 4, eligible: 4, references: 2, conflicts: conflicts, controls: [control]))
     }
 
-    @Test func reviewAdvancesAcrossGroupsAndReturnsToSkippedTurns() {
-        let (_, report) = example()
-        var queue = VoiceAuditQueue(report)
-        let first = report.conflicts[0].id, second = report.conflicts[1].id, last = report.controls[0].id
-        queue.move(1)
-        queue.choose(.assignAlternate, for: second)
-        #expect(queue.rows[queue.index].id == last)
-        queue.choose(.keep, for: second)
-        queue.choose(.assignAlternate, for: last)
-        #expect(queue.decisions == [second: .assignAlternate])
-        queue.choose(.flag(.overlap), for: last)
-        #expect(queue.index == 0)
-        #expect(!queue.complete)
-        queue.choose(.keep, for: first)
-        #expect(queue.complete)
-        queue.move(1)
-        queue.choose(.keep, for: second)
-        #expect(queue.decisions == [first: .keep, second: .keep, last: .flag(.overlap)])
-    }
-
     @Test func flagsDoNotReassignOrTeach() throws {
         let (note, report) = example()
         let line = note.utterances[1]

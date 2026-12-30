@@ -78,43 +78,7 @@ extension Workspace {
     func clearAudit() {
         voiceAudit?.stop()
         voiceAudit = nil
-    }
-
-    func startVoiceAudit(_ note: Meeting) {
-        let id = note.id
-        guard !screenLocked, !demo, session == nil, let vault, auditing == nil, jobs[id] == nil,
-              note.state != .recording, !note.tracks.isEmpty else { return }
-        guard installed.contains(.speakers), installed.contains(.turnReview) else {
-            notify(String(localized: "Install speaker recognition and voice review in Settings → Voices."), icon: "info.circle")
-            return
-        }
-        guard !voiceStorageError else {
-            notify(String(localized: "Voice contacts unavailable. Cannot check protected samples."), icon: "exclamationmark.triangle")
-            return
-        }
-        guard note.speakers.filter({ !$0.isMe && $0.isIndividual && !$0.name.trimmed.isEmpty }).count >= 2 else {
-            notify(String(localized: "Name at least two speakers in this recording first."), icon: "person.2")
-            return
-        }
-        clearAudit()
-        let contacts = knownVoices
-        let timelines = voiceSourceTimelines
-        let enhanced = preferences.workflow.voicesEnhanced
-        let backend = preferences.voiceBackend
-        auditing = id
-        run(id, String(localized: "Checking speaker groups on this Mac")) { [self] in
-            defer { auditing = nil }
-            let report = try await VoiceAudit.run(note, vault: vault, directory: contacts, timelines: timelines,
-                                                  enhanced: enhanced, backend: backend, progress: progress(id))
-            try Task.checkCancellation()
-            guard !screenLocked, meeting(id) == note, knownVoices == contacts,
-                  preferences.voiceBackend == backend, preferences.workflow.voicesEnhanced == enhanced
-            else { throw WorkflowError.edited }
-            voiceAudit = VoiceAuditSession(source: note, report: report, enhanced: enhanced)
-            if selectedID != id || tab != .transcript {
-                notify(String(localized: "Listening review ready in Transcript"))
-            }
-        }
+        recognition = nil
     }
 
     func saveAudit(_ audit: VoiceAuditSession, decisions: [UUID: VoiceAudit.Decision]) throws {

@@ -24,7 +24,7 @@ struct TitlePolicyPicker: View {
 /// One editor, three triggers. Only closed files enter the expensive audio pipeline.
 struct WorkflowSettings: View {
     @Bindable var app: Workspace
-    let stage: WorkflowStage
+    @Binding var stage: WorkflowStage
     @Binding var page: SettingsPage
 
     private var file: Binding<FileWorkflow> {
@@ -36,8 +36,8 @@ struct WorkflowSettings: View {
             liveSettings
         } else {
             if stage == .after { automaticCalls }
-            audioSettings
             processing
+            audioSettings
             recordingEdits
             sharedOptions
         }
@@ -183,27 +183,27 @@ struct WorkflowSettings: View {
             }
             if canProcessText {
                 toggle("person.2", String(localized: "Speaker separation"), file.separate)
-                toggle("speaker.slash", String(localized: "Mark quiet background noise"), file.detectNoise)
-                    .help(String(localized: "Check short, unnamed speakers against the original audio. Restore from Noise."))
-            }
-            if canProcessText && !local {
-                HStack {
-                    row("arrow.triangle.merge", String(localized: "Merge across clips"))
-                    Spacer()
-                    Picker(String(localized: "Merge across clips"), selection: file.merge) {
-                        Text(String(localized: "Off")).tag(WorkflowMerge.off)
-                        Text(String(localized: "Auto")).tag(WorkflowMerge.automatic)
-                        Text(String(localized: "Local voice clustering")).tag(WorkflowMerge.local)
-                        Text(String(localized: "Audio model")).tag(WorkflowMerge.astra)
-                    }.labelsHidden().fixedSize()
-                }.disabled(!value.separate)
-            }
-            if canProcessText {
                 let available = value.separate && app.preferences.matchVoices
-                toggle("person.crop.circle.badge.checkmark", String(localized: "Match saved voices"),
-                       available ? file.match : .constant(false))
-                    .disabled(!available)
-                    .opacity(available ? 1 : 0.6)
+                toggle("person.crop.circle.badge.checkmark", String(localized: "Automatically match voices"),
+                       available ? file.match : .constant(false)).disabled(!available)
+                DisclosureGroup {
+                    toggle("speaker.slash", String(localized: "Mark quiet background noise"), file.detectNoise)
+                        .help(String(localized: "Check short, unnamed speakers against the original audio. Restore from Noise."))
+                    if !local {
+                        HStack {
+                            row("arrow.triangle.merge", String(localized: "Merge across clips"))
+                            Spacer()
+                            Picker(String(localized: "Merge across clips"), selection: file.merge) {
+                                Text(String(localized: "Off")).tag(WorkflowMerge.off)
+                                Text(String(localized: "Auto")).tag(WorkflowMerge.automatic)
+                                Text(String(localized: "Local voice clustering")).tag(WorkflowMerge.local)
+                                Text(String(localized: "Audio model")).tag(WorkflowMerge.astra)
+                            }.labelsHidden().fixedSize()
+                        }.disabled(!value.separate)
+                    }
+                } label: {
+                    row("slider.horizontal.3", String(localized: "Noise and speaker grouping"))
+                }
             }
             if stage == .imported && !enabled {
                 toggle("sparkles", String(localized: "Summarize imported text"), file.summarize)
@@ -229,7 +229,7 @@ struct WorkflowSettings: View {
                 }
                 if canProcessText && value.separate {
                     if !app.preferences.matchVoices {
-                        link(String(localized: "Enable voice matching in Voices"), .voices)
+                        Button(String(localized: "Enable matching in Voice library")) { stage = .library }.buttonStyle(.link)
                     }
                     if local && !app.preferences.speakerSeparation || (local || localClustering) && !app.installed.contains(.speakers) {
                         link(String(localized: "Set up local separation in Speech"), .models)

@@ -390,6 +390,78 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     public var recap = Recap()
     public var previousRecap: Recap?
     public var previousTranscript: TranscriptRevision?
+    public private(set) var versions: [Version]?
+    public private(set) var currentVersion: Int?
+    private var versionDate: Date?
+    private var versionKind: Version.Kind?
+
+    public struct Version: Codable, Equatable, Identifiable, Sendable {
+        public enum Kind: String, Codable, Sendable { case original, transcript, voices, summary, manual }
+        public let id: Int
+        public let date: Date?
+        public let kind: Kind
+        public let count: Int
+        fileprivate let payload: Data
+    }
+
+    private struct Snapshot: Codable {
+        let title: SavedTitle
+        let transcript: TranscriptRevision
+    }
+
+    public mutating func discardLegacyUndo() {
+        previousTranscript = nil
+        previousRecap = nil
+        previousRecapTitle = nil
+    }
+
+    public var currentKind: Version.Kind { versionKind ?? .original }
+    public var versionNumber: Int { currentVersion ?? 1 }
+
+    private func snapshot() throws -> Version {
+        var state = revision
+        state.regroup = .init(checks: voiceChecks, split: splitSuggestion)
+        let value = Snapshot(title: SavedTitle(value: title, wasDefault: defaultTitle, includesNotes: titleIncludesNotes),
+                             transcript: state)
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let data = try encoder.encode(value)
+        return Version(id: versionNumber, date: versionDate, kind: currentKind, count: utterances.count,
+                       payload: try (data as NSData).compressed(using: .lzfse) as Data)
+    }
+
+    /// History stays in the encrypted meeting. Never recursively snapshot history or copy audio.
+    public mutating func beginVersion(_ kind: Version.Kind) throws {
+        let saved = try snapshot()
+        currentVersion = max(versionNumber, versions?.map(\.id).max() ?? 0) + 1
+        versions = (versions ?? []) + [saved]
+        versionDate = Date()
+        versionKind = kind
+    }
+
+    public mutating func selectVersion(_ number: Int) throws {
+        guard var history = versions, let i = history.firstIndex(where: { $0.id == number }) else { return }
+        let item = history.remove(at: i)
+        let data = try (item.payload as NSData).decompressed(using: .lzfse) as Data
+        let state = try PropertyListDecoder().decode(Snapshot.self, from: data)
+        let saved = try snapshot()
+        var old = state.transcript
+        let metadata = old.regroup
+        old.regroup = nil
+        previousTranscript = old
+        restoreTranscript()
+        previousTranscript = nil
+        title = state.title.value
+        defaultTitle = state.title.wasDefault
+        titleIncludesNotes = state.title.includesNotes
+        previousRecapTitle = old.previousRecapTitle
+        voiceChecks = metadata?.checks
+        splitSuggestion = metadata?.split
+        versions = history + [saved]
+        currentVersion = number
+        versionDate = item.date
+        versionKind = item.kind
+    }
     public var transcriptComplete: Bool?
     public var tags: [String] = []
     public var pinned = false
@@ -604,6 +676,10 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     mutating func removeHistoryForExport() {
+        versions = nil
+        currentVersion = nil
+        versionDate = nil
+        versionKind = nil
         meetingVoiceSamples = nil
         recordingEdit = nil
         splitSuggestion = nil
@@ -617,6 +693,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func replaceRecap(_ newValue: Recap, renamingTo replacement: String? = nil) {
+        if newValue != recap { try? beginVersion(.summary) }
         let hasPrevious = !recap.isEmpty
         if hasPrevious { previousRecap = recap }
         previousRecapTitle = nil
@@ -649,6 +726,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
     }
 
     public mutating func prepareForNewTranscript() {
+        if !utterances.isEmpty || !recap.isEmpty { try? beginVersion(.transcript) }
         voiceChecks = nil
         saveTranscriptRevision()
         confirmedVoiceExamples = nil

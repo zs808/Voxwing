@@ -64,9 +64,14 @@ struct MeetingDetail: View {
             HStack(alignment: .center, spacing: 11) {
                 SourceBadge(note: note, size: 43)
                 VStack(alignment: .leading, spacing: 5) {
-                    Button { app.sheet = .organize(note.id) } label: {
+                    HStack(spacing: 10) {
+                        Button { app.sheet = .organize(note.id) } label: {
                         Text(note.title).font(.system(size: 25, weight: .bold)).multilineTextAlignment(.leading).lineLimit(2)
                     }.buttonStyle(.plain).help(String(localized: "Edit title, tags and privacy"))
+                        if live == nil && !app.demo && note.state != .recording {
+                            VersionPicker(app: app, note: note).fixedSize()
+                        }
+                    }
                     HStack(spacing: 6) {
                         Text(note.displaySource)
                         Text("·")
@@ -160,11 +165,6 @@ private struct MeetingToolbar: View {
     @Bindable var app: Workspace
     let note: Meeting
     let live: LiveSession?
-    private struct Replacement {
-        let source: Meeting
-        let job: RecordingWorkflow
-    }
-    @State private var replacement: Replacement?
     private var busy: Bool { app.busy[note.id] != nil }
 
     var body: some View {
@@ -179,15 +179,6 @@ private struct MeetingToolbar: View {
                 actions
             }
         }.controlSize(.large)
-        .onChange(of: note.id) { _, _ in replacement = nil }
-        .confirmationDialog(String(localized: "Replace the saved transcript and summary?"),
-                            isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
-                            titleVisibility: .visible, presenting: replacement) { plan in
-            Button(plan.job.label) { app.runWorkflow(plan.source, job: plan.job) }
-            Button(String(localized: "Cancel"), role: .cancel) {}
-        } message: { plan in
-            Text(plan.job.help + " " + String(localized: "Restore the previous version from the More menu."))
-        }
     }
 
     private var tabs: some View {
@@ -216,14 +207,10 @@ private struct MeetingToolbar: View {
     }
 
     private var workflowButton: some View {
-        let job = RecordingWorkflow(note, settings: app.preferences)
-        return Button {
-            if job.replace { replacement = Replacement(source: note, job: job) }
-            else { app.runWorkflow(note, job: job) }
-        } label: {
-            MeetingActionLabel(text: job.label, symbol: "play.fill")
+        Button { app.startRecognition(note) } label: {
+            MeetingActionLabel(text: String(localized: "Identify speakers"), symbol: "person.wave.2")
         }
-        .buttonStyle(.glass).controlSize(.large).fixedSize().help(job.help).disabled(busy)
+        .buttonStyle(.glass).controlSize(.large).fixedSize().help(note.utterances.isEmpty ? String(localized: "Transcribe with your configured provider first, then identify speakers locally.") : String(localized: "Compare every turn with voice contacts and meeting samples on this Mac.")).disabled(busy)
     }
 }
 

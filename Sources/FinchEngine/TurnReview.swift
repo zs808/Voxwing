@@ -65,14 +65,14 @@ public struct TurnReview: Sendable {
         return result
     }
 
-    private struct Profile {
+    struct Profile {
         let id: UUID
         var primary: [[Float]]
         var verifier: [[Float]]
         var learned: [KnownVoice.Evidence] = []
     }
 
-    private static func profiles(_ roster: [KnownVoice], primary: TurnExtractor, verifier: TurnExtractor) throws -> [Profile] {
+    static func profiles(_ roster: [KnownVoice], primary: TurnExtractor, verifier: TurnExtractor) throws -> [Profile] {
         var profiles: [Profile] = []
         for person in roster {
             try Task.checkCancellation()

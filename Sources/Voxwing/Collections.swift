@@ -173,7 +173,7 @@ struct FollowUps: View {
                         }
                     }
                 }.toggleStyle(.checkbox)
-                    .help(profile?.displayName ?? String(localized: "Only the call microphone is recognized. Choose Set as me in Settings → Voices → Voice contacts."))
+                    .help(profile?.displayName ?? String(localized: "Only the call microphone is recognized. Choose Set as me in Settings → Voice recognition → Voice library."))
             }
             Divider()
             RecapList {

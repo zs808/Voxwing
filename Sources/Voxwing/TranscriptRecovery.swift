@@ -41,7 +41,7 @@ extension Workspace {
             if let index = pending.pieceIndex {
                 let updated = try commitPiece(raw, slice: input, source: source, index: index)
                 if let remaining = updated.recordingEdit?.pieces.count(where: \.needsText), remaining > 0 {
-                    notify(String(format: String(localized: "Recovered this part. Use Run workflow for the remaining %@ parts."), "\(remaining)"))
+                    notify(String(format: String(localized: "Recovered this part. Use Identify speakers for the remaining %@ parts."), "\(remaining)"))
                     return
                 }
             } else {
@@ -141,7 +141,7 @@ struct ResumeTranscriptBar: View {
             }
         } else { parts.append(String(localized: "All clips are saved. No new model requests are needed.")) }
         if item.pieceIndex == nil && (!note.utterances.isEmpty || !note.recap.isEmpty) {
-            parts.append(String(localized: "On success, replace the transcript and summary and keep one previous version."))
+            parts.append(String(localized: "On success, keep your current version and open the new transcript."))
         }
         return parts.joined(separator: " ")
     }

@@ -15,10 +15,10 @@ struct SheetView: View {
         case .importRecording(let url): ImportSheet(app: app, source: url)
         case .enrollVoices(let id):
             if let note = app.meeting(id) { VoiceEnrollmentSheet(app: app, note: note) } else { missing }
-        case .mergeSpeakers(let id):
-            if let note = app.meeting(id) { SpeakerMergeSheet(app: app, note: note) } else { missing }
-        case .regroupVoices(let id):
-            if let note = app.meeting(id) { VoiceRegroupSheet(app: app, note: note) } else { missing }
+        case .recognition(let id):
+            if let session = app.voiceAudit, session.source.id == id, let result = app.recognition {
+                VoiceAuditSheet(app: app, session: session, result: result)
+            } else { missing }
         case .settings(let page): SettingsPanel(app: app, page: page)
         case .importTranscript: TranscriptImportSheet(app: app)
         case .capture: CaptureSheet(app: app)

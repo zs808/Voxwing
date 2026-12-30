@@ -339,48 +339,6 @@ struct MeetingMenu: View {
             if !note.tracks.isEmpty {
                 RecordingMenu(app: app, note: note)
                 Button(String(localized: "Transcribe…"), systemImage: "waveform") { app.sheet = .transcribe(note.id) }
-                if !note.utterances.isEmpty {
-                    Button(String(localized: "Add voices from meeting"), systemImage: "person.crop.circle.badge.plus") {
-                        app.sheet = .enrollVoices(note.id)
-                    }.disabled(app.demo || app.voiceStorageError)
-                    Button(String(localized: "Align speakers across clips…"), systemImage: "person.2") {
-                        app.sheet = .mergeSpeakers(note.id)
-                    }.disabled(app.demo || note.speakers.count < 2)
-                    Button(String(localized: "Refresh from voice contacts"), systemImage: "arrow.triangle.2.circlepath") {
-                        app.rematchVoices(note.id)
-                    }.disabled(!app.preferences.matchVoices || !app.installed.contains(.speakers) ||
-                               app.knownVoices.isEmpty || app.demo)
-                    Button(String(localized: "Regroup by voice…"), systemImage: "arrow.triangle.branch") {
-                        app.sheet = .regroupVoices(note.id)
-                    }.disabled(app.demo || app.screenLocked || app.voiceStorageError)
-                    Button(String(localized: "Detect background noise"), systemImage: "speaker.slash") {
-                        app.scanBackgroundNoise(note.id)
-                    }.disabled(app.demo || app.screenLocked || app.voiceStorageError || app.busy[note.id] != nil || note.state == .recording)
-                }
-            }
-            if note.hasRepeatedVoiceHints {
-                Button(String(localized: "Merge speakers matching the same voice"), systemImage: "person.2.fill") {
-                    app.consolidateExistingVoices(note.id)
-                }.disabled(app.knownVoices.isEmpty || app.voiceStorageError || app.demo || app.screenLocked)
-            }
-            if note.voiceChecks?.isEmpty == false || note.speakers.contains(where: { $0.voiceSuggestion == true }) ||
-                note.utterances.contains(where: { $0.shortAttribution == .verified }) {
-                Button(String(localized: "Clear voice matches for this meeting"), systemImage: "person.crop.circle.badge.minus") {
-                    app.change(note.id) { $0.resetVoiceMatches() }
-                }.disabled(app.busy[note.id] != nil || note.state == .recording)
-            }
-            if note.previousRecap != nil {
-                Button(String(localized: "Restore Previous Summary"), systemImage: "arrow.uturn.backward") {
-                    app.change(note.id) { $0.restoreRecap() }
-                }
-            }
-            if note.previousTranscript != nil {
-                Button(note.auditRematch != nil ? String(localized: "Undo review & rematch") :
-                       note.canUndoAudit ? String(localized: "Undo listening review") :
-                       note.canUndoRegroup ? String(localized: "Restore version before regrouping") :
-                       String(localized: "Restore Previous Transcript and Summary"), systemImage: "clock.arrow.circlepath") {
-                    app.restoreTranscript(note.id)
-                }
             }
         }.disabled(note.state == .recording || app.busy[note.id] != nil)
         Menu(String(localized: "Copy and Export"), systemImage: "square.and.arrow.up") { ExportMenu(app: app, note: note) }

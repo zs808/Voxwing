@@ -2,7 +2,7 @@ import FinchEngine
 import Foundation
 
 enum WorkflowStage: String, CaseIterable, Identifiable {
-    case live = "During recording", after = "After recording", imported = "On import"
+    case live = "During recording", after = "After recording", imported = "On import", library = "Voice library"
     var id: Self { self }
 }
 

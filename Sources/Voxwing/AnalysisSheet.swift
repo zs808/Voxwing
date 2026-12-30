@@ -140,7 +140,7 @@ struct AnalysisSheet: View {
                 Hint(String(localized: "Short turns are included. The model uses context to infer a speaker when possible."))
             }
             if needsReplacement {
-                Toggle(String(localized: "Replace the transcript, speakers and summary. Keep one previous version."), isOn: $replace)
+                Toggle(String(localized: "Create a version with a new transcript and speakers. Keep the current version."), isOn: $replace)
                     .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
             } else if !transcribe && !note.recap.isEmpty {
                 Text(String(localized: "You can restore the previous summary from the meeting menu."))

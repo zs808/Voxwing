@@ -22,6 +22,14 @@ public struct EnrollmentClip: Identifiable, Hashable, Sendable {
     public let text: String
     public var duration: Double { range.upperBound - range.lowerBound }
 
+    public init(id: UUID, speaker: String, track: AudioTrack, range: Range<Double>, text: String) {
+        self.id = id
+        self.speaker = speaker
+        self.track = track
+        self.range = range
+        self.text = text
+    }
+
     public static func candidates(in note: Meeting, limit: Int = 6) -> [String: [EnrollmentClip]] {
         let valid = Set(note.speakers.filter { $0.isIndividual }.map(\.id))
         let shorts = note.unconfirmedBriefVoiceIDs

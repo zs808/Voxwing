@@ -295,8 +295,7 @@ extension Workspace {
             change(id) { $0.applySpeakerMerges(merges, breakdown: breakdown) }
             vectors[id] = nil
         }
-        try await matchRemainingVoices(id, settings: options)
-        try await classifyBackgroundNoise(id, settings: options)
+        try await finishVoices(id, settings: options)
         if try await checkBoundary(id, settings: options, engine: recapEngine) { return }
         guard flow.summarize, preferences.workflow.imported.summarize, let prepared = meeting(id) else { return }
         change(id) { $0.recap = LocalExtract.recap(for: prepared) }
@@ -406,6 +405,7 @@ extension Workspace {
                     busy[id] = nil
                     jobs[id] = nil
                     jobIDs[id] = nil
+                    if Task.isCancelled { pendingRecognition[id] = nil } else { presentRecognition(id) }
                 }
             }
             do {
@@ -571,8 +571,7 @@ extension Workspace {
         guard let note = meeting(id) else { return }
         let options = settings ?? preferences.forWorkflow(preferences.workflow.file(for: note))
         try await completeLocalTranscript(id, cues: cues, options: options)
-        try await matchRemainingVoices(id, settings: options)
-        try await classifyBackgroundNoise(id, settings: options)
+        try await finishVoices(id, settings: options)
         try Task.checkCancellation()
         guard let result = meeting(id), !result.utterances.isEmpty else { return }
         if try await checkBoundary(id, settings: options, engine: nil) { return }

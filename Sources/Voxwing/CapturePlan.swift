@@ -170,7 +170,7 @@ extension Workspace {
                 }
                 if !live.automaticProcessingCancelled && !screenLocked && meeting(id)?.localOnly == false &&
                     !preferences.automaticCloudEnabled {
-                    notify(String(localized: "Processed locally. Enable automatic calls in Workflow → After recording to use the provider."))
+                    notify(String(localized: "Processed locally. Enable automatic calls in Voice recognition → After recording to use the provider."))
                 }
             }
             try await finishLocally(id, cues: live.cues, settings: live.settings)
@@ -205,8 +205,7 @@ extension Workspace {
         }
         try Task.checkCancellation()
         if live.delivering {
-            try await matchRemainingVoices(id, settings: plan.options)
-            try await classifyBackgroundNoise(id, settings: plan.options)
+            try await finishVoices(id, settings: plan.options)
         }
         guard live.delivering, !screenLocked, let current = meeting(id) else { return }
         if try await checkBoundary(id, settings: plan.options, engine: plan.engine) { return }
