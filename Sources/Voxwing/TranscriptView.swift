@@ -39,13 +39,16 @@ struct TranscriptView: View {
     @State private var pointed: UUID?
     @State private var showingChecks = false
     @State private var audit: VoiceAuditSession?
+    private enum ReviewFilter { case corrections, uncertain }
+    @State private var reviewFilter: ReviewFilter?
 
     var body: some View {
         // Keep filtering outside the scroll reader and interim caption updates.
         let preview = app.previews[note.id]
         let people = activity.members(group)
         let selection = speaker.flatMap { id in people.contains { $0.id == id } ? id : nil }
-        let lines = preview == nil ? note.transcriptLines(matching: app.findText, speaker: selection, activity: activity, group: group) : []
+        let visible = preview == nil ? note.transcriptLines(matching: app.findText, speaker: selection, activity: activity, group: group) : []
+        let lines = reviewedLines(visible)
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -111,11 +114,20 @@ struct TranscriptView: View {
                     }.padding(.bottom, 10)
                 }
                 if note.canUndoAudit {
-                    HStack {
-                        Label(String(localized: "Listening review saved"), systemImage: "checkmark.circle")
+                    HStack(spacing: 8) {
+                        if let report = note.auditRematch {
+                            Text(String(format: String(localized: "Compared %@"), report.checked.formatted()))
+                                .foregroundStyle(.secondary)
+                            reviewButton(.corrections, String(localized: "Auto-corrected %@"), report.changed.count)
+                            reviewButton(.uncertain, String(localized: "Uncertain %@"), report.uncertain.count)
+                        } else {
+                            Label(String(localized: "Listening review saved"), systemImage: "checkmark.circle")
+                        }
                         Spacer()
-                        Button(String(localized: "Undo listening review")) { app.restoreTranscript(note.id) }
+                        Button(note.auditRematch == nil ? String(localized: "Undo listening review") :
+                               String(localized: "Undo review & rematch")) { app.restoreTranscript(note.id) }
                             .disabled(app.busy[note.id] != nil || note.state == .recording)
+                            .help(String(localized: "Restore speaker assignments before the review and automatic rematch."))
                     }.font(.callout).padding(.bottom, 9)
                 } else if let changes = note.speakerChanges {
                     HStack(spacing: 8) {
@@ -151,6 +163,9 @@ struct TranscriptView: View {
             }
         }
         .onChange(of: group) { _, _ in speaker = nil }
+        .onChange(of: note.id) { reviewFilter = nil }
+        .onChange(of: note.canUndoAudit) { reviewFilter = nil }
+        .onChange(of: app.revealLine) { if app.revealLine != nil { reviewFilter = nil } }
         .onChange(of: people) { _, _ in if selection == nil { speaker = nil } }
         .sheet(isPresented: $showingChecks) { VoiceCheckSheet(app: app, id: note.id) }
         .onChange(of: app.voiceAudit?.id) {
@@ -158,6 +173,23 @@ struct TranscriptView: View {
                app.tab == .transcript, app.sheet == nil, !showingChecks { audit = ready }
         }
         .sheet(item: $audit) { VoiceAuditSheet(app: app, session: $0) }
+    }
+
+    private func reviewedLines(_ visible: [Utterance]) -> [Utterance] {
+        guard let reviewFilter, let report = note.auditRematch else { return visible }
+        let selected = reviewFilter == .corrections ? report.changed : report.uncertain
+        return visible.filter { selected.contains($0.id) }
+    }
+
+    private func reviewButton(_ kind: ReviewFilter, _ title: String, _ count: Int) -> some View {
+        Toggle(isOn: Binding(get: { reviewFilter == kind }, set: { on in
+            reviewFilter = on ? kind : nil
+            if on { speaker = nil; group = .all; app.findText = "" }
+        })) {
+            Label(String(format: title, count.formatted()),
+                  systemImage: reviewFilter == kind ? "checkmark.circle.fill" : "line.3.horizontal.decrease.circle")
+        }.toggleStyle(.button).controlSize(.small).disabled(count == 0)
+            .help(String(localized: "Filter transcript. Click again to show all turns."))
     }
 
     private func transcript(_ lines: [Utterance]) -> some View {

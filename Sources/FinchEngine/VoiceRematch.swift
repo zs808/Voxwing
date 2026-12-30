@@ -9,7 +9,7 @@ extension TranscriptDraft {
         var lookup: [AudioTrack: [Double: Speaker]] = [:]
         for (track, rows) in grouped {
             for (start, candidates) in Dictionary(grouping: rows, by: \.start) {
-                guard candidates.count == 1, let row = candidates.first, !row.overlap else { continue }
+                guard candidates.count == 1, let row = candidates.first, !row.unsuitableVoice else { continue }
                 lookup[track, default: [:]][start] = prior[row.speaker]
             }
         }

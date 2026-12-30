@@ -201,6 +201,16 @@ public struct NotebookIntelligence: Sendable {
     Avoid guessing from topic or proximity alone. Leave uncertain attribution or ownership unspecified.
     """
 
+    private static let reviewedTurnRules = """
+
+    Listening review marks turns whose original speaker is unreliable. [overlap] indicates simultaneous voices,
+    [exchange] indicates a fast exchange which may contain several speakers, [different] means the original
+    speaker was rejected, and [unclear] means some speech could not be heard. These tags are not people.
+    Assess each turn independently from the surrounding dialogue, explicit handoffs, replies and later corrections.
+    Retain supported content and original line numbers. Never invent missing words. Attribute a statement
+    or task to a participant only with clear contextual evidence. Otherwise leave ownership unspecified.
+    """
+
     private static let shortTurnRules = """
 
     [short] is a brief turn, acknowledgement or unclear fragment with no reliable speaker.
@@ -221,14 +231,16 @@ public struct NotebookIntelligence: Sendable {
         let freeform = options.template == .automatic
         let mixed = meeting.mixedIDs
         let shorts = meeting.shortTurnIDs
-        let contextual = !shorts.isEmpty || !mixed.isEmpty
+        let reviewed = meeting.utterances.contains { $0.voiceIssue != nil }
+        let contextual = !shorts.isEmpty || !mixed.isEmpty || reviewed
         var rules = mixed.isEmpty ? Self.rules : Self.rules + Self.mixedSpeakerRules
             + "\nMixed group codes in this meeting: " + mixed.sorted().joined(separator: ", ")
         if !shorts.isEmpty { rules += Self.shortTurnRules }
+        if reviewed { rules += Self.reviewedTurnRules }
         var instructions = options.prompt(rules: rules, title: options.generateTitle)
         let sources = meeting.utterances.enumerated().map { n, segment in
-            let marker = mixed.contains(segment.speaker) ? "[mixed] " : ""
-            let code = shorts.contains(segment.id) ? "[short]" : segment.speaker
+            let marker = segment.voiceIssue == nil && mixed.contains(segment.speaker) ? "[mixed] " : ""
+            let code = segment.voiceIssue.map { "[\($0.rawValue)]" } ?? (shorts.contains(segment.id) ? "[short]" : segment.speaker)
             return RecapText.Row(line: n + 1, prefix: "\(n + 1) \(code) \(ClockText.time(segment.start)) \(marker)", body: segment.text)
         }
         let sectionRule = """
@@ -369,8 +381,9 @@ public struct NotebookIntelligence: Sendable {
                 let number = item.citation.flatMap { indices[$0] }
                 let line = number.map(String.init) ?? "?"
                 let source = number.map { meeting.utterances[$0 - 1].speaker }
-                let marker = item.citation.map(shorts.contains) == true ? " [short]" :
-                    source.flatMap { mixed.contains($0) ? " [mixed] source=\($0)" : nil } ?? ""
+                let reviewed = number.flatMap { meeting.utterances[$0 - 1].voiceIssue }
+                let marker = reviewed.map { " [\($0.rawValue)]" } ?? (item.citation.map(shorts.contains) == true ? " [short]" :
+                    source.flatMap { mixed.contains($0) ? " [mixed] source=\($0)" : nil } ?? "")
                 lines.append("line=\(line) owner=\(item.owner ?? "?") kind=\(item.kind.rawValue) due=\(item.due.nonEmpty ?? "?")\(marker) | \(item.body)")
             }
             return lines.joined(separator: "\n")
@@ -453,6 +466,7 @@ public struct NotebookIntelligence: Sendable {
         guard !meetings.isEmpty, !question.trimmed.isEmpty else { throw IntelligenceFailure.noContent }
         let question = String(question.prefix(1_200))
         var hasShorts = false
+        var hasReviewedTurns = false
         let lines = meetings.enumerated().flatMap { n, meeting -> [String] in
             let title = includeNotes || meeting.titleIncludesNotes != true ? ": \(meeting.title)" : ""
             let header = "Meeting \(n + 1)\(title) (\(meeting.startedAt.formatted()))"
@@ -460,17 +474,19 @@ public struct NotebookIntelligence: Sendable {
             let mixed = meeting.mixedIDs
             let shorts = meeting.shortTurnIDs
             if !shorts.isEmpty { hasShorts = true }
+            if meeting.utterances.contains(where: { $0.voiceIssue != nil }) { hasReviewedTurns = true }
             return [header, summary, includeNotes ? meeting.notes : ""].filter { !$0.isEmpty }
                 + meeting.utterances.map { line in
-                    let label = shorts.contains(line.id) ? "[short]" :
-                        mixed.contains(line.speaker) ? "[mixed]" : meeting.label(line.speaker)
+                    let label = line.voiceIssue.map { "[\($0.rawValue)]" } ?? (shorts.contains(line.id) ? "[short]" :
+                        mixed.contains(line.speaker) ? "[mixed]" : meeting.label(line.speaker))
                     return "[M\(n + 1) \(meeting.transcriptTime(line.start))] \(label): \(line.text)"
                 }
         }
         var chunks = Self.split(lines, maxCharacters: limit - question.count)
         guard !chunks.isEmpty else { throw IntelligenceFailure.noContent }
         let instructions = """
-        \(Self.rules)\(meetings.contains { !$0.mixedIDs.isEmpty } ? Self.mixedSpeakerRules : "")\(hasShorts ? Self.shortTurnRules : "")
+        \(Self.rules)\(meetings.contains { !$0.mixedIDs.isEmpty } ? Self.mixedSpeakerRules : "")\(hasShorts ? Self.shortTurnRules : "")\(hasReviewedTurns ? Self.reviewedTurnRules : "")
+        If an older summary disagrees with reviewed speaker evidence, prefer the reviewed transcript.
         Answer the user's question using these meeting records. Be concise, name any uncertainty and cite
         relevant timestamps with the provided meeting numbers, e.g. [M1 12:34]. Never invent a citation.
         """

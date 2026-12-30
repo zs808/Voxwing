@@ -106,6 +106,9 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
     /// from enrollment as overlap, without claiming simultaneous speech.
     public enum VoiceIssue: String, Codable, Sendable { case different, overlap, exchange, unclear }
     public var voiceIssue: VoiceIssue?
+    /// Offsets from this turn's start. Only the audio actually heard in
+    /// review can be positive or negative evidence for this meeting.
+    public var reviewExcerpt: Range<Double>?
     public var unsuitableVoice: Bool { overlap || voiceIssue != nil }
     public var edited: Bool
     /// A speaker confirmation alone is not a text edit and must not disable the recording workflow.
@@ -296,7 +299,15 @@ public struct TranscriptRevision: Codable, Equatable, Sendable {
         let checks: [VoiceCheck]?
         let split: SplitSuggestion?
         var audit: [Utterance]?
+        var rematch: AuditRematch?
     }
+}
+
+/// Local metadata for the current undo slot. Contains no audio or vectors.
+public struct AuditRematch: Codable, Equatable, Sendable {
+    public let checked: Int
+    public let changed: Set<UUID>
+    public let uncertain: Set<UUID>
 }
 
 public struct Meeting: Identifiable, Codable, Equatable, Sendable {
@@ -563,6 +574,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
         let wasUnassigned = utterances[i].isShortTurnCandidate && shortTurnIDs.contains(lineID)
         let source = utterances[i].speaker
         if source != destination {
+            utterances[i].reviewExcerpt = nil
             meetingVoiceSamples?.remove(lineID)
             if meetingVoiceSamples?.isEmpty == true { meetingVoiceSamples = nil }
         }
@@ -658,11 +670,51 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     public var canUndoRegroup: Bool { previousTranscript?.regroup != nil }
     public var canUndoAudit: Bool { previousTranscript?.regroup?.audit != nil }
+    public var auditRematch: AuditRematch? { previousTranscript?.regroup?.rematch }
 
     /// Record just the edits in this batch. Undo must not replay those same
     /// confirmations as manual changes made *after* the review.
     public mutating func finishVoiceAudit(_ ids: Set<UUID>) {
         previousTranscript?.regroup?.audit = utterances.filter { ids.contains($0.id) }
+    }
+
+    /// Extend the existing review transaction. Keep speaker IDs for undo and
+    /// existing summary references, including groups with no remaining turns.
+    /// A model assignment never becomes a confirmation or a training sample.
+    public mutating func applyAuditRematch(_ targets: [UUID: String], protected: Set<UUID>,
+                                          checked: Int, uncertain: Set<UUID>) {
+        guard let manual = previousTranscript?.regroup?.audit, auditRematch == nil else { return }
+        let manualIDs = Set(manual.map(\.id))
+        let people = Set(speakers.filter { $0.isIndividual && !$0.isMe }.map(\.id))
+        var changes: [UUID: (from: String, to: String)] = [:]
+        var changed = Set<UUID>()
+        for i in utterances.indices {
+            let line = utterances[i]
+            guard let target = targets[line.id], people.contains(target), people.contains(line.speaker),
+                  !manualIDs.contains(line.id), !protected.contains(line.id), !line.unsuitableVoice,
+                  line.reviewedSpeaker != line.speaker, !line.edited,
+                  meetingVoiceSamples?.contains(line.id) != true, confirmedVoiceExamples?.contains(line.id) != true
+            else { continue }
+            let unassigned = line.isShortTurnCandidate && line.shortAttribution != .verified
+            guard line.speaker != target || unassigned else { continue }
+            if unassigned { utterances[i].shortAttribution = .verified }
+            if !unassigned { changes[line.id] = (line.speaker, target) }
+            utterances[i].speaker = target
+            changed.insert(line.id)
+        }
+        func update(_ recap: inout Recap) {
+            for i in recap.items.indices {
+                guard let id = recap.items[i].citation, let change = changes[id],
+                      recap.items[i].owner == change.from else { continue }
+                recap.items[i].owner = change.to
+            }
+        }
+        update(&recap)
+        if var previous = previousRecap { update(&previous); previousRecap = previous }
+        voiceChecks?.removeAll { changed.contains($0.id) }
+        finishVoiceAudit(manualIDs.union(changed))
+        previousTranscript?.regroup?.rematch = AuditRematch(checked: checked, changed: changed,
+                                                            uncertain: uncertain.subtracting(changed))
     }
 
     public mutating func replaceMeetingSamples(_ selected: Set<UUID>, replacing old: Set<UUID>) {
@@ -713,6 +765,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
             let line = utterances[i]
             guard let after = changes[line.id], let before = prior[line.id],
                   line.speaker == after.speaker, line.reviewedSpeaker == after.reviewedSpeaker,
+                  line.reviewExcerpt == after.reviewExcerpt,
                   line.shortAttribution == after.shortAttribution, line.voiceIssue == after.voiceIssue,
                   meetingVoiceSamples?.contains(line.id) != true, confirmedVoiceExamples?.contains(line.id) != true,
                   speaker(before.speaker) != nil else { continue }
@@ -720,6 +773,7 @@ public struct Meeting: Identifiable, Codable, Equatable, Sendable {
             utterances[i].reviewedSpeaker = before.reviewedSpeaker
             utterances[i].shortAttribution = before.shortAttribution
             utterances[i].voiceIssue = before.voiceIssue
+            utterances[i].reviewExcerpt = before.reviewExcerpt
             if line.text == after.text { utterances[i].edited = before.edited }
             reverted.insert(line.id)
         }

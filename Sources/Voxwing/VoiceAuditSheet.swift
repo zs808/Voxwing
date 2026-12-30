@@ -59,6 +59,11 @@ struct VoiceAuditSheet: View {
             } else if session.failed {
                 Text(String(localized: "Couldn’t play this excerpt.")).foregroundStyle(.red)
             }
+            if !decisions.isEmpty || !report.conflicts.isEmpty || !report.controls.isEmpty {
+                Label(String(localized: "Saving rematches other turns locally. Undo restores both steps. Voice contacts stay unchanged."),
+                      systemImage: "waveform").font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             HStack(spacing: 10) {
                 if !rows.isEmpty {
@@ -72,7 +77,7 @@ struct VoiceAuditSheet: View {
                 Button(decisions.isEmpty ? String(localized: "Close") : String(localized: "Cancel")) {
                     dismiss()
                 }.keyboardShortcut(.cancelAction)
-                Button(String(format: String(localized: "Save review (%@)"), decisions.count.formatted())) {
+                Button(String(format: String(localized: "Save & rematch (%@)"), decisions.count.formatted())) {
                     session.stop()
                     do {
                         try app.saveAudit(session, decisions: decisions)

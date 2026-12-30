@@ -79,7 +79,22 @@ public struct MeetingVoiceIndex: Sendable {
     /// A sole reference has no runner-up. Require higher absolute similarity
     /// than a multi-person ranking, and reject disagreement on either model.
     static func match(_ query: Pair, bank: [String: [Pair]], duration: Double = 1.5, shortTurn: Bool = false) -> String? {
-        guard duration >= 0.8 else { return nil }
+        decision(query, bank: bank, duration: duration, shortTurn: shortTurn).winner
+    }
+
+    /// A rejected sample is evidence against that specific speaker only.
+    /// Never lower the runner-up threshold or promote someone else on a veto.
+    static func decision(_ query: Pair, bank: [String: [Pair]], duration: Double, shortTurn: Bool,
+                         current: String? = nil, negatives: [String: [Pair]] = [:]) -> (winner: String?, suspect: Bool) {
+        guard duration >= 0.8 else { return (nil, false) }
+        func contradicts(_ speaker: String?, first: Float = 0, second: Float = 0) -> Bool {
+            guard let speaker, let examples = negatives[speaker] else { return false }
+            return examples.contains { negative in
+                guard let a = VoiceQuality.cosine(negative.first, query.first),
+                      let b = VoiceQuality.cosine(negative.second, query.second) else { return false }
+                return a >= 0.48 && b >= 0.40 && (first - a < 0.12 || second - b < 0.10)
+            }
+        }
         func rank(_ select: (Pair) -> [Float]) -> (id: String, score: Float, gap: Float)? {
             let scores = bank.compactMap { id, samples -> (String, Float)? in
                 let top = samples.compactMap { VoiceQuality.cosine(select($0), select(query)) }.sorted(by: >).prefix(3)
@@ -89,30 +104,42 @@ public struct MeetingVoiceIndex: Sendable {
             guard scores.count == bank.count, let first = scores.first else { return nil }
             return (first.0, first.1, first.1 - (scores.dropFirst().first?.1 ?? 0))
         }
-        guard let primary = rank({ $0.first }), let verifier = rank({ $0.second }),
-              primary.id == verifier.id else { return nil }
+        guard let primary = rank({ $0.first }), let verifier = rank({ $0.second }) else {
+            return (nil, contradicts(current))
+        }
+        let candidate = primary.id
+        let suspect = contradicts(current) || (current != nil && primary.score >= 0.48 && verifier.score >= 0.40 &&
+                                              (candidate != current || verifier.id != current))
+        guard candidate == verifier.id else { return (nil, suspect) }
+        if contradicts(candidate, first: primary.score, second: verifier.score) { return (nil, true) }
         // Very short turns need strong independent evidence. The old group
         // must never decide which reference wins, even for a named speaker.
+        let reliable: Bool
         if duration < 1.5 || shortTurn {
-            return TurnReview.strongShortPrimary(primary.score, gap: primary.gap) &&
-                TurnReview.strongShortVerifier(verifier.score, gap: verifier.gap) ? primary.id : nil
+            reliable = TurnReview.strongShortPrimary(primary.score, gap: primary.gap) &&
+                TurnReview.strongShortVerifier(verifier.score, gap: verifier.gap)
+        } else if bank.count == 1 {
+            reliable = primary.score >= 0.55 && verifier.score >= 0.48
+        } else {
+            let missing = current.map { bank[$0] == nil } ?? false
+            reliable = primary.score >= (missing ? 0.55 : 0.48) && primary.gap >= 0.12 &&
+                verifier.score >= (missing ? 0.48 : 0.40) && verifier.gap >= 0.10
         }
-        if bank.count == 1 {
-            return primary.score >= 0.55 && verifier.score >= 0.48 ? primary.id : nil
-        }
-        return primary.score >= 0.48 && primary.gap >= 0.12 &&
-            verifier.score >= 0.40 && verifier.gap >= 0.10 ? primary.id : nil
+        return reliable ? (candidate, false) : (nil, suspect)
     }
 
     @concurrent public func classify(_ note: Meeting, vault: NotebookVault, enhanced: Bool,
                                      directory: [KnownVoice], timelines: [UUID: RecordingEdit] = [:],
+                                     audit: VoiceAudit? = nil,
                                      progress: NotebookIntelligence.Progress) async throws -> (VoiceRegrouping, Self) {
-        guard note.id == meetingID, let ids = note.meetingVoiceSamples, !ids.isEmpty,
+        let ids = note.meetingVoiceSamples ?? []
+        guard note.id == meetingID, audit == nil || (note.canUndoAudit && note.auditRematch == nil),
               note.state != .recording, !note.tracks.isEmpty else { throw Failure.invalidSample }
-        let selections = note.meetingVoiceChoices.mapValues { $0.filter { ids.contains($0.id) } }.filter { !$0.value.isEmpty }
+        let choices = note.meetingVoiceChoices
+        let selections = choices.mapValues { $0.filter { ids.contains($0.id) } }.filter { !$0.value.isEmpty }
         // A legacy sample may now belong to noise or the dedicated local
         // track. Only eligible speakers participate in the current ranking.
-        guard !selections.isEmpty else { throw Failure.invalidSample }
+        guard audit != nil || !selections.isEmpty else { throw Failure.invalidSample }
         try Task.checkCancellation()
         var next = Self(meetingID: meetingID, backend: backend)
         var readers: [URL: TurnAudio] = [:]
@@ -148,7 +175,8 @@ public struct MeetingVoiceIndex: Sendable {
                 return cached
             }
             if readers[url] == nil { readers[url] = try TurnAudio(url) }
-            guard let pcm = try readers[url]?.read(key.range), pcm.count >= Int(length * 16_000) - 2 else { return nil }
+            guard let pcm = try readers[url]?.read(key.range, filling: true),
+                  pcm.count >= Int(length * 16_000) - (audit == nil ? 2 : 320) else { return nil }
             if primary == nil { primary = try TurnExtractor(backend: backend) }
             if verifier == nil { verifier = try TurnExtractor(verify: true, backend: backend) }
             guard let a = primary?.embedding(pcm), let b = verifier?.embedding(pcm) else { return nil }
@@ -156,6 +184,11 @@ public struct MeetingVoiceIndex: Sendable {
             next.extracted += 1
             next.features[key] = result
             return result
+        }
+        if let audit {
+            let result = try await audit.rematch(note, choices: choices, directory: directory, timelines: timelines,
+                                                 extract: pair, progress: progress)
+            return (result, next)
         }
         var bank: [String: [Pair]] = [:]
         for (speaker, samples) in selections {

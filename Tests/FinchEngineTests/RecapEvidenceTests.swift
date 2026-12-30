@@ -3,6 +3,33 @@ import Testing
 @testable import FinchEngine
 
 struct RecapEvidenceTests {
+    @Test func listeningFlagsWithholdInheritedCodesButKeepEvidenceAndContext() async throws {
+        var note = Meeting(title: "Audit", origin: .room)
+        note.tracks = [.microphone]
+        let host = note.addSpeaker(name: "Host")
+        let inherited = note.addSpeaker(name: "Unreliable")
+        note.utterances = [Utterance(speaker: host, start: 0, end: 3, text: "I will review it.", track: .microphone)]
+        for issue in [Utterance.VoiceIssue.different, .overlap, .exchange, .unclear] {
+            let start = Double(note.utterances.count * 4)
+            var line = Utterance(speaker: inherited, start: start, end: start + 4,
+                                 text: "I will follow up \(issue.rawValue)", track: .microphone)
+            line.voiceIssue = issue
+            note.utterances.append(line)
+        }
+        let engine = NotebookIntelligence(config: .init(provider: .codex, model: "fixture")) { rules, input, _ in
+            #expect(rules.contains("contextual evidence"))
+            #expect(input.contains("1 p1 00:00") && !input.contains("p2"))
+            #expect(input.contains("2 [different]") && input.contains("3 [overlap]"))
+            #expect(input.contains("4 [exchange]") && input.contains("5 [unclear]"))
+            return #"{"overview":"Audit","items":[{"kind":"action","body":"Follow up","line":4,"owner":"p1"},{"kind":"action","body":"Check","line":2,"owner":"p2"}]}"#
+        }
+        let result = try await engine.summarize(note, options: .init(mode: .transcript))
+        #expect(result.items.first?.citation == note.utterances[3].id)
+        #expect(result.items.first?.owner == host)
+        #expect(result.items.count == 2 && result.items.last?.owner == nil)
+        #expect(!LocalExtract.recap(for: note).items.contains { $0.owner == inherited })
+    }
+
     @Test func acknowledgementsAndUnclearAudioStayInSequenceForContext() async throws {
         var note = Meeting(title: "Context", origin: .room)
         note.tracks = [.microphone]

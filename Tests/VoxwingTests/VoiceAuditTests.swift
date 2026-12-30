@@ -50,6 +50,41 @@ import Testing
         #expect(report.applying([line.id: .assignAlternate], to: note, directory: [], timelines: [:]) == nil)
     }
 
+    @Test(arguments: [true, false]) func saveAutomaticallyStartsOneLocalPassAndKeepsManualDecisions(cancel: Bool) async throws {
+        var (note, report) = example()
+        note.confirmedVoiceExamples = nil
+        note.meetingVoiceSamples = nil
+        let app = Workspace(demo: false)
+        app.sessionGate = SessionGate(consoleReady: { true })
+        let vault = try NotebookVault(directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+                                      key: SymmetricKey(size: .bits256))
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        app.vault = vault
+        app.installed = [.turnReview, .speakers]
+        app.meetings = [note]
+        let review = VoiceAuditSession(source: note, report: report, enhanced: false)
+        app.voiceAudit = review
+        let id = note.utterances[1].id
+        try app.saveAudit(review, decisions: [id: cancel ? .keep : .flag(.exchange)])
+        let job = try #require(app.jobs[note.id])
+        let saved = try #require(try vault.load().meetings.first)
+        #expect(saved.canUndoAudit && saved.auditRematch == nil)
+        if cancel { app.cancel(note.id) }
+        await job.value
+        let committed = try #require(try vault.load().meetings.first)
+        if cancel {
+            #expect(committed.utterances[1].reviewedSpeaker == note.utterances[1].speaker)
+            #expect(committed.auditRematch == nil)
+        } else {
+            #expect(committed.auditRematch?.checked == 0 && committed.auditRematch?.uncertain.contains(id) == true)
+            #expect(committed.utterances[1].voiceIssue == .exchange)
+        }
+        #expect(app.jobs[note.id] == nil && app.knownVoices.isEmpty)
+        #expect(committed.recap == note.recap)
+        app.restoreTranscript(note.id)
+        #expect(try vault.load().meetings.first?.utterances == note.utterances)
+    }
+
     @Test func diskUndoDropsOnlyAppliedDecisionsAndKeepsSubsequentEdits() throws {
         let (note, report) = example()
         let app = Workspace(demo: false)

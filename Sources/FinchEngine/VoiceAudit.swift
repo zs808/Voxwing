@@ -39,6 +39,10 @@ public struct VoiceAudit: Sendable {
     public let references: Int
     public let conflicts: [Comparison]
     public let controls: [Comparison]
+    // Reuse clean intervals when rescoring. Never retry a failed solo check
+    // with the wider, potentially mixed audio from the same turn.
+    var solo: [UUID: Range<Double>] = [:]
+    var rejected: Set<UUID> = []
 
     public enum Decision: Sendable, Equatable {
         case keep, assignAlternate, flag(Utterance.VoiceIssue)
@@ -68,6 +72,13 @@ public struct VoiceAudit: Sendable {
                 next.reassign(row.id, to: other.speaker)
             case .flag(let issue):
                 next.utterances[i].voiceIssue = issue
+            }
+            if decision == .keep || decision == .assignAlternate || decision == .flag(.different) {
+                let line = next.utterances[i]
+                guard row.sample.track == line.track, row.sample.speaker == row.original.speaker,
+                      row.sample.range.lowerBound >= line.start, row.sample.range.upperBound <= line.end,
+                      !row.sample.range.isEmpty else { return nil }
+                next.utterances[i].reviewExcerpt = (row.sample.range.lowerBound - line.start)..<(row.sample.range.upperBound - line.start)
             }
         }
         guard applied.count == decisions.count else { return nil }
@@ -172,6 +183,8 @@ public struct VoiceAudit: Sendable {
             return Feature(clip: clean, first: a, second: b)
         }
         var bank: [Feature] = []
+        var solo: [UUID: Range<Double>] = [:]
+        var rejected = Set<UUID>()
         var attempts = Set<UUID>()
         for person in people {
             guard let rows = groups[person.id] else { continue }
@@ -183,7 +196,12 @@ public struct VoiceAudit: Sendable {
             } : trusted
             for row in examples {
                 attempts.insert(row.id)
-                if let sample = try feature(row) { bank.append(sample); break }
+                if let sample = try feature(row) {
+                    bank.append(sample)
+                    solo[row.id] = sample.clip.range
+                    break
+                }
+                rejected.insert(row.id)
             }
         }
         guard bank.count >= 2 else {
@@ -200,7 +218,11 @@ public struct VoiceAudit: Sendable {
             if i % 5 == 0 || i+1 == rows.count {
                 await progress(String(format: String(localized: "Checking all speakers · %@/%@"), "\(i+1)", "\(rows.count)"))
             }
-            guard let original = bySpeaker[row.speaker], let sample = try feature(row) else { continue }
+            guard let original = bySpeaker[row.speaker], let sample = try feature(row) else {
+                rejected.insert(row.id)
+                continue
+            }
+            solo[row.id] = sample.clip.range
             checked += 1
             func best(_ key: KeyPath<Feature, [Float]>) -> TurnReview.Hit? {
                 var scores: [UUID: Float] = [:]
@@ -224,6 +246,6 @@ public struct VoiceAudit: Sendable {
         try Task.checkCancellation()
         return Self(checked: checked, eligible: rows.count, references: bank.count,
                     conflicts: conflicts.sorted { $0.sample.range.lowerBound < $1.sample.range.lowerBound },
-                    controls: people.compactMap { controls[$0.id]?.randomElement() })
+                    controls: people.compactMap { controls[$0.id]?.randomElement() }, solo: solo, rejected: rejected)
     }
 }

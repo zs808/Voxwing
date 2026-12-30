@@ -375,7 +375,8 @@ struct MeetingMenu: View {
                 }
             }
             if note.previousTranscript != nil {
-                Button(note.canUndoAudit ? String(localized: "Undo listening review") :
+                Button(note.auditRematch != nil ? String(localized: "Undo review & rematch") :
+                       note.canUndoAudit ? String(localized: "Undo listening review") :
                        note.canUndoRegroup ? String(localized: "Restore version before regrouping") :
                        String(localized: "Restore Previous Transcript and Summary"), systemImage: "clock.arrow.circlepath") {
                     app.restoreTranscript(note.id)

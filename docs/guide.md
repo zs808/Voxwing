@@ -90,7 +90,9 @@ After naming at least two speakers, open **Transcript → Review groups**. This 
 
 **Priority** shows turns where both local models strongly favor the same other group. Listen to the original example **A**, the turn **B**, and the possible match **C**. Use **A → B** and **C → B** for direct comparisons. **Spot checks** offers a random matching turn per eligible group. Some turns cannot be checked, and any example may be wrong.
 
-**Different speaker**, **Overlap**, **Rapid exchange** and **Unclear audio** keep the transcript and speaker label, flag the turn and exclude it from voice samples. Only **Assign turn to … (C)** changes the speaker for the whole turn. Save to apply just the selected decisions. **Undo listening review** restores the version before that batch. This uses the same previous-version slot as regrouping. No contact, original recording or summary is generated or updated by the scan.
+**Save & rematch** first saves your decisions, then compares eligible turns across the meeting on this Mac. **Same speaker** and **Assign turn to … (C)** use only the excerpt you heard as evidence. The latter reassigns the whole turn. **Different speaker** rules against the original speaker for similar clips without assigning anyone else. **Overlap**, **Rapid exchange** and **Unclear audio** retain the text and do not become samples. These four flags leave the label in the transcript. When you request a summary, the model gets the flag and words in place of the unreliable speaker code.
+
+Both voice models must agree before another turn moves. Confirmed examples and manual corrections are protected. Cancel to keep your decisions without applying automatic changes. Select **Auto-corrected** or **Uncertain** in Transcript to inspect results, including flagged turns. **Undo review & rematch** reverses the batch and its automatic changes together, using the same previous-version slot as regrouping. Original recordings and voice contacts stay unchanged. Linked action owners can follow corrections, but the summary text is regenerated only on request.
 
 ### Find a speaker within one recording
 

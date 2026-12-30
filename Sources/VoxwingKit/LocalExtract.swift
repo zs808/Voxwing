@@ -28,7 +28,7 @@ public enum LocalExtract {
                 kind = .risk
             } else { continue }
             let body = String(sentence.prefix(550))
-            let owner = kind == .action && !shorts.contains(line.id) ? line.speaker : nil
+            let owner = kind == .action && !shorts.contains(line.id) && line.voiceIssue == nil ? line.speaker : nil
             result.append(RecapItem(kind: kind, body: body, owner: owner, citation: line.id))
         }
 
