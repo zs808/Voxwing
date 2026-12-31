@@ -744,6 +744,45 @@ import Testing
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
                       ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
+    func meetingSampleRefreshIsProvisionalUntilSavedInTheSameVersion() async throws {
+        let app = try scratch()
+        let vault = try #require(app.vault)
+        defer { app.shutdown(); try? FileManager.default.removeItem(at: vault.root) }
+        var note = Meeting(title: "Review", origin: .imported)
+        note.tracks = [.imported]
+        let old = note.addSpeaker(name: "Old")
+        let text = "Today we will review the shipment and discuss the project budget and the delivery schedule. "
+        for i in 0..<5 {
+            let t = Double(i * 5)
+            note.utterances.append(.init(speaker: old, start: t, end: t+5, text: text, track: .imported))
+        }
+        try #require(app.insert(note))
+        try await Self.synthesize(String(repeating: text, count: 9), to: vault.audio(.imported, for: note.id))
+        app.destination = .meeting(note.id)
+        app.installed = [.speakers, .turnReview]
+        app.startRecognition(note, scope: .init(contacts: [], local: []))
+        let job = try #require(app.jobs[note.id])
+        await job.value
+        let report = try #require(app.recognition)
+        let sample = try #require(report.representatives.first)
+        let source = try #require(app.voiceAudit?.source)
+        let update = try await report.refreshReview(in: source, samples: [sample.id: .init("Guest", contact: nil)],
+                                                    answered: [sample.id], upcoming: [])
+        #expect(update.matched > 0)
+        #expect(app.meeting(note.id) == source && app.knownVoices.isEmpty)
+        try app.submitAnswers(source, answers: [.init(clip: sample.clip, name: "Guest", contact: nil, enroll: false)])
+        let save = try #require(app.jobs[note.id])
+        await save.value
+        let current = try #require(try vault.load().meetings.first)
+        #expect(current.versionNumber == 2 && current.versions?.count == 1)
+        #expect(current.utterances.map(\.text) == note.utterances.map(\.text))
+        #expect(current.utterances.filter { $0.voiceReference?.meetingSample == true }.count == 1)
+        #expect(app.pendingRecognition[note.id]?.0.assigned == update.matched + 1)
+        #expect(app.pendingRecognition[note.id]?.0.representatives.isEmpty == true && app.knownVoices.isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VOXWING_SAMPLE_TEST"] == "local" &&
+                      ProcessInfo.processInfo.environment["VOXWING_TEST_RUNTIME"] != nil))
     func recognitionSessionPersistsOneVersionWithoutOldAssignments() async throws {
         let app = try scratch()
         let vault = try #require(app.vault)

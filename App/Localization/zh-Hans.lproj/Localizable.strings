@@ -1549,3 +1549,17 @@
 "%lld speakers" = "已识别 %lld 人";
 "1 turn compared" = "已比对 1 条发言";
 "%lld turns compared" = "已比对 %lld 条发言";
+"Label meeting samples first (%lld)" = "先标记本场样本（%lld）";
+"Label a meeting sample" = "标记本场声纹样本";
+"Label only this excerpt. We’ll compare the remaining turns again in this version. Nothing is added to voice contacts." = "只标记当前片段，用本场声纹重新匹配其余发言。沿用当前版本，不写入声纹通讯录。";
+"Mark this clip as noise" = "仅将当前片段标为杂音";
+"Confirm and rematch" = "确认并重新匹配";
+"Use these samples and rematch" = "用已标记的样本重新匹配";
+"Label a few clear examples to rematch similar turns. You can skip any example." = "先标记几段清晰的声音，再用本场样本匹配相似发言。不确定的可以跳过。";
+"Voice matches disagree. Listen and choose a name." = "声纹比对结果有冲突，请试听后选择姓名。";
+"The scores are averages. Individual turns still need checking." = "这里显示的是整组平均分，组内发言还需要核实。";
+"Rematching in background…" = "正在后台重新匹配…";
+"%lld provisional matches" = "暂时匹配了 %lld 条发言";
+"Provisional match" = "已暂时匹配";
+"Skip to keep the provisional match, or choose a name to correct it." = "这段已匹配，可以跳过。若要更正，请直接选择姓名。";
+"Only this excerpt becomes a meeting sample." = "只将当前片段保存为本场声纹样本。";

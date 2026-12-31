@@ -48,11 +48,14 @@ public struct SpeakerRecognition: Sendable {
         public var count: Int { clips.count }
         public let quality: Int
         public let candidates: [Candidate]
+        public internal(set) var recommendsBatch = false
+        public internal(set) var componentCount = 1
+        public internal(set) var provisionalName: String?
         public var suggestedNoise = false
-        public fileprivate(set) var conflictingAudio = false
-        public fileprivate(set) var unsupportedCandidates = Set<String>()
+        public internal(set) var conflictingAudio = false
+        public internal(set) var unsupportedCandidates = Set<String>()
         public func canSample(_ identity: Identity) -> Bool {
-            quality >= 60 && !unsupportedCandidates.contains(identity.id)
+            !conflictingAudio && quality >= 60 && !unsupportedCandidates.contains(identity.id)
         }
         public var deferred: Bool { kind == .insufficient || suggestedNoise }
         public var kind: Kind {
@@ -85,6 +88,8 @@ public struct SpeakerRecognition: Sendable {
     }
     public let people: [Person]
     public private(set) var prompts: [Prompt]
+    public private(set) var representatives: [Prompt] = []
+    public private(set) var initialVoiceGroupCount = 0
     public var voiceGroups: [Prompt] { prompts.filter { !$0.deferred } }
     public var deferredGroups: [Prompt] { prompts.filter(\.deferred) }
     public let checked: Int
@@ -95,7 +100,9 @@ public struct SpeakerRecognition: Sendable {
     public let total: Int
     public var unresolved: Int { total - assigned - excluded }
 
-    struct Reading {
+    var live: LiveIndex?
+
+    struct Reading: Sendable {
         let clip: VoiceAudit.Clip
         let vector: Pair
         let quality: Int
@@ -105,12 +112,13 @@ public struct SpeakerRecognition: Sendable {
         var length: Double { clip.range.upperBound - clip.range.lowerBound }
     }
 
-    struct Bank {
+    struct Bank: Sendable {
         var directory: [String: [Pair]] = [:]
         var local: [String: [(UUID, Pair)]] = [:]
         var identities: [String: Identity] = [:]
         var overlaps: [UUID: Set<UUID>] = [:]
         var sourceIDs: [UUID: UUID] = [:]
+        var approvedHere: Set<UUID> = []
 
         struct Ranking {
             let winner: String?
@@ -118,12 +126,14 @@ public struct SpeakerRecognition: Sendable {
             var conflict = false
             var corroborated = false
             var splitLeaders = false
+            var verifiedScores: [Candidate] = []
         }
 
         func rank(_ item: Reading, cache shared: Separation.Cache = .init()) -> Ranking {
             var all = directory
             var sources: [String: Set<UUID>] = [:]
             var recordings: [String: [UUID: [Pair]]] = [:]
+            var here: [String: [Pair]] = [:]
             var filtered = false
             for (id, entries) in local {
                 let others = entries.filter {
@@ -131,25 +141,53 @@ public struct SpeakerRecognition: Sendable {
                 }
                 if others.count != entries.count { filtered = true }
                 for (line, pair) in others {
+                    if approvedHere.contains(line) {
+                        here[id, default: []].append(pair)
+                        continue
+                    }
                     guard let source = sourceIDs[line] else { continue }
                     sources[id, default: []].insert(source)
                     recordings[id, default: [:]][source, default: []].append(pair)
                 }
-                if !others.isEmpty { all[id, default: []].append(contentsOf: others.map(\.1)) }
+                let general = others.filter { !approvedHere.contains($0.0) }
+                if !general.isEmpty { all[id, default: []].append(contentsOf: general.map(\.1)) }
             }
             let cache = filtered ? Separation.Cache() : shared
             func winner(_ pair: Pair) -> String? {
                 Separation.winner(pair, bank: all, duration: item.length, strong: item.strong, sources: sources, cache: cache)
+            }
+            // A directory winner must also clear each competing meeting sample.
+            // Averaging samples together could conceal a strong local rival.
+            func clearsRoom(_ id: String) -> Bool {
+                for (other, samples) in here where other != id {
+                    for input in [item.vector, item.verification].compactMap({ $0 }) {
+                        guard let own = Separation.score(input, all[id] ?? []) else { return false }
+                        for sample in samples {
+                            guard let rival = Separation.score(input, [sample]),
+                                  own.a - rival.a >= 0.18, own.b - rival.b >= 0.16 else { return false }
+                        }
+                    }
+                }
+                return true
             }
             let raw = winner(item.vector)
             var conflict = false
             var split = false
             if let checked = item.verification {
                 let second = winner(checked)
-                if let raw, raw == second { return Ranking(winner: raw, scores: []) }
-                if !item.strong, item.length >= 2.5, item.quality >= 60,
+                if !here.isEmpty, !item.strong, item.length >= 2.5, item.quality >= 60,
+                   let id = roomWinner(item.vector, checked, here: here, all: all),
+                   raw == nil || raw == id, second == nil || second == id {
+                    return Ranking(winner: id, scores: [])
+                }
+                if let raw, raw == second {
+                    if clearsRoom(raw) { return Ranking(winner: raw, scores: []) }
+                    conflict = true
+                }
+                if !conflict, !item.strong, item.length >= 2.5, item.quality >= 60,
                    let id = Separation.corroborated(item.vector, checked, bank: all, recordings: recordings, cache: cache) {
-                    return Ranking(winner: id, scores: [], corroborated: true)
+                    if clearsRoom(id) { return Ranking(winner: id, scores: [], corroborated: true) }
+                    conflict = true
                 }
                 // A single encoder can disagree even when no joint candidate passes.
                 // Keep conflicting clips out of future enrollment and batch decisions.
@@ -166,17 +204,22 @@ public struct SpeakerRecognition: Sendable {
                 }
                 let first = leaders(item.vector), other = leaders(checked)
                 split = first.count > 1 || other.count > 1
-                conflict = !first.isEmpty && !other.isEmpty && first.isDisjoint(with: other)
+                conflict = conflict || !first.isEmpty && !other.isEmpty && first.isDisjoint(with: other)
                     || (raw != nil && other.count > 1) || (second != nil && first.count > 1)
             } else if !item.requiresVerification, let raw {
-                return Ranking(winner: raw, scores: [])
+                if clearsRoom(raw) { return Ranking(winner: raw, scores: []) }
+                conflict = true
             }
             // Keep raw scores for human review. Never select the higher of two paths.
-            let scores = all.compactMap { id, samples -> Candidate? in
-                guard let hit = Separation.score(item.vector, samples), let identity = identities[id] else { return nil }
-                return Candidate(person: identity, primary: hit.a, verifier: hit.b)
+            for (id, samples) in here { all[id, default: []].append(contentsOf: samples) }
+            func candidates(_ pair: Pair) -> [Candidate] {
+                all.compactMap { id, samples -> Candidate? in
+                    guard let hit = Separation.score(pair, samples), let identity = identities[id] else { return nil }
+                    return Candidate(person: identity, primary: hit.a, verifier: hit.b)
+                }
             }
-            return Ranking(winner: nil, scores: scores, conflict: conflict, splitLeaders: split)
+            return Ranking(winner: nil, scores: candidates(item.vector), conflict: conflict, splitLeaders: split,
+                           verifiedScores: item.verification.map(candidates) ?? [])
         }
     }
 
@@ -267,6 +310,10 @@ public struct SpeakerRecognition: Sendable {
         var origins = timelines
         if let edit = clean.recordingEdit { origins[clean.id] = edit }
         var bank = Bank()
+        bank.approvedHere = selection.approvedClips
+        for line in clean.utterances where line.voiceReference?.meetingSample == true && !line.overlap {
+            bank.approvedHere.insert(line.id)
+        }
         var indexed = Set<UUID>()
         var usable = Set<String>()
         for profile in profiles {
@@ -278,6 +325,9 @@ public struct SpeakerRecognition: Sendable {
                 let pair = Pair(first: vectors.0, second: vectors.1)
                 let record = evidence.indices.contains(i) ? evidence[i] : person.referenceSample.flatMap { person.evidence?[$0] }
                 if let record {
+                    // A local correction overrides the old reference only here.
+                    if bank.approvedHere.contains(record.line) { continue }
+                    if case .noise = answers[record.line] { continue }
                     indexed.insert(record.line)
                     guard record.condition != .clipped, record.condition != .unusable else { continue }
                     let overlap = VoiceRegrouping.overlappingLines(clean, evidence: [record], timelines: timelines)
@@ -346,8 +396,9 @@ public struct SpeakerRecognition: Sendable {
         }
         try Task.checkCancellation()
         await progress(.organizing)
+        var reviewRanks: [UUID: Bank.Ranking] = [:]
         let resolved = try resolve(clean, readings: readings, bank: bank, personal: personal,
-                                         answers: answers, missing: roster.count - usable.count)
+                                   answers: answers, missing: roster.count - usable.count) { reviewRanks = $0 }
         let note = resolved.0
         var report = resolved.1
         report.scope = selection
@@ -357,6 +408,21 @@ public struct SpeakerRecognition: Sendable {
             let noise = try await BackgroundNoise.detect(note, vault: vault, directory: roster, timelines: timelines)
             let ids = Set(note.utterances.filter { noise[$0.speaker] != nil }.map(\.id))
             report.separateNoise(ids)
+        }
+        // Noise detection and attribution always see the original acoustic groups.
+        // Batching is a review convenience only. Nothing is relabelled until confirmed.
+        report.initialVoiceGroupCount = report.voiceGroups.count
+        report.prompts = try reviewBatches(report.voiceGroups, readings: readings, rankings: reviewRanks) + report.deferredGroups
+        var projected: [UUID: Set<UUID>] = [:]
+        if answers.isEmpty {
+            let known = Set(clean.utterances.compactMap { $0.voiceReference == nil ? nil : $0.id })
+            report.representatives = try anchors(report.voiceGroups, readings: readings,
+                                                 rankings: reviewRanks, excluding: known.union(indexed)) { projected[$0] = $1 }
+        }
+        let pending = Set(report.voiceGroups.flatMap { $0.clips.map(\.id) })
+        if !pending.isEmpty {
+            report.live = LiveIndex(bank: bank, rows: Dictionary(uniqueKeysWithValues:
+                readings.filter { pending.contains($0.clip.id) }.map { ($0.clip.id, $0) }), projected: projected)
         }
         return (note, report)
     }
@@ -372,7 +438,8 @@ public struct SpeakerRecognition: Sendable {
     }
 
     static func resolve(_ clean: Meeting, readings: [Reading], bank: Bank, personal: UUID?,
-                        answers: [UUID: Answer], missing: Int) throws -> (Meeting, Self) {
+                        answers: [UUID: Answer], missing: Int,
+                        capture: (([UUID: Bank.Ranking]) -> Void)? = nil) throws -> (Meeting, Self) {
         var note = clean
         let byID = Dictionary(uniqueKeysWithValues: readings.map { ($0.clip.id, $0) })
         var named: [String: String] = [:]
@@ -397,6 +464,7 @@ public struct SpeakerRecognition: Sendable {
             try Task.checkCancellation()
             rankings[item.clip.id] = bank.rank(item, cache: cache)
         }
+        capture?(rankings)
         let groupable = Set(eligible.map { $0.clip.id })
         var targets: [UUID: String] = [:]
         var prompts: [Prompt] = []

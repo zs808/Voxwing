@@ -75,8 +75,14 @@ struct VoiceAuditSheet: View {
     @State private var contact: UUID?
     @State private var enroll = false
     @State private var wholeGroup = false
+    @State private var sampling = false
     @State private var completed = false
     @State private var batchCount = 0
+    @State private var unseen: [SpeakerRecognition.Prompt] = []
+    @State private var revision = 0
+    @State private var refreshing = false
+    @State private var solvingRest = false
+    @State private var matched: Int?
     @State private var filter: SpeakerRecognition.Prompt.Kind?
     @State private var noiseSelection = Set<UUID>()
     @State private var confirmNoise = false
@@ -110,16 +116,20 @@ struct VoiceAuditSheet: View {
                 app.recognition = updated
                 answers = []
                 queue = []
+                unseen = []
+                matched = nil
                 filter = nil
                 noiseSelection.removeAll()
                 name = ""
                 contact = nil
                 wholeGroup = false
                 enroll = false
-                completed = true
-                expanded = true
+                completed = !sampling
+                expanded = !sampling
+                sampling = false
             } else { failedSave = true }
         }
+        .task(id: revision) { await refresh(revision) }
         .onDisappear { session.stop() }
     }
 
@@ -160,6 +170,10 @@ struct VoiceAuditSheet: View {
             }
             Divider()
             if !completed && !result.prompts.isEmpty {
+                if filter == nil && !result.representatives.isEmpty {
+                    Text(String(localized: "Label a few clear examples to rematch similar turns. You can skip any example."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 ViewThatFits(in: .horizontal) {
                     groupFilter.pickerStyle(.segmented).fixedSize()
                     groupFilter.pickerStyle(.menu).frame(maxWidth: 285)
@@ -229,8 +243,18 @@ struct VoiceAuditSheet: View {
                     }
                 } else if !completed, let first = visiblePrompts.first {
                     Button(String(localized: "Later")) { dismiss() }
+                    let offer = filter == nil && !result.representatives.isEmpty
                     Button(String(format: String(localized: "Start review (%lld)"), visiblePrompts.count)) { begin(first, all: true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(offer ? Color.secondary : Color.accentColor)
+                    if offer {
+                        Button(String(format: String(localized: "Label meeting samples first (%lld)"), result.representatives.count)) {
+                            session.stop()
+                            sampling = true
+                            queue = result.representatives
+                            unseen = queue
+                            batchCount = queue.count
+                        }.buttonStyle(.borderedProminent)
+                    }
                 } else {
                     Button(String(localized: "Done")) { dismiss() }.buttonStyle(.borderedProminent)
                 }
@@ -269,14 +293,23 @@ struct VoiceAuditSheet: View {
 
     private func begin(_ first: SpeakerRecognition.Prompt, all: Bool) {
         session.stop()
+        sampling = false
         queue = all ? visiblePrompts : [first]
+        unseen = queue
         batchCount = queue.count
     }
 
     @ViewBuilder private func review(_ item: SpeakerRecognition.Prompt) -> some View {
         HStack {
-            Text(item.conflictingAudio ? String(localized: "Conflicting matches") : item.kind.title).font(.title2.bold())
+            Text(item.provisionalName != nil ? String(localized: "Provisional match") : sampling ? String(localized: "Label a meeting sample") :
+                (item.conflictingAudio ? String(localized: "Conflicting matches") : item.kind.title)).font(.title2.bold())
             Spacer()
+            if refreshing || solvingRest {
+                Text(String(localized: "Rematching in background…")).font(.caption).foregroundStyle(.secondary)
+            } else if let matched {
+                Text(String(format: String(localized: "%lld provisional matches"), matched))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("\(batchCount - queue.count + 1) / \(batchCount)").monospacedDigit().foregroundStyle(.secondary)
         }
         HStack {
@@ -287,30 +320,33 @@ struct VoiceAuditSheet: View {
             .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
         if !item.candidates.isEmpty {
             VoiceCandidates(item: item, selected: .init(name, contact: contact)) { person in
+                if name != person.name || contact != person.contact {
+                    wholeGroup = !refreshing && !sampling && item.recommendsBatch
+                }
                 name = person.name
                 contact = person.contact
-            }
+            }.disabled(refreshing)
         } else {
             Text(item.headline).foregroundStyle(.secondary)
         }
         HStack {
             Menu(String(localized: "Choose name")) {
                 ForEach(app.knownVoices.filter { result.scope.contacts?.contains($0.id) != false }) { person in
-                    Button(person.displayName) { contact = person.id; name = person.name }
+                    Button(person.displayName) { wholeGroup = false; contact = person.id; name = person.name }
                 }
                 let choices = Set(result.scope.guests + Array(result.scope.local ?? []) + answers.filter { $0.contact == nil }.map(\.name))
                 ForEach(choices.filter { !$0.isEmpty }.sorted(), id: \.self) { value in
-                    Button(value) { contact = nil; name = value }
+                    Button(value) { wholeGroup = false; contact = nil; name = value }
                 }
             }.fixedSize()
-            TextField(String(localized: "Other or new speaker"), text: Binding(get: { name }, set: { name = $0; contact = nil }))
+            TextField(String(localized: "Other or new speaker"), text: Binding(get: { name }, set: { wholeGroup = false; name = $0; contact = nil }))
                 .textFieldStyle(.roundedBorder)
         }
         let collision = contact == nil && app.knownVoices.contains { $0.name == name.trimmed }
         if collision {
             Text(String(localized: "This name will stay separate from the same-named contact.")).foregroundStyle(.secondary)
         }
-        if item.count > 1 {
+        if item.count > 1 && !item.conflictingAudio && !refreshing {
             HStack {
                 Toggle(String(format: String(localized: "Apply to all %lld similar turns"), item.count), isOn: $wholeGroup)
                 Spacer()
@@ -320,34 +356,39 @@ struct VoiceAuditSheet: View {
             }
         }
         let sampleAllowed = item.canSample(.init(name.trimmed, contact: contact))
-        if sampleAllowed {
-            Toggle(String(localized: "Also add this excerpt to voice contacts"), isOn: $enroll).disabled(collision)
-            Text(String(localized: "Only the displayed excerpt becomes a sample. Other turns are scored individually unless you select the group."))
+        if sampling && sampleAllowed {
+            Text(String(localized: "Label only this excerpt. We’ll compare the remaining turns again in this version. Nothing is added to voice contacts."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if sampleAllowed {
+            Toggle(String(localized: "Also add this excerpt to voice contacts"), isOn: $enroll).disabled(collision || refreshing)
+            Text(item.count == 1 ? String(localized: "Only this excerpt becomes a meeting sample.") :
+                 String(localized: "Only the displayed excerpt becomes a sample. Other turns are scored individually unless you select the group."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             Text(String(localized: "This excerpt will not be used as a voice sample.")).foregroundStyle(.secondary)
         }
         Divider()
         HStack {
-            Button(String(localized: "Mark as noise")) {
+            Button(item.count > 1 ? String(localized: "Mark this clip as noise") : String(localized: "Mark as noise")) {
                 answers.append(.init(clip: item.clip, name: "", contact: nil, enroll: false, noise: true, useSample: false,
-                                     additional: wholeGroup ? Array(item.clips.dropFirst()) : []))
+                                     additional: []))
                 advance()
             }
             Spacer()
             Button(String(localized: "Skip")) { advance() }
-            Button(queue.count == 1 ? String(localized: "Confirm and save") : String(localized: "Confirm and continue")) {
+            Button(queue.count == 1 ? (sampling ? String(localized: "Confirm and rematch") : String(localized: "Confirm and save")) : String(localized: "Confirm and continue")) {
                 answers.append(.init(clip: item.clip, name: String(name.trimmed.prefix(120)), contact: contact,
-                                     enroll: enroll && !collision && sampleAllowed, useSample: sampleAllowed,
+                                     enroll: !sampling && !refreshing && enroll && !collision && sampleAllowed, useSample: sampleAllowed,
                                      additional: wholeGroup ? Array(item.clips.dropFirst()) : []))
                 advance()
-            }.buttonStyle(.borderedProminent).disabled(name.trimmed.isEmpty)
+            }.buttonStyle(.borderedProminent).disabled(name.trimmed.isEmpty || refreshing)
         }
         HStack {
             Button(String(localized: "Discard and close")) { dismiss() }
             Spacer()
             if !answers.isEmpty {
-                Button(String(format: String(localized: "Save %lld reviewed groups and finish"), answers.count)) { submit() }
+                Button(sampling ? String(localized: "Use these samples and rematch") :
+                       String(format: String(localized: "Save %lld reviewed groups and finish"), answers.count)) { submit() }
             }
         }.buttonStyle(.link)
     }
@@ -358,11 +399,67 @@ struct VoiceAuditSheet: View {
         contact = nil
         enroll = false
         wholeGroup = false
-        queue.removeFirst()
-        if queue.isEmpty, !answers.isEmpty { submit() }
+        let seen = queue.removeFirst()
+        unseen = unseen.compactMap { $0.excluding(seen) }
+        refreshing = answers.contains { $0.useSample || $0.noise }
+        solvingRest = false
+        revision += 1
+        if queue.isEmpty {
+            refreshing = false
+            if answers.isEmpty { sampling = false } else { submit() }
+        }
+    }
+
+    private func refresh(_ request: Int) async {
+        guard let current = queue.first, !saving, !failedSave, request == revision else { return }
+        var samples: [UUID: SpeakerRecognition.Identity] = [:]
+        var answered = Set<UUID>()
+        for answer in answers {
+            answered.insert(answer.clip.id)
+            answered.formUnion(answer.additional.map(\.id))
+            if answer.useSample && !answer.noise {
+                samples[answer.clip.id] = .init(answer.name, contact: answer.contact)
+            }
+        }
+        let noise = Set(answers.filter(\.noise).map(\.clip.id))
+        guard !samples.isEmpty || !noise.isEmpty else { return }
+        refreshing = true
+        defer {
+            if revision == request {
+                refreshing = false
+                solvingRest = false
+            }
+        }
+        let later = unseen.compactMap { $0.excluding(current) }
+        // The current clip is safe to confirm as soon as its own group has
+        // been checked. The rest of the meeting can still be processing.
+        guard let focus = try? await result.refreshReview(in: session.source, samples: samples,
+                                                          answered: answered, upcoming: [current], active: current.id,
+                                                          noise: noise, focusOnly: true),
+              !Task.isCancelled, revision == request, !saving, !failedSave, queue.first?.id == current.id,
+              focus.remaining.first?.id == current.id else { return }
+        let visited = batchCount - queue.count
+        queue = focus.remaining + Array(queue.dropFirst())
+        batchCount = visited + queue.count
+        wholeGroup = false
+        enroll = false
+        refreshing = false
+        solvingRest = true
+        guard let update = try? await result.refreshReview(in: session.source, samples: samples,
+                                                           answered: answered, upcoming: [current] + later,
+                                                           active: current.id, noise: noise, sampling: sampling),
+              !Task.isCancelled, request == revision, !saving, !failedSave,
+              queue.first?.id == current.id else { return }
+        guard update.remaining.first?.id == current.id else { return }
+        queue = update.remaining
+        batchCount = visited + queue.count
+        matched = update.matched
     }
 
     private func submit() {
+        revision += 1
+        refreshing = false
+        solvingRest = false
         session.stop()
         do {
             try app.submitAnswers(session.source, answers: answers)
@@ -385,7 +482,10 @@ extension SpeakerRecognition.Prompt.Kind {
 
 extension SpeakerRecognition.Prompt {
     var headline: String {
-        if conflictingAudio { return String(localized: "Original and enhanced audio disagree. Listen and choose a name.") }
+        if let provisionalName {
+            return provisionalName + " · " + String(localized: "Skip to keep the provisional match, or choose a name to correct it.")
+        }
+        if conflictingAudio { return String(localized: "Voice matches disagree. Listen and choose a name.") }
         if suggestedNoise { return String(localized: "Possible background noise") }
         if kind == .insufficient { return String(localized: "Short, overlapping or unavailable audio") }
         if candidates.isEmpty { return String(localized: "No close reference. Listen to check for a new speaker.") }
@@ -434,8 +534,10 @@ struct VoiceCandidates: View {
                     }
                 }
             }.frame(height: CGFloat(item.candidates.count) * 42)
-            Text(item.kind == .multiple
+            Text(item.conflictingAudio ? String(localized: "Voice matches disagree. Listen and choose a name.")
+                 : item.kind == .multiple
                  ? String(localized: "Several voices are similar. The scores are too close for an automatic match.")
+                 : item.count > 1 ? String(localized: "The scores are averages. Individual turns still need checking.")
                  : String(localized: "The similarity is below the automatic match threshold."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

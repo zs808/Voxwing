@@ -113,7 +113,7 @@ extension Workspace {
             guard !line.overlap, clip.range.upperBound - clip.range.lowerBound >= 1.5 else { throw WorkflowError.edited }
             selection.approvedClips.insert(clip.id)
             draft.utterances[i].voiceReference = .init(name: person.name, contact: person.contact,
-                offsets: (clip.range.lowerBound - line.start)..<(clip.range.upperBound - line.start))
+                offsets: (clip.range.lowerBound - line.start)..<(clip.range.upperBound - line.start), meetingSample: true)
             if answer.enroll {
                 let destination = person.id
                 let excerpt = EnrollmentClip(id: clip.id, speaker: destination, track: clip.track, range: clip.range, text: line.text)
@@ -150,7 +150,8 @@ extension Workspace {
             for i in draft.utterances.indices {
                 guard selection.approvedClips.contains(draft.utterances[i].id),
                       let ref = draft.utterances[i].voiceReference, ref.contact == nil, let owner = added[ref.name] else { continue }
-                draft.utterances[i].voiceReference = .init(name: ref.name, contact: owner, offsets: ref.offsets)
+                draft.utterances[i].voiceReference = .init(name: ref.name, contact: owner, offsets: ref.offsets,
+                                                           meetingSample: ref.meetingSample)
             }
         }
         let (next, result) = try await SpeakerRecognition.analyzeWithProgress(draft, vault: vault, directory: updated,
@@ -191,9 +192,15 @@ extension Workspace {
               case .recognition(let active) = sheet, active == source.id, voiceAudit?.source == source,
               let report = recognition, source.currentKind == .voices, source.versionNumber == report.version,
               answers.allSatisfy({ answer in
-                  report.prompts.contains { group in
-                      group.id == answer.clip.id && group.clip.range == answer.clip.range &&
-                          (answer.additional.isEmpty || group.clips.dropFirst().map(\.id) == answer.additional.map(\.id))
+                  report.representatives.contains { item in
+                      item.id == answer.clip.id && item.clip.range == answer.clip.range && answer.additional.isEmpty
+                          && !answer.enroll
+                  } || report.prompts.contains { group in
+                      // Live review may drop matched turns. A submission must
+                      // remain a subset of a single original prompt.
+                      ([answer.clip] + answer.additional).allSatisfy { clip in
+                          group.clips.contains { $0.id == clip.id && $0.range == clip.range && $0.track == clip.track }
+                      }
                   }
               }),
               !voiceStorageError, !dirty.contains(source.id) else { throw WorkflowError.edited }

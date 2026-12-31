@@ -120,7 +120,10 @@ public struct Utterance: Identifiable, Codable, Equatable, Sendable {
         public let name: String
         public let contact: UUID?
         public let offsets: Range<Double>
-        public init(name: String, contact: UUID?, offsets: Range<Double>) {
+        /// Older references keep their original scoring rules.
+        public let meetingSample: Bool?
+        public init(name: String, contact: UUID?, offsets: Range<Double>, meetingSample: Bool? = nil) {
+            self.meetingSample = meetingSample
             self.name = name
             self.contact = contact
             self.offsets = offsets

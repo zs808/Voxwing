@@ -1549,3 +1549,17 @@
 "%lld speakers" = "%lld speakers";
 "1 turn compared" = "1 turn compared";
 "%lld turns compared" = "%lld turns compared";
+"Label meeting samples first (%lld)" = "Label meeting samples first (%lld)";
+"Label a meeting sample" = "Label a meeting sample";
+"Label only this excerpt. We’ll compare the remaining turns again in this version. Nothing is added to voice contacts." = "Label only this excerpt. We’ll compare the remaining turns again in this version. Nothing is added to voice contacts.";
+"Mark this clip as noise" = "Mark this clip as noise";
+"Confirm and rematch" = "Confirm and rematch";
+"Use these samples and rematch" = "Use these samples and rematch";
+"Label a few clear examples to rematch similar turns. You can skip any example." = "Label a few clear examples to rematch similar turns. You can skip any example.";
+"Voice matches disagree. Listen and choose a name." = "Voice matches disagree. Listen and choose a name.";
+"The scores are averages. Individual turns still need checking." = "The scores are averages. Individual turns still need checking.";
+"Rematching in background…" = "Rematching in background…";
+"%lld provisional matches" = "%lld provisional matches";
+"Provisional match" = "Provisional match";
+"Skip to keep the provisional match, or choose a name to correct it." = "Skip to keep the provisional match, or choose a name to correct it.";
+"Only this excerpt becomes a meeting sample." = "Only this excerpt becomes a meeting sample.";

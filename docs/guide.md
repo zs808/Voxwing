@@ -55,6 +55,10 @@ Recaps are manual by default. Review and name speakers in **Transcript**, then o
 
 Click **Identify speakers** next to the meeting tabs. Voxwing reuses existing text and compares turns with voice contacts and samples from this meeting. When text is missing, review the provider before confirming cloud transcription. Manual identification skips automatic recaps.
 
+If Voxwing finds clear examples that cover several uncertain turns, choose **Label meeting samples first**. Listen and name just the excerpt, skip it, or mark it as noise. The first pass offers up to eight examples and stops early when additional samples cover too few new turns. You can also finish early. While you listen, Voxwing uses confirmed examples to refresh later suggestions in memory. It keeps the current item in place. A later conflicting example can bring a provisional match back for review. Discarding the review drops these unsaved labels. When you save, Voxwing compares the remaining turns again in the same version. These samples stay with this meeting and do not update voice contacts.
+
+The review list combines acoustically similar groups with matching shortlists. Selecting the suggested speaker checks **Apply to all** only when every turn supports that person on both audio paths. Listen to the group and clear the checkbox if the voices differ. Marking the current excerpt as noise affects only that clip.
+
 Switch versions beside the meeting title to compare results. Voxwing saves new text before refining speaker labels so a later failure does not lose the transcript.
 
 ## Make a recording
