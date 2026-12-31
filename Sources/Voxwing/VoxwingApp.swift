@@ -70,22 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NSWorkspace.shared.notificationCenter
-        for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            center.addObserver(self, selector: #selector(locked), name: event, object: nil)
-        }
-        for event in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            center.addObserver(self, selector: #selector(unlocked), name: event, object: nil)
+        for event in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            center.addObserver(self, selector: #selector(sessionChanged), name: event, object: nil)
         }
         let distributed = DistributedNotificationCenter.default()
-        distributed.addObserver(self, selector: #selector(locked), name: .init("com.apple.screenIsLocked"), object: nil)
-        distributed.addObserver(self, selector: #selector(unlocked), name: .init("com.apple.screenIsUnlocked"), object: nil)
+        for event in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            distributed.addObserver(self, selector: #selector(sessionChanged), name: .init(event), object: nil)
+        }
     }
 
-    @objc private func locked(_ event: Notification) {
-        owner?.sessionGate.receive(event.name)
-        owner?.prepareForSleep()
+    @objc private func sessionChanged(_ event: Notification) {
+        owner?.handleSessionEvent(event.name)
     }
-    @objc private func unlocked(_ event: Notification) { owner?.sessionGate.receive(event.name) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

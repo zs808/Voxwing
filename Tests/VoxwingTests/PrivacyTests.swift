@@ -30,6 +30,103 @@ struct PrivacyTests {
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
+    @MainActor @Test func screenLockKeepsTheSameRecordingButStopsLiveDelivery() throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        app.sessionGate = SessionGate(consoleReady: { true })
+        var note = Meeting(title: "Lock", origin: .call)
+        note.state = .recording
+        try #require(app.insert(note))
+        let choice = CaptureChoice(mode: .live, writer: .codex, confirmed: true)
+        let plan = try #require(try choice.plan(in: Preferences(), localOnly: false))
+        let live = LiveSession(id: note.id, app: nil, microphone: true, room: false, plan: plan)
+        live.phase = .recording
+        live.micMuted = true
+        app.session = live
+        app.handleSessionEvent(.init("com.apple.screenIsLocked"))
+        app.handleSessionEvent(.init("com.apple.screenIsLocked"))
+        app.muteRecording()
+        app.pauseRecording()
+        #expect(app.screenLocked && !live.delivering && live.micMuted)
+        #expect(app.meeting(note.id)?.warnings.count == 1)
+        #expect(app.session === live && live.phase == .recording && live.ending == nil)
+        app.receive(.levels(elapsed: 765, microphone: 0, system: 0.5), in: live)
+        app.handleSessionEvent(.init("com.apple.screenIsUnlocked"))
+        #expect(!app.screenLocked && !live.delivering)
+        #expect(app.session === live && live.elapsed == 765 && live.phase == .recording)
+        #expect(app.meeting(note.id)?.state == .recording)
+        live.phase = .paused
+        app.handleSessionEvent(.init("com.apple.screenIsLocked"))
+        app.pauseRecording()
+        app.handleSessionEvent(.init("com.apple.screenIsUnlocked"))
+        #expect(app.session === live && live.phase == .paused && live.ending == nil)
+    }
+
+    @MainActor @Test func lockDoesNotStartCaptureAndSleepOrSwitchStillEndsIt() async throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                      Notification.Name("com.apple.screenIsLocked")] {
+            app.sessionGate = SessionGate(consoleReady: { true })
+            var note = Meeting(title: "Suspend", origin: .room)
+            note.state = .recording
+            note.notes = "Keep"
+            try #require(app.insert(note))
+            let live = LiveSession(id: note.id, app: nil, microphone: true, room: true)
+            app.session = live
+            if event != .init("com.apple.screenIsLocked") {
+                live.phase = .recording
+                app.handleSessionEvent(.init("com.apple.screenIsLocked"))
+                #expect(live.ending == nil && live.phase == .recording)
+            } else {
+                live.startup = Task { try? await Task.sleep(for: .seconds(10)) }
+            }
+            app.handleSessionEvent(event)
+            if let startup = live.startup { #expect(startup.isCancelled) }
+            #expect(live.phase == .stopping && live.ending != nil)
+            app.handleSessionEvent(.init("com.apple.screenIsUnlocked"))
+            if event != .init("com.apple.screenIsLocked") { #expect(app.screenLocked) }
+            await live.ending?.value
+            #expect(app.session == nil && app.meeting(note.id)?.state == .interrupted)
+            #expect(app.meeting(note.id)?.notes == "Keep")
+        }
+    }
+
+    @MainActor @Test func lockedCallOnlyStopsAfterSustainedInactivity() async throws {
+        let app = Workspace(demo: true)
+        app.bootstrap()
+        defer { app.shutdown() }
+        app.sessionGate = SessionGate(consoleReady: { true })
+        let call = AudioApplication(bundleID: "test.call", name: "Call", hasInput: true, hasOutput: true)
+        var note = Meeting(title: "Call", origin: .call)
+        note.state = .recording
+        try #require(app.insert(note))
+        let live = LiveSession(id: note.id, app: call, microphone: true, room: false)
+        live.phase = .recording
+        live.followsCall = true
+        live.automaticAppID = call.id
+        app.session = live
+        let start = Date()
+        app.detector.follow(call, now: start)
+        app.handleSessionEvent(.init("com.apple.screenIsLocked"))
+        #expect(live.automaticProcessingCancelled)
+        app.preferences.stopAfterCall = false
+        await app.checkLockedCallEnd(now: start) { _ in Issue.record("Opted out"); return false }
+        app.preferences.stopAfterCall = true
+        await app.checkLockedCallEnd(now: start) { _ in false }
+        await app.checkLockedCallEnd(now: start.addingTimeInterval(14)) { _ in true }
+        await app.checkLockedCallEnd(now: start.addingTimeInterval(15)) { _ in false }
+        await app.checkLockedCallEnd(now: start.addingTimeInterval(29)) { _ in false }
+        #expect(live.phase == .recording && live.ending == nil)
+        await app.checkLockedCallEnd(now: start.addingTimeInterval(30)) { _ in false }
+        #expect(live.phase == .stopping)
+        await live.ending?.value
+        #expect(app.meeting(note.id)?.state == .interrupted && app.session == nil)
+        #expect(app.screenLocked && app.jobs.isEmpty)
+    }
+
     @Test func aPowerOrSessionWakeCannotClearAScreenLock() {
         var gate = SessionGate()
         gate.receive(.init("com.apple.screenIsLocked"))

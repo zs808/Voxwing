@@ -114,7 +114,7 @@ import Testing
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(app.player.time > 0.2 && app.player.time <= 1.7)
-            app.prepareForSleep()
+            app.handleSessionEvent(.init("com.apple.screenIsLocked"))
             #expect(!app.player.playing)
         }
     }

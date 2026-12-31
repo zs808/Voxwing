@@ -648,7 +648,7 @@
 "The recording could not be decoded. Try a WAV, M4A, MP3 or MOV file." = "The recording could not be decoded. Try a WAV, M4A, MP3 or MOV file.";
 "The recording device could not be created." = "The recording device could not be created.";
 "The search index is ready for a trial run." = "The search index is ready for a trial run.";
-"The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac stops active recording and pauses playback." = "The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac stops active recording and pauses playback.";
+"The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac keeps recording and pauses playback. Sleep stops recording." = "The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac keeps recording and pauses playback. Sleep stops recording.";
 "The selected app is no longer available. Start audio in the app or choose another source." = "The selected app is no longer available. Start audio in the app or choose another source.";
 "The selected input device changed during recording." = "The selected input device changed during recording.";
 "The sign-in crash only happens when an old session has expired. I can reproduce it now." = "The sign-in crash only happens when an old session has expired. I can reproduce it now.";

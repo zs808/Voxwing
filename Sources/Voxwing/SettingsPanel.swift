@@ -233,7 +233,7 @@ private struct PrivacySettings: View {
         }
         Section(String(localized: "Data sharing")) {
             Hint(String(localized: "Remote processing requires a confirmation. Private meetings exclude cloud requests and local agents. Your local model server can still handle content, so only configure servers you trust."))
-            Hint(String(localized: "The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac stops active recording and pauses playback."))
+            Hint(String(localized: "The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac keeps recording and pauses playback. Sleep stops recording."))
             Button(String(localized: "Open Privacy & Security…")) {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
                     NSWorkspace.shared.open(url)

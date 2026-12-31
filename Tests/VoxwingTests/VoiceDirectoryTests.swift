@@ -673,8 +673,9 @@ import Testing
         try player.toggle(b)
         #expect(player.contactID == nil)
         try player.toggle(b)
-        app.prepareForSleep()
+        app.handleSessionEvent(.init("com.apple.screenIsLocked"))
         #expect(player.contactID == nil)
+        app.handleSessionEvent(.init("com.apple.screenIsUnlocked"))
         try player.toggle(a)
         let deadline = ContinuousClock.now + .seconds(6)
         while player.contactID != nil && ContinuousClock.now < deadline {

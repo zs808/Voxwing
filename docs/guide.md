@@ -67,7 +67,7 @@ Switch versions beside the meeting title to compare results. Voxwing saves new t
 
 ![Live recording with separate microphone and call levels in the fictional example](../assets/screenshot-macos-live.png)
 
-Locking the Mac, switching users, sleeping or quitting stops capture. On return, open the saved meeting and use **Transcript → Transcribe** if processing was interrupted. If you see a warning, check the tracks before deleting anything. Recording uses approximately 115 MB per hour per track.
+Locking the Mac keeps the current recording running in the same meeting. A paused recording stays paused. If you enabled **Stop 15 seconds after the call ends**, Voxwing still checks for the end of the current call while locked and saves the recording without starting analysis. Voxwing prevents idle system sleep only while recording. The display can still turn off. Switching users, putting the Mac to sleep or quitting stops capture. On return, open the saved meeting and use **Transcript → Transcribe** if processing was interrupted. If you see a warning, check the tracks before deleting anything. Recording uses approximately 115 MB per hour per track.
 
 ## Captions and speakers
 

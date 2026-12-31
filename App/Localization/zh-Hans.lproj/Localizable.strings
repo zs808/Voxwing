@@ -648,7 +648,7 @@
 "The recording could not be decoded. Try a WAV, M4A, MP3 or MOV file." = "无法解码录音，请尝试 WAV、M4A、MP3 或 MOV 文件。";
 "The recording device could not be created." = "无法创建录音设备。";
 "The search index is ready for a trial run." = "搜索索引可以试用了。";
-"The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac stops active recording and pauses playback." = "搜索索引仅存于内存。日历访问与说话人建议均为可选。锁定 Mac 会停止录音并暂停播放。";
+"The search index lives in memory. Calendar access and speaker suggestions are optional. Locking this Mac keeps recording and pauses playback. Sleep stops recording." = "搜索索引仅存于内存。日历访问与说话人建议均为可选。锁屏后继续录音，暂停播放。Mac 进入睡眠时会停止录音。";
 "The selected app is no longer available. Start audio in the app or choose another source." = "所选应用已不可用。请在应用中播放音频或选择其他来源。";
 "The selected input device changed during recording." = "所选输入设备在录音期间发生了变化。";
 "The sign-in crash only happens when an old session has expired. I can reproduce it now." = "只有旧会话过期才会出现登录闪退。我现在能复现了。";

@@ -38,6 +38,7 @@ final class LiveSession {
     // Only the allowlist countdown sets this identifier.
     var automaticAppID: String?
     private(set) var automaticProcessingCancelled = false
+    @ObservationIgnored var startup: Task<Void, Never>?
     @ObservationIgnored var listener: Task<Void, Never>?
     @ObservationIgnored var ending: Task<Void, Never>?
 
@@ -164,17 +165,27 @@ extension Workspace {
                 self.receive(event, in: live)
             }
         }
-        Task {
+        live.startup = Task {
+            defer { live.startup = nil }
+            guard session === live, live.phase == .starting else { return }
             do {
                 if let plan, plan.mode == .live {
                     let windows = await plan.liveWindows(room: room, microphone: microphone)
                     guard session === live, live.phase == .starting else { return }
                     live.clipSeconds = windows
                 }
+                guard !screenLocked else {
+                    stopRecording(analyze: false)
+                    return
+                }
                 try await live.recorder.start(folder: vault.directory(for: id), target: target,
                                               microphone: microphone, speech: speech,
                                               clipSeconds: live.clipSeconds, clips: clipHandler)
                 guard session === live, live.phase == .starting else { return }
+                guard !screenLocked else {
+                    stopRecording(analyze: false)
+                    return
+                }
                 live.phase = .recording
                 if preferences.floatingControls { panels.showControls(self, live: live) }
             } catch {
@@ -257,20 +268,20 @@ extension Workspace {
     }
 
     func pauseRecording() {
-        guard let live = session, live.canControl else { return }
+        guard !screenLocked, let live = session, live.canControl else { return }
         let pause = live.phase == .recording
         live.phase = pause ? .paused : .recording
         Task { await live.recorder.setPaused(pause) }
     }
 
     func muteRecording() {
-        guard let live = session, live.canControl, live.microphone else { return }
+        guard !screenLocked, let live = session, live.canControl, live.microphone else { return }
         live.micMuted.toggle()
         Task { [muted = live.micMuted] in await live.recorder.setMicrophoneMuted(muted) }
     }
 
     func bookmarkRecent() {
-        guard let live = session, live.canControl else { return }
+        guard !screenLocked, let live = session, live.canControl else { return }
         addBookmark(live.id, at: max(0, live.elapsed - 30))
     }
 
@@ -278,6 +289,7 @@ extension Workspace {
         if !analyze { session?.revoke() }
         guard let live = session, live.ending == nil else { return }
         let wasStarting = live.phase == .starting
+        if wasStarting { live.startup?.cancel() }
         live.phase = .stopping
         panels.hideControls()
         live.ending = Task {
@@ -337,14 +349,28 @@ extension Workspace {
         }
     }
 
-    func prepareForSleep() {
+    func handleSessionEvent(_ name: Notification.Name) {
+        let action = sessionGate.receive(name)
+        guard action != .none else { return }
         meetingVoiceCache = nil
         clearAudit()
         server.disconnectClients()
         panels.dismissPrompt()
         for id in jobs.keys { cancel(id) }
-        if session != nil { stopRecording(analyze: false) }
         player.pause()
         referencePlayer.stop()
+
+        guard let live = session else { return }
+        // Only an established recording may survive a screen lock. In particular,
+        // never let a pending permission request start capture behind the lock.
+        guard action == .protect, live.canControl else {
+            stopRecording(analyze: false)
+            return
+        }
+        if live.clips != nil {
+            stopDelivery(live, reason: String(localized: "Captioning paused for privacy."))
+        } else if live.automaticAppID != nil {
+            live.revoke()
+        }
     }
 }

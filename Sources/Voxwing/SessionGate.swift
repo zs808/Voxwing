@@ -25,15 +25,25 @@ struct SessionGate {
         sleeping || signedOutOfConsole || screenLock || !consoleReady()
     }
 
-    mutating func receive(_ name: Notification.Name) {
+    enum Action { case protect, suspend, none }
+
+    @discardableResult
+    mutating func receive(_ name: Notification.Name) -> Action {
         switch name {
-        case NSWorkspace.willSleepNotification: sleeping = true
+        case NSWorkspace.willSleepNotification:
+            sleeping = true
+            return .suspend
         case NSWorkspace.didWakeNotification: sleeping = false
-        case NSWorkspace.sessionDidResignActiveNotification: signedOutOfConsole = true
+        case NSWorkspace.sessionDidResignActiveNotification:
+            signedOutOfConsole = true
+            return .suspend
         case NSWorkspace.sessionDidBecomeActiveNotification: signedOutOfConsole = false
-        case .init("com.apple.screenIsLocked"): screenLock = true
+        case .init("com.apple.screenIsLocked"):
+            screenLock = true
+            return .protect
         case .init("com.apple.screenIsUnlocked"): screenLock = false
         default: break
         }
+        return .none
     }
 }

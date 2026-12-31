@@ -86,6 +86,18 @@ final class ActiveRecording {
     private var lastHealthCheck: UInt64 = 0
     private var lastMeter: UInt64 = 0
     private var closed = false
+    private var recordingActivity: NSObjectProtocol?
+
+    // Allow display sleep and screen locking. Only defer idle system sleep.
+    private func setRecordingActivity(_ active: Bool) {
+        if active && recordingActivity == nil {
+            recordingActivity = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled, reason: "Recording audio")
+        } else if !active, let recordingActivity {
+            ProcessInfo.processInfo.endActivity(recordingActivity)
+            self.recordingActivity = nil
+        }
+    }
 
     init(folder: URL, target: AudioTarget, microphone: Bool, speech: SpeechSettings?,
          clipSeconds: [AudioSource: Double] = [:],
@@ -96,14 +108,30 @@ final class ActiveRecording {
         self.environment = environment
         do {
             // Both inputs remain gated until every requested source has opened.
+            try Task.checkCancellation()
             if microphone {
                 tracks[.microphone] = try RecordingTrack(source: .microphone, target: target,
                                                         folder: folder, environment: environment)
             }
             if target != .none {
+                try Task.checkCancellation()
                 tracks[.system] = try RecordingTrack(source: .system, target: target,
                                                      folder: folder, environment: environment)
             }
+            try Task.checkCancellation()
+            for track in tracks.values {
+                let analyzer = speech.map { LiveSpeech(source: track.source, settings: $0, events: events) }
+                let collector = clips.map { ClipAccumulator(source: track.source, seconds: clipSeconds[track.source], send: $0) }
+                track.analyzer = analyzer
+                track.clips = collector
+                track.writer.onBlock = { block, frame in
+                    analyzer?.submit(block, frame: frame)
+                    collector?.append(block, frame: frame)
+                }
+            }
+            origin = environment.now()
+            lastHealthCheck = origin
+            lastMeter = origin
             try Task.checkCancellation()
         } catch {
             closed = true
@@ -114,19 +142,7 @@ final class ActiveRecording {
             }
             throw error
         }
-        for track in tracks.values {
-            let analyzer = speech.map { LiveSpeech(source: track.source, settings: $0, events: events) }
-            let collector = clips.map { ClipAccumulator(source: track.source, seconds: clipSeconds[track.source], send: $0) }
-            track.analyzer = analyzer
-            track.clips = collector
-            track.writer.onBlock = { block, frame in
-                analyzer?.submit(block, frame: frame)
-                collector?.append(block, frame: frame)
-            }
-        }
-        origin = environment.now()
-        lastHealthCheck = origin
-        lastMeter = origin
+        setRecordingActivity(true)
         for track in tracks.values { track.enable(at: origin) }
     }
 
@@ -161,6 +177,7 @@ final class ActiveRecording {
 
     func setPaused(_ value: Bool) throws {
         guard paused != value else { return }
+        setRecordingActivity(!value)
         if value {
             for track in tracks.values { track.device.ring.suspend() }
             let now = environment.now()
@@ -217,6 +234,7 @@ final class ActiveRecording {
     }
 
     func finish() -> RecordedTracks {
+        defer { setRecordingActivity(false) }
         closed = true
         for track in tracks.values { track.device.ring.suspend() }
         let now = environment.now()

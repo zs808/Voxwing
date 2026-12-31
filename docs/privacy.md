@@ -28,7 +28,7 @@ For new audio and video imports, the meeting date comes from the original file's
 
 Call detection checks Core Audio process activity. It needs no recording to compare input and output activity. Recording uses the selected app's audio processes, all other Mac audio, or the default microphone. Recording a browser can capture every audible tab. Calendar and Accessibility hints are optional. Calendar access can supply a meeting title, participant names and links. Accessibility hints are limited to supported foreground call apps.
 
-Voxwing stops recording, pauses playback, cancels active analysis and disconnects agent clients when the session locks. A normal wake does not itself clear a screen lock.
+Locking the screen keeps an active recording running with the same inputs and mute state. It blocks new recordings, pauses playback, cancels active analysis and disconnects agent clients. Live provider delivery stops for the rest of the recording. Use Transcribe after recording to complete any missing captions. System sleep and user switching still stop and save the recording. A normal wake does not itself clear a screen lock.
 
 ## Provider requests
 

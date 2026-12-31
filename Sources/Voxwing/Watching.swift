@@ -99,9 +99,27 @@ extension Workspace {
                         self.remindIfNeeded()
                     }
                     tick += 1
+                } else if let self {
+                    await self.checkLockedCallEnd()
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+
+    func checkLockedCallEnd(now: Date = .now, isActive: @Sendable (AudioApplication) async throws -> Bool = { app in
+        try await Task.detached(priority: .utility) {
+            CallDetector.activeCall(app, among: try AudioDiscovery.applications()) != nil
+        }.value
+    }) async {
+        guard sessionGate.screenLock, !sessionGate.sleeping, !sessionGate.signedOutOfConsole,
+              preferences.stopAfterCall, let live = session, live.canControl,
+              live.followsCall, let app = live.app else { return }
+        // A failed audio query is not evidence that the call ended.
+        guard let active = try? await isActive(app), !Task.isCancelled, session === live, live.canControl,
+              sessionGate.screenLock, preferences.stopAfterCall, live.followsCall else { return }
+        if detector.followedCallEnded(app, active: active, now: now) {
+            stopRecording(analyze: false)
         }
     }
 
@@ -134,7 +152,7 @@ extension Workspace {
             }
             if let live = session, live.phase == .recording, preferences.participantHints, let app = live.app,
                ParticipantHints.authorized, let name = await ParticipantHints.currentSpeaker(bundleID: app.bundleID),
-               live === session, live.phase == .recording, preferences.participantHints {
+               live === session, live.phase == .recording, !screenLocked, preferences.participantHints {
                 live.cues.append(SpeakerCue(time: live.elapsed, name: name))
             }
         } catch {

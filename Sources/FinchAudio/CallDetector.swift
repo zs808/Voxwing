@@ -51,6 +51,30 @@ public struct CallDetector: Sendable {
         apps.first { $0.id.caseInsensitiveCompare(selected.id) == .orderedSame && $0.hasInput && $0.hasOutput }
     }
 
+    /// Update the end timer for this call alone, without discovering new calls
+    /// or changing the state of prompts for any other application.
+    public mutating func followedCallEnded(_ app: AudioApplication, active: Bool, now: Date = Date()) -> Bool {
+        let key = app.bundleID.lowercased()
+        guard observed[key]?.announced == true else { return false }
+        if active {
+            observed[key]?.idleSince = nil
+            return false
+        }
+        return observeIdle(key, now: now) != nil
+    }
+
+    private mutating func observeIdle(_ key: String, now: Date) -> CallEvent? {
+        guard var observation = observed[key] else { return nil }
+        let idleSince = observation.idleSince ?? now
+        if (!observation.announced && !observation.suppressed) || now.timeIntervalSince(idleSince) >= endDelay {
+            observed[key] = nil
+            return observation.announced ? .ended(observation.application) : nil
+        }
+        observation.idleSince = idleSince
+        observed[key] = observation
+        return nil
+    }
+
     public mutating func update(_ applications: [AudioApplication], excluding: Set<String> = [],
                                 canOffer: Bool = true, now: Date = Date()) -> [CallEvent] {
         let excluded = Set(excluding.map { $0.lowercased() })
@@ -75,15 +99,7 @@ public struct CallDetector: Sendable {
             observed[key] = observation
         }
         for key in observed.keys.sorted() where !active.contains(key) {
-            guard var observation = observed[key] else { continue }
-            let idleSince = observation.idleSince ?? now
-            if (!observation.announced && !observation.suppressed) || now.timeIntervalSince(idleSince) >= endDelay {
-                if observation.announced { events.append(.ended(observation.application)) }
-                observed[key] = nil
-            } else {
-                observation.idleSince = idleSince
-                observed[key] = observation
-            }
+            if let event = observeIdle(key, now: now) { events.append(event) }
         }
         return events
     }
